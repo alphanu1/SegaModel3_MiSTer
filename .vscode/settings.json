@@ -77,6 +77,7 @@
     "sm3-builds/c125130/tree",
     "sm3-builds/r3dspeed/tree",
     "sm3-builds/ddio/tree",
+    "sm3-builds/wip-cpu",
     "tools/sloppc603-ref",
     "tools/ddr3test-ref"
   ],
