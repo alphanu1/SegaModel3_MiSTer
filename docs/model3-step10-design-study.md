@@ -1145,7 +1145,7 @@ Local copies of the Real3D documents, for reading only and not committed:
 | D-86 | (2026-11-26) An exception to D-57: the double unit's iterative front (R129's form, built as df4 in sm3-builds/dfront, draft R200: one double op every 3 cycles, latency 12, bit-exact) goes in although it costs cycles (+0.01% Daytona 2 race / +0.27% SR2 start line against the conversion port alone), because it pays the conversion port's area and the two together are -2.05% / -3.35% against main at 130. The rule stays for every other area change; a cycle cost is accepted only where it is part of a net gain like this one and is measured on the replay frames. |
 | D-87 | (2026-11-27) No release with negative slack, at any corner; that is not relaxed. Added cycles are allowed wherever the net is a gain in seconds on the race and start-line frames (D-50), and are measured, not assumed. With every cycle-free route giving tenths of a nanosecond against the CPU's 3.5-4.6 ns (R194, R196, R201, R202), area is freed first, across every block, to give the fitter room and to pay for the stages closure needs. |
 | D-88 | (2026-11-27) Daytona 2's TLB cost (the miss handlers take about 6.8% of the race's cycles, about 3,800 misses a frame at about 58 clocks each, R192) is attacked only by making each miss cheaper on the 603e's own TLB: the 64-entry 2-way data TLB, the software miss handler, tlbld writing the way SRR1[WAY] names, all as the manual has them; what is cut is our clocks per miss (exception entry, the handler's fetches, tlbld, rfi). A bigger TLB (the contributor's DT4) and a hidden victim TLB are both rejected: the first breaks the manual's tlbld rules, the second changes how many miss exceptions software sees. |
-| D-89 | (2026-11-27) The CPU is rebuilt for 140 MHz with timing closed in the full chip (draft R208, sm3-builds/cpu-fable): registered holds, forwarding decided at predecode, speculative special registers restored on a flush, a three-stage load, a store buffer, R202's single FP unit. 100 MHz (where today's core closes) is not fast enough; the bar is a closed 140 MHz core made as fast as it can be, every added cycle measured. The branch-direction table that would pay for the extra fetch stages is measured first; putting it in needs a change to D-30. |
+| D-89 | (2026-11-27) The CPU is rebuilt for 140 MHz with timing closed in the full chip (draft R208, sm3-builds/cpu-rebuild): registered holds, forwarding decided at predecode, speculative special registers restored on a flush, a three-stage load, a store buffer, R202's single FP unit. 100 MHz (where today's core closes) is not fast enough; the bar is a closed 140 MHz core made as fast as it can be, every added cycle measured. The branch-direction table that would pay for the extra fetch stages is measured first; putting it in needs a change to D-30. |
 | D-90 | (2026-11-27) D-30 changed: a dynamic branch-direction table (two-bit counters, 1,024 entries, one M10K) is allowed, if the replay bench confirms its gain. It never changes what a program computes; mispredictions are corrected as today, and every result, exception and register value stays as the 603e manual has it. Only branch timing differs from the 603e's static rule, and my core's timing does not match the 603e's anyway (about 3.2 clocks an instruction against its 1.7, different latencies, a different clock). |
 | D-92 | (2026-11-28) No Step 1.x / Step 2.x split (D-64 not taken). Priced on 61d5786 (R207 §11, sm3-builds/area-r3d2): the Step 2.x build, which carries Daytona 2 and Sega Rally 2, frees 37-51 ALM in the chip with no timing change; Step 1.x frees about 340 ALM, 2 M10K and 1 DSP where the games already run; two builds would double every release's fits and board tests. (D-91 is on branch lemans24, Le Mans 24's link mode.) |
 | D-93 | (2026-11-28) In the rebuilt CPU (D-89), the sign-extending loads (lha, lhax, and the byte-reversed loads if they share the select level) take one cycle more as a class, so the common loads lose the data-dependent level on the D RAM -> M2 word path. Priced on the replay traces at +0.10% / +0.07% (Daytona 2 race / Sega Rally 2 start; +0.19% on Daytona 2 with the byte-reversed loads) for an estimated 0.4-0.6 ns; the predicted way in the RAM address (+0.35-0.69%) is the fallback. |
@@ -21130,7 +21130,7 @@ SDRAM2's window was 13 steps wider on that boot and its choice moved from +12 to
 
 **R209 — The branch-direction table (D-90) in today's core: -3.36% of Daytona 2's race frame and -3.21% of Sega
 Rally 2's start line for one M10K, results unchanged, and on the board no change I can see** (2026-11-27; main
-a7ff0b1 plus ppc_core's DIRN, macro M3_DIRN=1024; work in sm3-builds/cpu-fable, NOTES §6).
+a7ff0b1 plus ppc_core's DIRN, macro M3_DIRN=1024; work in sm3-builds/cpu-rebuild, NOTES §6).
 
 *What it is.* One M10K of 1,024 two-bit entries, read at fetch_pc[11:2] as the fetch request goes out, so the entry
 arrives with the word. An entry counts how often that branch went against the 603e's static rule (up on a
@@ -21407,7 +21407,7 @@ the run, not a measured gain. Daytona 2's course-guide attract right; the OSD, s
 
 **R212 — The CPU's first-word latency on the SDRAM side, round 1: three settings worth -1.8% of Daytona 2's race
 frame, and on my board Daytona 2's track 1 at 90-95% full speed** (2026-11-28; main 21d9028; work in
-sm3-builds/sys-timing, NOTES L1-L9; the miss path traced clock by clock in sm3-builds/cpu-fable NOTES 19-23).
+sm3-builds/sys-timing, NOTES L1-L9; the miss path traced clock by clock in sm3-builds/cpu-rebuild NOTES 19-23).
 
 *Why:* a contributor's counters on their single-SDRAM board showed the CPU waiting on fetch about 20% and on data
 about 16% of its cycles, with about 23 clocks from request to first word, and the SDRAM idle about 90% of the time:
@@ -21459,7 +21459,7 @@ listed. Desk, bench and fits only: nothing on the board, nothing committed.**
 Work in `sm3-builds/sys-timing/` (`base3`: main 3fbcbc2 by `git archive`; `tree`: the work; `lat/tree_ds`: DSPC
 alone, as first fitted; `lat/tree_cmb2`: the candidate with everything on; `NOTES.md` sections M1-M9 every step;
 `lat/lat-work-3fbcbc2.patch`: every switch off but the crossings; `lat/lat-cmb2-3fbcbc2.patch`: the candidate).
-Rests on D-48, D-57, D-58, D-81, D-87; R187, R198, R203, R210, R212; cpu-fable's sections 17-23 for the board-like
+Rests on D-48, D-57, D-58, D-81, D-87; R187, R198, R203, R210, R212; the cpu-rebuild notes' sections 17-23 for the board-like
 bench and the list (A to E).
 
 *What I believed:*
