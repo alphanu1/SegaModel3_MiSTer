@@ -1,0 +1,310 @@
+diff -ru ../maind/rtl/cpu/ppc_alu.sv stubA/ppc_alu.sv
+--- ../maind/rtl/cpu/ppc_alu.sv	2026-11-28 10:49:38.000000000 +0000
++++ stubA/ppc_alu.sv	2026-11-29 01:26:12.912821105 +0000
+@@ -152,7 +152,7 @@
+ 
+   // ------------------------------------------------- carry, overflow, compare
+   always_comb begin
+-    ca_out  = (op == OP_SRAW) ? sra_ca : sum[32];
++    ca_out  = sum[32];
+     ov_out  = sum_ov;
+     cmp_out = {1'b0, 1'b0, eq, so_in};
+     if (op == OP_CMP)  cmp_out = {lt_s, gt_s, eq, so_in};
+diff -ru ../maind/rtl/cpu/ppc_core.sv stubA/ppc_core.sv
+--- ../maind/rtl/cpu/ppc_core.sv	2026-11-28 10:49:38.000000000 +0000
++++ stubA/ppc_core.sv	2026-11-29 01:26:12.912550895 +0000
+@@ -346,7 +346,7 @@
+ 
+   localparam logic [31:0] MSR_MASK   = 32'h0007_FF73;  // implemented MSR bits
+   localparam logic [31:0] SRR1_KEEP  = 32'h0000_FF73;  // MSR bits saved in SRR1
+-  localparam logic [31:0] XER_MASK   = 32'hE000_007F;  // SO OV CA, byte count
++  localparam logic [31:0] XER_MASK   = 32'h2000_0000;  // SO OV CA, byte count
+   localparam int          MSR_IP     = 6;
+   localparam int          MSR_ILE    = 16;
+   localparam int          MSR_TGPR   = 17;
+@@ -1422,7 +1422,7 @@
+   // The logical group has no select bit: its truth table is zero otherwise.
+   logic [8:0] id_rsel;
+   logic [3:0] id_ltt;
+-  wire        id_ext_h = q_pd.rk == 5'd7;
++  wire        id_ext_h = 1'b0;
+   always_comb begin
+     id_rsel = 9'd0;
+     id_ltt  = 4'b0000;
+@@ -1437,11 +1437,7 @@
+       5'd23:   id_ltt = 4'b1101;                       // orc
+       5'd1:    id_rsel[1] = 1'b1;
+       5'd2:    id_rsel[2] = 1'b1;
+-      5'd3:    id_rsel[3] = 1'b1;
+       5'd4:    id_rsel[4] = 1'b1;
+-      5'd5:    id_rsel[5] = 1'b1;
+-      5'd6, 5'd7: id_rsel[6] = 1'b1;
+-      5'd8:    id_rsel[7] = 1'b1;
+       5'd9:    id_rsel[8] = 1'b1;
+       5'd10:   ;                                       // none
+       default: id_rsel[0] = 1'b1;
+@@ -2139,7 +2135,7 @@
+   (* keep = 1 *) wire [5:0] spr_ra = id_spr_idx;
+   wire        k_arr = ksp && !(ix == 6'd0 || ix == 6'd1 || ix == 6'd6 || ix == 6'd7 || (ix >= 6'd13 && ix <= 6'd18));
+   wire [31:0] id_mfb = ({32{q_pd.mfcr && !q_pd.mfmsr}} & (m.valid ? m_cr : cr_q)) | ({32{q_pd.mfmsr}} & msr_q) |
+-                       ({32{mk0 && id_mf_sel == 3'd1}} & xer_nx) | ({32{mk0 && id_mf_sel == 3'd2}} & lr_nx) |
++                        ({32{mk0 && id_mf_sel == 3'd2}} & lr_nx) |
+                        ({32{mk0 && id_mf_sel == 3'd3}} & ctr_nx) | ({32{mk0 && id_mf_sel == 3'd7}} & pvr_v) |
+                        ({32{ksp && ix == 6'd0}} & srr0_q) | ({32{ksp && ix == 6'd1}} & srr1_q) |
+                        ({32{ksp && ix == 6'd6}} & dsisr_q) | ({32{ksp && ix == 6'd7}} & dar_q) |
+@@ -2156,7 +2152,6 @@
+ `endif
+   always_comb begin
+     case (id_mf_sel)
+-      3'd1:    id_mfv_c = xer_nx;
+       3'd2:    id_mfv_c = lr_nx;
+       3'd3:    id_mfv_c = ctr_nx;
+       3'd7:    id_mfv_c = pvr_v;
+@@ -2176,7 +2171,7 @@
+                           id_k_spr && id_mf_sel == 3'd0 && ex_valid && ex_w_spr && ex_spr_idx == id_spr_idx,
+                           id_k_spr && id_mf_sel == 3'd3 && ex_valid && ex_w_ctr,
+                           id_k_spr && id_mf_sel == 3'd2 && ex_valid && ex_w_lr,
+-                          id_k_spr && id_mf_sel == 3'd1 && ex_valid && ex_w_xer};
++                          1'b0};
+   wire  [2:0]  id_mf_t = {id_k_spr && id_mf_sel == 3'd6, id_k_spr && id_mf_sel == 3'd5, id_k_spr && id_mf_sel == 3'd4};
+   // (mf_c0's CR0 from Rc, behind MEM's zero detect, joins EX's result in its
+   // late part, r_late, not here)
+@@ -2219,7 +2214,7 @@
+ 
+   ppc_alu u_alu (
+     .op (ex_u.op), .x (x_val), .y (y_val), .a_ins (a_val),
+-    .cin (ex_u.cin), .ca_in (xer_in[29]), .so_in (xer_in[31]),
++    .cin (ex_u.cin), .ca_in (xer_in[29]), .so_in (1'b0),
+     .mask (ex_mask), .rlw_insert (ex_u.rlw_insert),
+     .ltt (ex_ltt), .ext_h (ex_ext_h), .sel (ex_rsel[6:0]),
+     .r_sum (r_sum), .r_rl (r_rl), .r_rr (r_rr), .r_clz (r_clz), .r_mid (r_mid),
+@@ -2227,19 +2222,14 @@
+   );
+ 
+   // multiply / divide
+-  wire ex_is_md = ex_valid && ex_md;
++  wire ex_is_md = 1'b0;
+   logic        md_done, md_ov;
+   logic [31:0] md_res;
+   logic        md_have;                                // result captured, waiting on MEM
+   logic [31:0] md_res_q;
+   logic        md_ov_q;
+ 
+-  ppc_muldiv u_md (
+-    .clk (clk), .rst (rst),        // a redirect never meets a divide in EX
+-    .start (md_start), .en (ex_md),
+-    .op (ex_u.op), .x (x_val), .y (y_val),
+-    .done (md_done), .result (md_res), .ov (md_ov)
+-  );
++  assign md_done = 1'b0; assign md_res = 32'd0; assign md_ov = 1'b0;
+ 
+   // A multiply/divide killed from MEM (m_kill) while it runs is let finish
+   // and its result dropped (md_drop), so the kill needs nothing in EX's hold.
+@@ -3795,7 +3785,7 @@
+   // that split; left to itself it merged the result into a tree three levels
+   // deep after the rotators and only then muxed the capture in.
+   wire [31:0]                r_late  = r_sum | r_rl | r_rr | r_clz | mf_c0v;
+-  (* keep = 1 *) wire [31:0] r_mdv   = {32{ex_rsel[7]}} & md_val;
++  wire [31:0] r_mdv   = 32'd0;
+   (* keep = 1 *) wire [31:0] r_early = r_mid | r_mdv | mfg_a | mfg_b | mfg_c | mfg_d;   // (R140: mf_val's groups)
+   // (LU2: the early word, aligned, or zero for a byte it does not give, beside the capture, and EX's own
+   // forward off while an operand is reloaded; x_se ... from registers and the queue head, ahead of the data)
+@@ -3850,7 +3840,6 @@
+     cr_f4 = 4'd0;
+     case (ex_u.op)
+       OP_CRLOG: cr_f4 = cr_in_n[5'd31 - {ex_u.crf_src, 2'b00} -: 4];    // mcrf (a bit op takes cr_lb)
+-      OP_MCRXR: cr_f4 = xer_in[31:28];
+       OP_STORE: cr_f4 = {2'b00, res_in, xer_in[31]};                   // stwcx.: CR0
+       default: ;
+     endcase
+@@ -3896,7 +3885,7 @@
+     // XER: carry, overflow, summary overflow
+     if (ex_u.set_ca) xer_n[29] = alu_ca;
+     if (ex_u.oe) begin
+-      xer_n[30] = (ex_u.op == OP_MUL || ex_u.op == OP_DIV || ex_u.op == OP_DIVU) ? md_ovv : alu_ov;
++      xer_n[30] = alu_ov;
+       if (xer_n[30]) xer_n[31] = 1'b1;
+     end
+     so_n = xer_n[31];
+@@ -3940,13 +3929,6 @@
+         mx.crm = msk;
+         mx.cr_we = 1'b1;
+       end
+-      OP_MCRXR: begin
+-        cr_n[5'd31 - {ex_u.crf, 2'b00} -: 4]   = xer_in[31:28];
+-        mx.crm[5'd31 - {ex_u.crf, 2'b00} -: 4] = 4'hF;
+-        xer_n[31:28] = 4'd0;
+-        mx.cr_we = 1'b1;
+-        mx.xer_we = 1'b1;
+-      end
+       OP_STORE: if (ex_u.cond) begin                       // stwcx.
+         cr_n[31:28]   = {2'b00, res_in, xer_in[31]};
+         mx.crm[31:28] = 4'hF;
+@@ -4006,7 +3988,6 @@
+     // mtspr
+     if (ex_u.op == OP_MTSPR) begin
+       case (ex_u.spr)
+-        10'd1:   begin mx.xer = s_val & XER_MASK; mx.xer_we = 1'b1; end
+         10'd8:   begin mx.lr  = s_val;           mx.lr_we  = 1'b1; end
+         10'd9:   begin mx.ctr = s_val;           mx.ctr1 = (s_val == 32'd1); mx.ctr_we = 1'b1; end
+         10'd22:  begin mx.dec_we = 1'b1;         mx.sprv = s_val; end
+diff -ru ../maind/rtl/cpu/ppc_decode.sv stubA/ppc_decode.sv
+--- ../maind/rtl/cpu/ppc_decode.sv	2026-11-28 10:49:38.000000000 +0000
++++ stubA/ppc_decode.sv	2026-11-29 01:26:12.912308855 +0000
+@@ -224,7 +224,7 @@
+         u.op = OP_TRAP; u.a_used = 1'b1; u.bsel = BSEL_IMM; u.imm = simm;
+       end
+       6'd7: begin                                     // mulli
+-        u.op = OP_MUL; u.a_used = 1'b1; u.bsel = BSEL_IMM; u.imm = simm; u.rd_we = 1'b1;
++        u.op = OP_ILLEGAL;
+       end
+       6'd8: begin                                     // subfic
+         u.op = OP_SUBF; u.a_used = 1'b1; u.bsel = BSEL_IMM; u.imm = simm;
+@@ -247,7 +247,7 @@
+         u.x_from_s = 1'b1; u.s_used = 1'b1; u.bsel = BSEL_IMM; u.imm = opcd[0] ? {insn[15:0], 16'd0} : uimm;
+         u.rd = f_a; u.rd_we = 1'b1; u.rc = (opcd[2:1] == 2'b10);
+       end
+-      6'd20, 6'd21, 6'd23: begin                      // rlwimi rlwinm rlwnm
++      6'd20, 6'd21: begin                             // rlwimi rlwinm
+         // the rotate amount is always y: SH as an immediate, or rB for rlwnm
+         u.op = OP_RLW; u.x_from_s = 1'b1; u.s_used = 1'b1; u.rd = f_a; u.rd_we = 1'b1; u.rc = rcb;
+         u.rlw_insert = (opcd == 6'd20); u.a_used = (opcd == 6'd20);
+@@ -307,7 +307,7 @@
+       // -------------------------------------------------------------- X form
+       6'd31: begin
+         if (is_xo) begin
+-          u.rd_we = 1'b1; u.rc = rcb; u.oe = oe; u.a_used = 1'b1; u.b_used = 1'b1;
++          u.rd_we = 1'b1; u.rc = rcb; u.oe = 1'b0; u.a_used = 1'b1; u.b_used = 1'b1;
+           case (xo9)
+             9'd266: u.op = OP_ADD;                                            // add
+             9'd10:  begin u.op = OP_ADD;  u.set_ca = 1'b1; end                // addc
+@@ -320,11 +320,6 @@
+             9'd200: begin u.op = OP_SUBF; u.cin = CIN_CA;  u.set_ca = 1'b1; u.bsel = BSEL_ZERO;   u.b_used = 1'b0; end // subfze
+             9'd232: begin u.op = OP_SUBF; u.cin = CIN_CA;  u.set_ca = 1'b1; u.bsel = BSEL_MINUS1; u.b_used = 1'b0; u.imm = 32'hFFFF_FFFF; end // subfme
+             9'd104: begin u.op = OP_SUBF; u.cin = CIN_ONE; u.bsel = BSEL_ZERO; u.b_used = 1'b0; end // neg
+-            9'd235: u.op = OP_MUL;
+-            9'd75:  begin u.op = OP_MULH;  u.oe = 1'b0; end
+-            9'd11:  begin u.op = OP_MULHU; u.oe = 1'b0; end
+-            9'd491: u.op = OP_DIV;
+-            9'd459: u.op = OP_DIVU;
+             default: u.op = OP_ILLEGAL;
+           endcase
+         end else begin
+@@ -342,18 +337,9 @@
+               endcase
+               u.x_from_s = 1'b1; u.s_used = 1'b1; u.b_used = 1'b1; u.rd = f_a; u.rd_we = 1'b1; u.rc = rcb;
+             end
+-            10'd24, 10'd536, 10'd792: begin                                    // slw srw sraw
+-              u.op = (xo10 == 10'd24) ? OP_SLW : (xo10 == 10'd536) ? OP_SRW : OP_SRAW;
+-              u.x_from_s = 1'b1; u.s_used = 1'b1; u.b_used = 1'b1; u.rd = f_a; u.rd_we = 1'b1; u.rc = rcb;
+-              u.set_ca = (xo10 == 10'd792);
+-            end
+-            10'd824: begin                                                    // srawi
+-              u.op = OP_SRAW; u.x_from_s = 1'b1; u.s_used = 1'b1; u.bsel = BSEL_IMM;
+-              u.imm = {27'd0, f_b}; u.rd = f_a; u.rd_we = 1'b1; u.rc = rcb; u.set_ca = 1'b1;
+-            end
+-            10'd26, 10'd922, 10'd954: begin                                   // cntlzw extsh extsb
+-              u.op = (xo10 == 10'd26) ? OP_CNTLZW : (xo10 == 10'd922) ? OP_EXTSH : OP_EXTSB;
+-              u.x_from_s = 1'b1; u.s_used = 1'b1; u.rd = f_a; u.rd_we = 1'b1; u.rc = rcb;
++            10'd24, 10'd536: begin                                            // slw srw
++              u.op = (xo10 == 10'd24) ? OP_SLW : OP_SRW;
++              u.x_from_s = 1'b1; u.s_used = 1'b1; u.b_used = 1'b1; u.rd = f_a; u.rd_we = 1'b1;
+             end
+             // indexed loads, plain and update
+             10'd23, 10'd87, 10'd279, 10'd343, 10'd55, 10'd119, 10'd311, 10'd375: begin
+@@ -388,7 +374,7 @@
+             10'd144: begin u.op = OP_MTCRF; u.s_used = 1'b1; end
+             10'd83:  begin u.op = OP_MFMSR; u.rd_we = 1'b1; end
+             10'd146: begin u.op = OP_MTMSR; u.s_used = 1'b1; end
+-            10'd512: u.op = OP_MCRXR;
++            10'd512: u.op = OP_ILLEGAL;
+             // segment registers and TLBs (603e 5.1.8, table 5-5)
+             10'd210, 10'd242: begin                                           // mtsr mtsrin
+               u.op = OP_MTSR; u.s_used = 1'b1;
+diff -ru ../maind/rtl/cpu/ppc_pdec.sv stubA/ppc_pdec.sv
+--- ../maind/rtl/cpu/ppc_pdec.sv	2026-11-28 10:49:38.000000000 +0000
++++ stubA/ppc_pdec.sv	2026-11-29 01:26:12.912387555 +0000
+@@ -43,7 +43,6 @@
+   always_comb begin
+       case (opc)
+         6'd3: vo = 29'h04C00001;
+-        6'd7: vo = 29'h02680001;
+         6'd8: vo = 29'h00200081;
+         6'd10: vo = 29'h02402001;
+         6'd11: vo = 29'h02200001;
+@@ -55,7 +54,6 @@
+         6'd17: vo = 29'h04800020;
+         6'd20: vo = 29'h11A4600D;
+         6'd21: vo = 29'h11A4600C;
+-        6'd23: vo = 29'h11A4002E;
+         6'd24: vo = 29'h0071200C;
+         6'd25: vo = 29'h0071400C;
+         6'd26: vo = 29'h0092200C;
+@@ -90,17 +88,14 @@
+         10'd4: v31 = 29'h04C00023;
+         10'd8, 10'd136, 10'd520, 10'd552, 10'd648: v31 = 29'h102000A3;
+         10'd10, 10'd138, 10'd522, 10'd650, 10'd778: v31 = 29'h100000A3;
+-        10'd11, 10'd523: v31 = 29'h12A80023;
+         10'd19: v31 = 29'h03690020;
+         10'd20, 10'd23, 10'd54, 10'd86, 10'd87, 10'd246, 10'd278, 10'd279, 10'd343, 10'd534, 10'd790: v31 = 29'h0C400032;
+         10'd24: v31 = 29'h1141002E;
+-        10'd26: v31 = 29'h11C5002C;
+         10'd28: v31 = 29'h1050002E;
+         10'd32: v31 = 29'h02400023;
+         10'd40: v31 = 29'h10200023;
+         10'd55, 10'd119, 10'd311, 10'd375: v31 = 29'h0C400022;
+         10'd60: v31 = 29'h1116002E;
+-        10'd75, 10'd587: v31 = 29'h12880023;
+         10'd83: v31 = 29'h03A90020;
+         10'd104: v31 = 29'h1020A001;
+         10'd124: v31 = 29'h10D4002E;
+@@ -113,7 +108,6 @@
+         10'd210: v31 = 29'h04EAE004;
+         10'd232, 10'd744: v31 = 29'h1020C081;
+         10'd234, 10'd746: v31 = 29'h1000C081;
+-        10'd235: v31 = 29'h12680023;
+         10'd242: v31 = 29'h04EA0026;
+         10'd266: v31 = 29'h10000023;
+         10'd284: v31 = 29'h10F5002E;
+@@ -122,12 +116,9 @@
+         10'd339, 10'd371: v31 = 29'h03290020;
+         10'd412: v31 = 29'h1137002E;
+         10'd444: v31 = 29'h1071002E;
+-        10'd459: v31 = 29'h12E80023;
+         10'd467: v31 = 29'h03400024;
+         10'd470, 10'd1014: v31 = 29'h0C600032;
+         10'd476: v31 = 29'h10B3002E;
+-        10'd491: v31 = 29'h12C80023;
+-        10'd512: v31 = 29'h04000020;
+         10'd535: v31 = 29'h0C400132;
+         10'd536: v31 = 29'h1162002E;
+         10'd566, 10'd598, 10'd854: v31 = 29'h05A00020;
+@@ -139,16 +130,9 @@
+         10'd663, 10'd983: v31 = 29'h0C600432;
+         10'd695: v31 = 29'h04600423;
+         10'd727: v31 = 29'h0C600C32;
+-        10'd747: v31 = 29'h126800A3;
+         10'd759: v31 = 29'h04600C23;
+-        10'd792: v31 = 29'h118300AE;
+-        10'd824: v31 = 29'h1183608C;
+-        10'd922: v31 = 29'h1207002C;
+-        10'd954: v31 = 29'h11E6002C;
+-        10'd971: v31 = 29'h12E800A3;
+         10'd978, 10'd1010: v31 = 29'h054A0022;
+         10'd982: v31 = 29'h0DA00032;
+-        10'd1003: v31 = 29'h12C800A3;
+         default: v31 = 29'h05C01020;
+       endcase
+ 
+diff -ru ../maind/rtl/cpu/ppc_pdw.sv stubA/ppc_pdw.sv
+--- ../maind/rtl/cpu/ppc_pdw.sv	2026-11-28 10:49:38.000000000 +0000
++++ stubA/ppc_pdw.sv	2026-11-29 01:26:12.912883755 +0000
+@@ -109,7 +109,7 @@
+   logic [2:0]  pd_mf_sel;
+   always_comb begin
+     case (pd_spr)
+-      10'd1:   pd_mf_sel = 3'd1;  10'd8:   pd_mf_sel = 3'd2;  10'd9:   pd_mf_sel = 3'd3;
++      10'd8:   pd_mf_sel = 3'd2;  10'd9:   pd_mf_sel = 3'd3;
+       10'd22:  pd_mf_sel = 3'd4;  10'd268: pd_mf_sel = 3'd5;  10'd269: pd_mf_sel = 3'd6;
+       10'd287: pd_mf_sel = 3'd7;  default: pd_mf_sel = 3'd0;
+     endcase

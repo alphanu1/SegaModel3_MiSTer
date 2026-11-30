@@ -1,0 +1,44 @@
+# CPU rebuild: the plan and its gates
+
+This file is binding for every step of the rebuild. Every version's report starts with its row in the gate table below.
+A step that does not pass its gates does not move on.
+
+## Goal
+The new 603e closes at 140 MHz in the chip, with the CPU on its own at 160 MHz as the target so it has room once
+the rest of the chip is closed too. Zero added cycles against today's core, today's behaviour, no group bigger than
+today's.
+
+## Gates, for every version
+| gate | what | pass |
+|---|---|---|
+| G1 bench | tb (52 runs), tbk (52), real mode 12, wrong BTB 12, D/I eviction 16 each, latency loops; planted fault per change >= 8 of 16 | all pass; cycle counts equal to the previous version except where a decision says otherwise |
+| G2 alone | the CPU fitted on its own (section 32 flow), constraint 6.25 ns, seeds 1-3 | >= 157 MHz at every corner on every seed |
+| G3 in chip | the probe in the chip, paths with both ends outside the CPU relaxed (probe SDC only), CPU paths at 140 | setup and hold closed at every corner on seeds 1-3 |
+| G4 area | Quartus 17 map, ROTF 0 | each group at or under today's; the total recorded |
+
+## Order
+1. Integer half (now v61): pass G1-G4.
+2. Group F, then group D, then the FP issue: each added only on a version that passes G1-G4, and each passes them again.
+3. The new CPU in the full chip in place of today's; Real3D and the system side closed at 140 after it.
+4. Board test with today's system side and Real3D.
+
+## What moves on without asking (decided 2026-11-30)
+- A version that passes G1-G4 moves on to the next step without waiting.
+- Small ALM increases are fine without asking, provided the projected total for the finished CPU still leaves about
+  1,200 ALM free against today's CPU (13,328). Today's projection: about 11,700, so about 1,600 free, about 400
+  spare for timing. Every report carries the updated projection.
+- Held for a decision, with no building: any added cycle, any change that would take the projection under 1,200
+  free, any change to a bar or method, any change of behaviour against today's core or the manual.
+
+## Rules for the work
+- Fit before building on a version. A bench pass alone never moves the work on.
+- If two versions in a row do not move G2 or G3, stop and change the method; report before building more.
+- Before writing a form: the cycle it lives in and what else sits in that cycle.
+- A measurement method or a bar changes only with a written decision, and the old bar is carried over.
+
+## Gate table
+| version | G1 | G2 alone, MHz (worst corner, seeds 1/2/3) | G3 in chip at 140, worst ns (seeds 1/2/3) | G4 map ALM | note |
+|---|---|---|---|---|---|
+| v9 | pass | 153-160, mean 157 (slow 100 at 6.061 ns); worst corner 155.6 / 152.9 / 157.7 | closed (+0.01 to +0.27, plain probe) | | integer only. Reference: relaxed rest in chip fitted at 6.25, seed 1: -0.641 / -0.511 ns slow 100 / -40, 145.1 MHz worst corner (probeP9r) |
+| v48 | pass | not measured | closed on three seeds (plain probe) | | Reference: relaxed rest in chip fitted at 6.25, seed 1: -0.803 / -0.600 ns, 141.8 MHz worst corner (probeP48r) |
+| v61 | pass | 130.4 / 129.2 / 131.4 (6.25 ns: s1 -1.421 / -1.115, s2 -1.488 / -1.454, s3 -1.097 / -1.358 slow 100 / -40) | -0.29 / -0.48 / -0.23 (relaxed rest, fitted at 140) | 5,371 | hold network done; G2 fails by 26-28 MHz. Relaxed rest read at 6.25 (TimeQuest only, fit at 140): 134.5 / 131.1 / 135.6 MHz worst corner |

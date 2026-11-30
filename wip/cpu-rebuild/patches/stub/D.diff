@@ -1,0 +1,432 @@
+diff -ru ../maind/rtl/cpu/ppc_core.sv stubD/ppc_core.sv
+--- ../maind/rtl/cpu/ppc_core.sv	2026-11-28 10:49:38.000000000 +0000
++++ stubD/ppc_core.sv	2026-11-29 01:15:49.139921602 +0000
+@@ -1468,18 +1468,18 @@
+   endfunction
+   wire       h_fpa   = h_op == 6'd59 || h_op == 6'd63;
+   wire       h_rfi   = h_op == 6'd19 && h_x == 10'd50;
+-  wire       h_isync = h_op == 6'd19 && h_x == 10'd150;
++  wire       h_isync = 1'b0;
+   wire       h_mtmsr = h_op == 6'd31 && h_x == 10'd146;
+-  wire       h_ill   = q_pd.ill || (h_op == 6'd31 && h_x == 10'd470 && msr_q[MSR_PR]) || (h_fpa && !fp_ok(q_hi));
+-  wire       h_kmsr2 = h_op == 6'd17 || h_op == 6'd3 || (h_op == 6'd31 && h_x == 10'd4) || h_ill;
++  wire       h_ill   = q_pd.ill || (1'b0 && h_op == 6'd31 && h_x == 10'd470) || (h_fpa && !fp_ok(q_hi));
++  wire       h_kmsr2 = h_op == 6'd17 || h_ill;
+   wire       h_fser  = h_op == 6'd63 && (h_x == 10'd0 || h_x == 10'd32 || h_x == 10'd583 || h_x == 10'd711 ||
+                                          h_x == 10'd134 || h_x == 10'd70 || h_x == 10'd38 || h_x == 10'd64 ||
+                                          (q_hi[0] && (h_x == 10'd40 || h_x == 10'd72 || h_x == 10'd136 ||
+                                                       h_x == 10'd264 || q_hi[5:1] == 5'd23)));
+   wire       h_fcm   = h_op == 6'd63 && (h_x == 10'd0 || h_x == 10'd32);   // fcmpu, fcmpo (FCR)
+-  wire       h_mmu   = h_op == 6'd31 && (h_x == 10'd210 || h_x == 10'd242 || h_x == 10'd306 || h_x == 10'd978 ||
++  wire       h_mmu   = h_op == 6'd31 && (h_x == 10'd210 || h_x == 10'd306 || h_x == 10'd978 ||
+                                          h_x == 10'd1010);
+-  wire       h_mfsr  = h_op == 6'd31 && (h_x == 10'd595 || h_x == 10'd659);
++  wire       h_mfsr  = 1'b0;
+   // the uop's op without the decoder's priority mux: the predecoded first
+   // uop's, FP arithmetic's and dcbi's privilege from the word here, and a
+   // cracked instruction's later uops by kind (lmw / stmw and an FP double's
+@@ -1487,7 +1487,7 @@
+   alu_op_t   id_opf;
+   always_comb
+     if (h_fpa)                                                id_opf = fp_ok(q_hi) ? OP_FP : OP_ILLEGAL;
+-    else if (h_op == 6'd31 && h_x == 10'd470 && msr_q[MSR_PR]) id_opf = OP_ILLEGAL;
++    else if (1'b0 && h_op == 6'd31 && h_x == 10'd470) id_opf = OP_ILLEGAL;
+     else if (id_s0 || q_pd.crack == 2'd2 || (q_pd.fdx && id_s1)) id_opf = q_pd.pop;
+     else                                                      id_opf = OP_ADD;
+   // EX's redirect kind, one-hot, registered beside ex_u.op (R108): branch, sc, illegal, trap / mtmsr /
+@@ -1495,13 +1495,13 @@
+   // front of their selects (the 100 MHz build's ex_u.op -> redir_a_q, seven levels). Formed as id_opf
+   // is, from the predecoded op through a LUT beside the overrides
+   function automatic logic [4:0] rk_of(input alu_op_t op);
+-    rk_of = {op == OP_RFI, op == OP_TRAP || op == OP_MTMSR || op == OP_ISYNC, op == OP_ILLEGAL, op == OP_SC,
++    rk_of = {op == OP_RFI, 1'b0 || op == OP_MTMSR || 1'b0, op == OP_ILLEGAL, op == OP_SC,
+              op == OP_BRANCH};
+   endfunction
+   logic [4:0] id_rk, ex_rk;
+   always_comb
+     if (h_fpa)                                                id_rk = fp_ok(q_hi) ? 5'd0 : 5'b00100;
+-    else if (h_op == 6'd31 && h_x == 10'd470 && msr_q[MSR_PR]) id_rk = 5'b00100;
++    else if (1'b0 && h_op == 6'd31 && h_x == 10'd470) id_rk = 5'b00100;
+     else if (id_s0 || q_pd.crack == 2'd2 || (q_pd.fdx && id_s1)) id_rk = rk_of(q_pd.pop);
+     else                                                      id_rk = 5'd0;
+ `ifdef VERILATOR
+@@ -2066,7 +2066,7 @@
+   // 603e TLB-miss registers. SRR0 and SRR1 are flip-flops: an exception writes
+   // both on one commit, and a second array write port would cost a copy.
+   logic [31:0] srr0_q, srr1_q;
+-  (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] spr_mem [0:63];
++  (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] spr_mem [0:31];
+ 
+   // The SPR number is decoded in ID and registered into EX with the uop, so the
+   // decode is off EX's result path (R23 timing). mf_sel picks mfspr's source:
+@@ -2129,18 +2129,18 @@
+   // five levels of select in front of ex_mfv (a round-2 cached full build,
+   // h0 into ex_mfv, -0.57 ns). id_mfv_c is the case form, kept for the check.
+   wire        mk0   = !q_pd.mfcr && !q_pd.mfmsr;
+-  wire        ksp   = mk0 && id_mf_sel == 3'd0 && id_spr_hit;
++  wire        ksp   = mk0 && id_mf_sel == 3'd0 && id_spr_hit && id_spr_idx < 6'd20;
+   wire [5:0]  ix    = id_spr_idx;
+   // the array's read address through a LUT of its own (as the register
+   // files'): Quartus otherwise copies the queue head into the array's
+   // address register, and the pop's next state then reaches it (a round-2
+   // cached full build, wk_act into spr_mem's rdaddr_reg)
+   wire [31:0] pvr_v = pvr_alt ? PVR2 : PVR;
+-  (* keep = 1 *) wire [5:0] spr_ra = id_spr_idx;
++  (* keep = 1 *) wire [4:0] spr_ra = id_spr_idx[4:0];
+   wire        k_arr = ksp && !(ix == 6'd0 || ix == 6'd1 || ix == 6'd6 || ix == 6'd7 || (ix >= 6'd13 && ix <= 6'd18));
+   wire [31:0] id_mfb = ({32{q_pd.mfcr && !q_pd.mfmsr}} & (m.valid ? m_cr : cr_q)) | ({32{q_pd.mfmsr}} & msr_q) |
+                        ({32{mk0 && id_mf_sel == 3'd1}} & xer_nx) | ({32{mk0 && id_mf_sel == 3'd2}} & lr_nx) |
+-                       ({32{mk0 && id_mf_sel == 3'd3}} & ctr_nx) | ({32{mk0 && id_mf_sel == 3'd7}} & pvr_v) |
++                       ({32{mk0 && id_mf_sel == 3'd3}} & ctr_nx) |
+                        ({32{ksp && ix == 6'd0}} & srr0_q) | ({32{ksp && ix == 6'd1}} & srr1_q) |
+                        ({32{ksp && ix == 6'd6}} & dsisr_q) | ({32{ksp && ix == 6'd7}} & dar_q) |
+                        ({32{ksp && ix == 6'd13}} & dmiss_q) | ({32{ksp && ix == 6'd14}} & dcmp_q) |
+@@ -2177,7 +2177,7 @@
+                           id_k_spr && id_mf_sel == 3'd3 && ex_valid && ex_w_ctr,
+                           id_k_spr && id_mf_sel == 3'd2 && ex_valid && ex_w_lr,
+                           id_k_spr && id_mf_sel == 3'd1 && ex_valid && ex_w_xer};
+-  wire  [2:0]  id_mf_t = {id_k_spr && id_mf_sel == 3'd6, id_k_spr && id_mf_sel == 3'd5, id_k_spr && id_mf_sel == 3'd4};
++  wire  [2:0]  id_mf_t = {1'b0, 1'b0, id_k_spr && id_mf_sel == 3'd4};
+   // (mf_c0's CR0 from Rc, behind MEM's zero detect, joins EX's result in its
+   // late part, r_late, not here)
+   wire  [31:0] mf_c0v  = {{4{mf_c0}} & m_cr0, 28'd0};
+@@ -2201,7 +2201,7 @@
+   (* keep = 1 *) wire [31:0] mfg_a = ({32{mf_b}} & ex_mfv) | ({32{mf_f[0]}} & m.xer) | ({32{mf_f[1]}} & m.lr);
+   (* keep = 1 *) wire [31:0] mfg_b = ({32{mf_f[2]}} & m.ctr) | ({32{mf_f[3]}} & m.sprv) | (mf4o & cr_q);
+   (* keep = 1 *) wire [31:0] mfg_c = mf4c & m_crw;
+-  (* keep = 1 *) wire [31:0] mfg_d = ({32{mf_t[0]}} & dec_q) | ({32{mf_t[1]}} & tb_q[31:0]) | ({32{mf_t[2]}} & tb_q[63:32]);
++  (* keep = 1 *) wire [31:0] mfg_d = ({32{mf_t[0]}} & dec_q);
+   wire  [31:0] mf_now  = mfg_a | mfg_b | mfg_c | mf_c0v;
+   wire  [31:0] mf_val  = mfg_a | mfg_b | mfg_c | mfg_d;
+ `ifdef VERILATOR
+@@ -2440,7 +2440,7 @@
+   // word was compared against the wrong page. Fix B: a register of its own, loaded as op_y is and given the + 4 on
+   // the edge ex_s0ok is set, so op_c = op_y + 4 * ex_s0ok while EX holds a uop (checked below).
+   logic [31:0] op_c;
+-  wire  [31:0] fsr     = fsr_mem[op_y[31:28]];         // mfsr(in)'s copy of the segment registers
++  wire  [31:0] fsr     = 32'd0;         // mfsr(in)'s copy of the segment registers
+   logic [3:0]  db_hit, db_go;
+   logic [14:0] db_pa;
+   logic [3:0]  db_wimg;
+@@ -2775,7 +2775,7 @@
+   wire md_wait = ex_is_md && !md_ready;
+   // sync waits until every access before it is done (an answer is only an
+   // acknowledge: a store may still be buffered on the memory side, d_idle)
+-  wire sync_wait = ex_valid && ex_u.sync && (wb_mayh || (m.valid && m_iss) || !d_idle);
++  wire sync_wait = 1'b0 && ex_valid && (wb_mayh || (m.valid && m_iss) || !d_idle);
+   // (ex_hold_o: every hold but a split's first cycle, mis_hold, which still
+   // makes its request and sends its first word to MEM)
+   // (R140) Each copy of EX's hold as three parts: one of every term formed inside the core (from registers,
+@@ -2784,7 +2784,7 @@
+   // hold (ppc_cpu spike: d_idle -> sync_wait_q -> qh_x -> f_hold -> fa_q's enable; the full build's worst,
+   // d_rdy's logic -> two LUTs -> qh_x -> f_hold -> fc_q, then into the single unit's operand select).
+   (* keep = 1 *) wire ex_vls  = ex_valid && ex_ls;
+-  (* keep = 1 *) wire ex_vsy  = ex_valid && ex_u.sync;
++  wire ex_vsy  = 1'b0;
+   (* keep = 1 *) wire m_vdw   = m.valid && mh_dw;                     // MEM waits on WB's unanswered request
+   (* keep = 1 *) wire lsf_wo  = ex_lsf && wb_out;                     // lu2_cf but for d_valid and d_eok
+   // ex_hold's copy
+@@ -2812,7 +2812,7 @@
+   // the queue pop's paths in the R63 batch-7 full builds)
+   wire  m_issq      = m.req && (!m_rpq || (m_rpx && !(sl_done && sl_bad)));
+   wire  ser_wait_q  = ex_valid && ex_serz && (wb_mayh || (m.valid && (m_issq || m.fld)));
+-  wire  sync_wait_q = ex_valid && ex_u.sync && (wb_mayh || (m.valid && m_issq) || !d_idle);
++  wire  sync_wait_q = 1'b0 && ex_valid && (wb_mayh || (m.valid && m_issq) || !d_idle);
+   // (the terms from registers in one part, qh_r; the deeper ones, mis_hold, ser_wait_q and md_wait, beside
+   // it in the last LUT)
+   (* keep = 1 *) wire qh_r = qh_1 || qh_2 || qh_3 || qh_4 || fp_wait || (ex_vsy && (wb_mayh || (m.valid && m_issq))) || (ex_vls && m_rph);
+@@ -3983,7 +3983,7 @@
+     mx.cr_we  = mx.cr_we || fp_crm != 32'd0;
+     cr_n      = cr_n | fp_crv;
+ 
+-    mx.result = res | ({32{ex_mfsr}} & fsr);             // mfsr(in): the sum is zero
++    mx.result = res;             // mfsr(in): the sum is zero
+     mx.cr     = cr_n;
+     mx.xer    = xer_n & XER_MASK;
+     mx.lr     = lr_in;
+@@ -4010,8 +4010,6 @@
+         10'd8:   begin mx.lr  = s_val;           mx.lr_we  = 1'b1; end
+         10'd9:   begin mx.ctr = s_val;           mx.ctr1 = (s_val == 32'd1); mx.ctr_we = 1'b1; end
+         10'd22:  begin mx.dec_we = 1'b1;         mx.sprv = s_val; end
+-        10'd284: begin mx.tb_we  = 1'b1;         mx.sprv = s_val; mx.tbu = 1'b0; end
+-        10'd285: begin mx.tb_we  = 1'b1;         mx.sprv = s_val; mx.tbu = 1'b1; end
+         // HID0: ICFI and DCFI read 0 (table 2-2); as written they go in hcfi
+         default: begin mx.spr_we = ex_w_spr;     mx.sprv = (ex_spr_idx == 6'd9) ? (s_val & ~32'h0000_0C00) : s_val;
+                        mx.hcfi = {2{ex_spr_idx == 6'd9}} & s_val[11:10]; end
+@@ -4034,10 +4032,10 @@
+     // so they are not held behind the trap compare (R23 timing)
+     mx.srr0 = (ex_u.op == OP_SC) ? ex_u.pc + 32'd4 : ex_u.pc;
+     mx.srr1 = (msr_q & SRR1_KEEP) |
+-              ((ex_u.op == OP_ILLEGAL) ? (ex_u.priv ? 32'h0004_0000 : 32'h0008_0000) :
+-               (ex_u.op == OP_TRAP) ? 32'h0002_0000 : 32'd0);
++              ((ex_u.op == OP_ILLEGAL) ? 32'h0008_0000 :
++               32'd0);
+     // tw / twi: the operands go to MEM, which compares them (R23 timing)
+-    mx.is_trap = (ex_u.op == OP_TRAP);
++    mx.is_trap = 1'b0;
+     mx.to      = ex_u.bo;
+     mx.ta      = x_val;
+     mx.tb      = y_val;
+@@ -4163,7 +4161,7 @@
+   // redirect from EX (younger instructions in ID and fetch are discarded)
+   logic [31:0] exc_vec;
+   always_comb begin
+-    exc_vec = msr_q[MSR_IP] ? 32'hFFF0_0000 : 32'd0;
++    exc_vec = 32'd0;
+     redirect_c    = 1'b0;
+     br_go         = 1'b0;
+     // b: a branch that falls through, or a redirect from MEM or WB. Which
+@@ -4286,7 +4284,7 @@
+   // first redirect, to the next instruction, keeps the MSR; a fired trap's
+   // second brings its own)
+   wire [31:0] redirect_msr = wb_trap ? wb_tmsr : m_kill ? m_msrx :
+-                             (ex_u.op == OP_TRAP && !ex_xcm) ? msr_q : mx.msr;
++                             mx.msr;
+   // (R108) fetch's three MSR bits by the same choice as fetch's redirect registers (rdf_x): MEM's kill or
+   // a fired trap (rd_kn) last, then EX's advance and m_z, each case's value formed beside them; EX's
+   // exception (ex_xcm, from the FPSCR and the interrupt) is one level from them. Through redirect and
+@@ -4296,7 +4294,7 @@
+   wire [31:0] fm_xc  = (msr_q & ~MSR_XCLR) | {31'd0, msr_q[MSR_ILE]};
+   wire [31:0] fm_mn  = ex_fsu ? fm_xc : ex_kmsr[0] ? s_val & MSR_MASK :
+                        ex_kmsr[1] ? (srr1_in & SRR1_KEEP) | (msr_q & 32'h0001_0000) : ex_kmsr[2] ? fm_xc : msr_q;
+-  wire [31:0] fm_r   = (ex_u.op == OP_TRAP) ? msr_q : fm_mn;
++  wire [31:0] fm_r   = fm_mn;
+   wire [2:0]  fm_q   = {f_tg, f_pr, f_ir};
+   wire [2:0]  fm_p   = wb_trap ? {wb_tmsr[MSR_TGPR], wb_tmsr[MSR_PR], wb_tmsr[MSR_IR]}
+                                : {m_msrx[MSR_TGPR], m_msrx[MSR_PR], m_msrx[MSR_IR]};
+@@ -4588,7 +4586,7 @@
+ 
+   // tw / twi decided here, on registered operands; a fired trap redirects to
+   // 0x700 from MEM and commits like any other exception
+-  wire m_trap = m.is_trap && (
++  wire m_trap = 1'b0 && m.is_trap && (
+                   (m.to[4] && $signed(m.ta) <  $signed(m.tb)) || (m.to[3] && $signed(m.ta) > $signed(m.tb)) ||
+                   (m.to[2] && m.ta == m.tb) || (m.to[1] && m.ta < m.tb) || (m.to[0] && m.ta > m.tb));
+   wire m_exc  = m.exc;                                  // sc / illegal commit at MEM exit
+@@ -4596,11 +4594,9 @@
+   // A fired trap commits and redirects from WB, one cycle on, from registered
+   // state (R23 timing): nothing younger can have issued, since EX already
+   // redirected the trap to its next instruction.
+-  logic        wb_trap;
++  wire         wb_trap = 1'b0;
+   logic [31:0] wb_tsrr0, wb_tsrr1, wb_tmsr;
+   always_ff @(posedge clk) begin
+-    if (rst) wb_trap <= 1'b0;
+-    else     wb_trap <= mem_adv && m_trap;
+     wb_tsrr0 <= m.srr0;
+     wb_tsrr1 <= m.srr1;
+     wb_tmsr  <= m.msr;
+@@ -4958,10 +4954,8 @@
+       ctr1_q <= 1'b0;
+       msr_q <= 32'h0000_0040;                            // IP: vectors at 0xFFF00000
+       res_q <= 1'b0;
+-      tb_q  <= 64'd0;
+       dec_q <= 32'hFFFF_FFFF;
+     end else begin
+-      if (tb_tick) tb_q <= tb_q + 64'd1;
+       dec_q <= dec_nx;
+       if (wb_trap) msr_q <= wb_tmsr;
+       if (mem_adv) begin
+@@ -4973,10 +4967,6 @@
+           if (m.ctr_we) begin ctr_q <= m.ctr; ctr1_q <= m.ctr1; end
+           if (m.res_set) res_q <= 1'b1;
+           if (m.res_clr) res_q <= 1'b0;
+-          if (m.tb_we) begin
+-            if (m.tbu) tb_q[63:32] <= m.sprv;
+-            else       tb_q[31:0]  <= m.sprv;
+-          end
+         end
+       end
+     end
+@@ -5018,7 +5008,6 @@
+   always_ff @(posedge clk) begin
+     if (m_ok && m.srw) begin
+       dsr_mem[m.ya[19:16]] <= m.sprv;
+-      fsr_mem[m.ya[19:16]] <= m.sprv;
+       isr_mem[m.ya[19:16]] <= m.sprv;
+     end
+     // tlbie: both ways of the set in both TLBs (5.4.3.2); tlbld / tlbli: the
+@@ -5254,9 +5243,9 @@
+   // from a duplicate of m.spr placed beside it, the MLAB's write address
+   // register missed hold by 0.085 ns (a round-2 cached full build); the
+   // setup side of that path has some 8 ns to spare
+-  (* keep = 1 *) wire [5:0] spr_wa = m.spr;
++  (* keep = 1 *) wire [4:0] spr_wa = m.spr[4:0];
+   always_ff @(posedge clk) begin
+-    if (m_ok && m.spr_we && m.spr >= 6'd2) spr_mem[spr_wa] <= m.sprv;
++    if (m_ok && m.spr_we && m.spr >= 6'd2 && m.spr < 6'd20) spr_mem[spr_wa] <= m.sprv;
+     if (rst) begin
+       srr0_q <= 32'd0;
+       srr1_q <= 32'd0;
+diff -ru ../maind/rtl/cpu/ppc_decode.sv stubD/ppc_decode.sv
+--- ../maind/rtl/cpu/ppc_decode.sv	2026-11-28 10:49:38.000000000 +0000
++++ stubD/ppc_decode.sv	2026-11-29 01:15:49.139649581 +0000
+@@ -220,9 +220,7 @@
+ 
+     case (opcd)
+       // ---------------------------------------------------------- immediates
+-      6'd3: begin                                     // twi
+-        u.op = OP_TRAP; u.a_used = 1'b1; u.bsel = BSEL_IMM; u.imm = simm;
+-      end
++      6'd3: u.op = OP_ILLEGAL;
+       6'd7: begin                                     // mulli
+         u.op = OP_MUL; u.a_used = 1'b1; u.bsel = BSEL_IMM; u.imm = simm; u.rd_we = 1'b1;
+       end
+@@ -268,7 +266,7 @@
+           10'd16:  begin u.op = OP_BRANCH; u.bkind = BR_BCLR;  end
+           10'd528: begin u.op = OP_BRANCH; u.bkind = BR_BCCTR; end
+           10'd50:  u.op = OP_RFI;
+-          10'd150: u.op = OP_ISYNC;                   // isync
++          10'd150: u.op = OP_ILLEGAL;
+           10'd0, 10'd33, 10'd129, 10'd193, 10'd225, 10'd257, 10'd289, 10'd417, 10'd449:
+                    u.op = OP_CRLOG;                   // mcrf and the eight CR logic ops
+           default: u.op = OP_ILLEGAL;
+@@ -332,7 +330,7 @@
+             10'd0, 10'd32: begin                                              // cmp cmpl
+               u.op = xo10[5] ? OP_CMPL : OP_CMP; u.a_used = 1'b1; u.b_used = 1'b1;
+             end
+-            10'd4: begin u.op = OP_TRAP; u.a_used = 1'b1; u.b_used = 1'b1; end // tw
++            10'd4: u.op = OP_ILLEGAL;
+             10'd28, 10'd60, 10'd124, 10'd284, 10'd316, 10'd412, 10'd444, 10'd476: begin
+               case (xo10)
+                 10'd28:  u.op = OP_AND;  10'd60:  u.op = OP_ANDC;
+@@ -382,7 +380,8 @@
+               u.a_used = (f_a != 5'd0); u.a_zero = 1'b1; u.b_used = 1'b1; u.s_used = 1'b1;
+               u.brev = (xo10 != 10'd150); u.cond = (xo10 == 10'd150);
+             end
+-            10'd339, 10'd371: begin u.op = OP_MFSPR; u.rd_we = 1'b1; end      // mfspr mftb
++            10'd339: begin u.op = OP_MFSPR; u.rd_we = 1'b1; end               // mfspr
++            10'd371: u.op = OP_ILLEGAL;
+             10'd467: begin u.op = OP_MTSPR; u.s_used = 1'b1; end              // mtspr
+             10'd19:  begin u.op = OP_MFCR;  u.rd_we = 1'b1; end
+             10'd144: begin u.op = OP_MTCRF; u.s_used = 1'b1; end
+@@ -390,15 +389,9 @@
+             10'd146: begin u.op = OP_MTMSR; u.s_used = 1'b1; end
+             10'd512: u.op = OP_MCRXR;
+             // segment registers and TLBs (603e 5.1.8, table 5-5)
+-            10'd210, 10'd242: begin                                           // mtsr mtsrin
++            10'd210: begin                                                    // mtsr
+               u.op = OP_MTSR; u.s_used = 1'b1;
+-              if (xo10 == 10'd242) u.b_used = 1'b1;
+-              else begin u.bsel = BSEL_IMM; u.imm = {insn[19:16], 28'd0}; end
+-            end
+-            10'd595, 10'd659: begin                                           // mfsr mfsrin
+-              u.op = OP_MFSR; u.rd_we = 1'b1;
+-              if (xo10 == 10'd659) u.b_used = 1'b1;
+-              else begin u.bsel = BSEL_IMM; u.imm = {insn[19:16], 28'd0}; end
++              u.bsel = BSEL_IMM; u.imm = {insn[19:16], 28'd0};
+             end
+             // FP loads and stores in the X form
+             10'd535, 10'd567, 10'd599, 10'd631,                              // lfsx lfsux lfdx lfdux
+@@ -415,7 +408,7 @@
+               u.cop = (xo10 == 10'd54) ? 3'd3 : (xo10 == 10'd86) ? 3'd4 : 3'd1;
+             end
+             10'd1014, 10'd470: begin                                          // dcbz dcbi
+-              if (xo10 == 10'd470 && pr) begin
++              if (1'b0 && xo10 == 10'd470 && pr) begin
+                 u.op = OP_ILLEGAL; u.priv = 1'b1;                             // supervisor-only (3.7.1)
+               end else begin
+                 u.op = OP_STORE; u.a_used = (f_a != 5'd0); u.a_zero = 1'b1; u.b_used = 1'b1; u.msize = 2'd2;
+@@ -425,9 +418,6 @@
+             10'd982: begin                                                    // icbi: not translated (3.7.8)
+               u.op = OP_NOP; u.icbi = 1'b1; u.a_used = (f_a != 5'd0); u.a_zero = 1'b1; u.b_used = 1'b1;
+             end
+-            10'd598: begin u.op = OP_NOP; u.sync = 1'b1; end                 // sync
+-            10'd854, 10'd566:                                                // eieio tlbsync
+-              u.op = OP_NOP;
+             default: u.op = OP_ILLEGAL;
+           endcase
+         end
+diff -ru ../maind/rtl/cpu/ppc_pdec.sv stubD/ppc_pdec.sv
+--- ../maind/rtl/cpu/ppc_pdec.sv	2026-11-28 10:49:38.000000000 +0000
++++ stubD/ppc_pdec.sv	2026-11-29 01:15:49.139742751 +0000
+@@ -42,7 +42,6 @@
+ 
+   always_comb begin
+       case (opc)
+-        6'd3: vo = 29'h04C00001;
+         6'd7: vo = 29'h02680001;
+         6'd8: vo = 29'h00200081;
+         6'd10: vo = 29'h02402001;
+@@ -82,12 +81,10 @@
+         10'd0, 10'd33, 10'd129, 10'd193, 10'd225, 10'd257, 10'd289, 10'd417, 10'd449: v19 = 29'h03E00020;
+         10'd16, 10'd528: v19 = 29'h04200020;
+         10'd50: v19 = 29'h04A00020;
+-        10'd150: v19 = 29'h05600020;
+         default: v19 = 29'h05C01020;
+       endcase
+       case (x)
+         10'd0: v31 = 29'h02200023;
+-        10'd4: v31 = 29'h04C00023;
+         10'd8, 10'd136, 10'd520, 10'd552, 10'd648: v31 = 29'h102000A3;
+         10'd10, 10'd138, 10'd522, 10'd650, 10'd778: v31 = 29'h100000A3;
+         10'd11, 10'd523: v31 = 29'h12A80023;
+@@ -114,12 +111,11 @@
+         10'd232, 10'd744: v31 = 29'h1020C081;
+         10'd234, 10'd746: v31 = 29'h1000C081;
+         10'd235: v31 = 29'h12680023;
+-        10'd242: v31 = 29'h04EA0026;
+         10'd266: v31 = 29'h10000023;
+         10'd284: v31 = 29'h10F5002E;
+         10'd306: v31 = 29'h052A0022;
+         10'd316: v31 = 29'h1092002E;
+-        10'd339, 10'd371: v31 = 29'h03290020;
++        10'd339: v31 = 29'h03290020;
+         10'd412: v31 = 29'h1137002E;
+         10'd444: v31 = 29'h1071002E;
+         10'd459: v31 = 29'h12E80023;
+@@ -130,12 +126,9 @@
+         10'd512: v31 = 29'h04000020;
+         10'd535: v31 = 29'h0C400132;
+         10'd536: v31 = 29'h1162002E;
+-        10'd566, 10'd598, 10'd854: v31 = 29'h05A00020;
+         10'd567: v31 = 29'h04400123;
+-        10'd595: v31 = 29'h050AE000;
+         10'd599: v31 = 29'h0C400A32;
+         10'd631: v31 = 29'h04400A23;
+-        10'd659: v31 = 29'h050A0022;
+         10'd663, 10'd983: v31 = 29'h0C600432;
+         10'd695: v31 = 29'h04600423;
+         10'd727: v31 = 29'h0C600C32;
+diff -ru ../maind/rtl/cpu/ppc_pdw.sv stubD/ppc_pdw.sv
+--- ../maind/rtl/cpu/ppc_pdw.sv	2026-11-28 10:49:38.000000000 +0000
++++ stubD/ppc_pdw.sv	2026-11-29 01:15:49.140071042 +0000
+@@ -110,8 +110,8 @@
+   always_comb begin
+     case (pd_spr)
+       10'd1:   pd_mf_sel = 3'd1;  10'd8:   pd_mf_sel = 3'd2;  10'd9:   pd_mf_sel = 3'd3;
+-      10'd22:  pd_mf_sel = 3'd4;  10'd268: pd_mf_sel = 3'd5;  10'd269: pd_mf_sel = 3'd6;
+-      10'd287: pd_mf_sel = 3'd7;  default: pd_mf_sel = 3'd0;
++      10'd22:  pd_mf_sel = 3'd4;  
++      default: pd_mf_sel = 3'd0;
+     endcase
+   end
+   // one flat case, every SPR the core has listed (the BAT range too): as a
+@@ -130,9 +130,6 @@
+       10'd19: pd_spr_idx = 6'd7;
+       10'd25: pd_spr_idx = 6'd8;
+       10'd1008: pd_spr_idx = 6'd9;
+-      10'd1009: pd_spr_idx = 6'd10;
+-      10'd1010: pd_spr_idx = 6'd11;
+-      10'd282: pd_spr_idx = 6'd12;
+       10'd976: pd_spr_idx = 6'd13;
+       10'd977: pd_spr_idx = 6'd14;
+       10'd978: pd_spr_idx = 6'd15;
+@@ -206,7 +203,7 @@
+       6'd46, 6'd47:               pd_immk = 3'd4;     // lmw stmw
+       6'd31: begin
+         if (pd_x == 10'd824) pd_immk = 3'd3;          // srawi
+-        if (pd_x == 10'd210 || pd_x == 10'd595) pd_immk = 3'd7;   // mtsr mfsr: SR || 28 zeros
++        if (pd_x == 10'd210) pd_immk = 3'd7;   // mtsr mfsr: SR || 28 zeros
+         if (pd_u.bsel == BSEL_ZERO)   pd_immk = 3'd5;
+         if (pd_u.bsel == BSEL_MINUS1) pd_immk = 3'd6;
+       end
+@@ -296,7 +293,7 @@
+     pd.fci     = pd_fst ? w[25:21] : w[10:6];
+     pd.fwcr    = pa_op && (pa_rc || (!pa_a && (pa_cmp || pa_mcrfs)));
+     pd.fck1    = pa_op && (pa_rc || (!pa_a && pa_mcrfs));
+-    pd.hh      = pd_op == 6'd31 && (pd_x == 10'd339 || pd_x == 10'd371) && (pd_spr == 10'd978 || pd_spr == 10'd979);
++    pd.hh      = pd_op == 6'd31 && (pd_x == 10'd339) && (pd_spr == 10'd978 || pd_spr == 10'd979);
+     pd.fdx     = pr_fdbl;
+     pd.uea     = pd_crack == 2'd1 && !pr_fdbl && !(pa_w || pr_fpw || pr_fhi) && !mark;
+     pd.ra0     = w[20:16] == 5'd0;

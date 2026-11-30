@@ -1,0 +1,171 @@
+diff -ru ../maind/rtl/cpu/ppc_core.sv stubB/ppc_core.sv
+--- ../maind/rtl/cpu/ppc_core.sv	2026-11-28 10:49:38.000000000 +0000
++++ stubB/ppc_core.sv	2026-11-29 01:05:03.172630937 +0000
+@@ -1178,7 +1178,7 @@
+         else if (LRA && f_lra)                                  rp_v <= 1'b1;
+         else if (LRA && bmis_q && bmr_q && cr_lrk_q)            rp_v <= 1'b1;   // the BTB's target replaced by the known one
+         else if ((bmis_q && bmr_q) || (ex_adv && ex_u.op == OP_BRANCH && ex_pred &&
+-                                       (ex_u.bkind == BR_BCLR || ex_u.bkind == BR_BCCTR))) rp_v <= 1'b0;
++                                       (ex_u.bkind == BR_BCLR || 1'b0))) rp_v <= 1'b0;
+         if (rst || redir_hard_q || t_go) rp_lq <= 1'b0;
+         else if (LRA && (f_lra || (bmis_q && bmr_q && cr_lrk_q))) rp_lq <= 1'b1;
+         if (t_go) rp_tgt <= bt_tgt;
+@@ -1187,7 +1187,7 @@
+         // allocation. The key of the last uop to leave EX is kept until another
+         // leaves (a MEM refetch, rt_q, uses it too: nothing younger leaves EX
+         // past a uop MEM kills)
+-        rx_q    <= ex_adv && ex_u.op == OP_BRANCH && !ex_xcm && (ex_u.bkind == BR_BCLR || ex_u.bkind == BR_BCCTR) &&
++        rx_q    <= ex_adv && ex_u.op == OP_BRANCH && !ex_xcm && (ex_u.bkind == BR_BCLR || 1'b0) &&
+                    ((ex_u.bo[4] && ex_u.bo[2]) || ex_u.bo[0]);
+         if (ex_adv && !m_kp) begin
+           rx_key_q  <= ex_u.pc[31:2] - {29'd0, ex_bk[2]} - (ex_bk[1] ? 30'd2 : 30'd1);
+@@ -2057,7 +2057,7 @@
+   wire        cr_b   = ex_crb_s[0] ? m_cr0[2'd3 - ex_u.crbb[1:0]] : cr_bn;
+   wire        res_in = !res_kill && ((m.valid && m.res_set) ? 1'b1 : (m.valid && m.res_clr) ? 1'b0 : res_q);
+   // EX is an mcrf of CR0 with CR0's Rc producer in MEM (its value taken in MEM)
+-  wire        ex_mcrf0 = ex_valid && ex_u.op == OP_CRLOG && ex_u.insn[10:1] == 10'd0 &&
++  wire        ex_mcrf0 = 1'b0 && ex_valid && ex_u.insn[10:1] == 10'd0 &&
+                          fs_rc0 && ex_u.crf_src == 3'd0;
+   wire        id_a0  = ex_mcrf0 && id_cba[4:2] == ex_u.crf;
+   wire        id_b0  = ex_mcrf0 && id_cbb[4:2] == ex_u.crf;
+@@ -2089,7 +2089,7 @@
+   // one AND-OR level from registers (R23 timing: the MLAB read and then an 8:1
+   // select by SPR were on EX's result path). DEC and the timebase count every
+   // tick, so they are still read in EX, as before.
+-  wire        id_k_spr = q_pd.rk == 5'd9 && !q_pd.mfcr && !q_pd.mfmsr;   // mfspr, mftb
++  wire        id_k_spr = q_pd.rk == 5'd9 && !1'b0 && !q_pd.mfmsr;   // mfspr, mftb
+   // the flip-flop SPRs: DSISR, DAR, the 603e table-search registers, and
+   // HASH1/HASH2, formed here (2.1.2.4): HTABORG[0-6], then HTABORG[7-15] OR
+   // the hash's upper nine bits under HTABMASK, then its lower ten, then zeros;
+@@ -2128,7 +2128,7 @@
+   // last: as the case, the SPR index's decode and the forward compare were
+   // five levels of select in front of ex_mfv (a round-2 cached full build,
+   // h0 into ex_mfv, -0.57 ns). id_mfv_c is the case form, kept for the check.
+-  wire        mk0   = !q_pd.mfcr && !q_pd.mfmsr;
++  wire        mk0   = !1'b0 && !q_pd.mfmsr;
+   wire        ksp   = mk0 && id_mf_sel == 3'd0 && id_spr_hit;
+   wire [5:0]  ix    = id_spr_idx;
+   // the array's read address through a LUT of its own (as the register
+@@ -2138,7 +2138,7 @@
+   wire [31:0] pvr_v = pvr_alt ? PVR2 : PVR;
+   (* keep = 1 *) wire [5:0] spr_ra = id_spr_idx;
+   wire        k_arr = ksp && !(ix == 6'd0 || ix == 6'd1 || ix == 6'd6 || ix == 6'd7 || (ix >= 6'd13 && ix <= 6'd18));
+-  wire [31:0] id_mfb = ({32{q_pd.mfcr && !q_pd.mfmsr}} & (m.valid ? m_cr : cr_q)) | ({32{q_pd.mfmsr}} & msr_q) |
++  wire [31:0] id_mfb = ({32{1'b0 && !q_pd.mfmsr}} & (m.valid ? m_cr : cr_q)) | ({32{q_pd.mfmsr}} & msr_q) |
+                        ({32{mk0 && id_mf_sel == 3'd1}} & xer_nx) | ({32{mk0 && id_mf_sel == 3'd2}} & lr_nx) |
+                        ({32{mk0 && id_mf_sel == 3'd3}} & ctr_nx) | ({32{mk0 && id_mf_sel == 3'd7}} & pvr_v) |
+                        ({32{ksp && ix == 6'd0}} & srr0_q) | ({32{ksp && ix == 6'd1}} & srr1_q) |
+@@ -2163,7 +2163,7 @@
+       3'd0:    id_mfv_c = id_spr_hit ? id_spr_v : 32'd0;
+       default: id_mfv_c = 32'd0;                         // DEC, TBL, TBU: read in EX
+     endcase
+-    if (q_pd.mfcr)  id_mfv_c = m.valid ? m_cr : cr_q;
++    if (1'b0)  id_mfv_c = m.valid ? m_cr : cr_q;
+     if (q_pd.mfmsr) id_mfv_c = msr_q;
+   end
+   // EX's selects: mf_b the captured value; mf_f a writer one step ahead of
+@@ -2172,7 +2172,7 @@
+   logic        mf_b, mf_c0;
+   logic [4:0]  mf_f;
+   logic [2:0]  mf_t;
+-  wire  [4:0]  id_mf_f = {q_pd.mfcr && ex_valid && ex_w_cr,
++  wire  [4:0]  id_mf_f = {1'b0 && ex_valid && ex_w_cr,
+                           id_k_spr && id_mf_sel == 3'd0 && ex_valid && ex_w_spr && ex_spr_idx == id_spr_idx,
+                           id_k_spr && id_mf_sel == 3'd3 && ex_valid && ex_w_ctr,
+                           id_k_spr && id_mf_sel == 3'd2 && ex_valid && ex_w_lr,
+@@ -3849,7 +3849,6 @@
+   always_comb begin
+     cr_f4 = 4'd0;
+     case (ex_u.op)
+-      OP_CRLOG: cr_f4 = cr_in_n[5'd31 - {ex_u.crf_src, 2'b00} -: 4];    // mcrf (a bit op takes cr_lb)
+       OP_MCRXR: cr_f4 = xer_in[31:28];
+       OP_STORE: cr_f4 = {2'b00, res_in, xer_in[31]};                   // stwcx.: CR0
+       default: ;
+@@ -3917,29 +3916,6 @@
+         mx.crf    = ex_u.crf;
+         mx.cr_we  = 1'b1;
+       end
+-      OP_CRLOG: begin
+-        if (ex_u.insn[10:1] == 10'd0)                        // mcrf
+-          begin
+-            // CR0 from an Rc producer one step ahead is taken in MEM, from the
+-            // committed CR, where that producer is by then: its zero detect
+-            // stays off EX's path
+-            cr_n[5'd31 - {ex_u.crf, 2'b00} -: 4]   = cr_in_n[5'd31 - {ex_u.crf_src, 2'b00} -: 4];
+-            mx.mcrf0 = ex_mcrf0;
+-            mx.crm[5'd31 - {ex_u.crf, 2'b00} -: 4] = 4'hF;
+-          end
+-        else
+-          begin
+-            cr_n[5'd31 - ex_u.crbd]   = cr_lb;
+-            mx.crm[5'd31 - ex_u.crbd] = 1'b1;
+-          end
+-        mx.cr_we = 1'b1;
+-      end
+-      OP_MTCRF: begin
+-        for (int f = 0; f < 8; f++) msk[31 - 4*f -: 4] = {4{ex_u.crm[7 - f]}};
+-        cr_n   = s_val;
+-        mx.crm = msk;
+-        mx.cr_we = 1'b1;
+-      end
+       OP_MCRXR: begin
+         cr_n[5'd31 - {ex_u.crf, 2'b00} -: 4]   = xer_in[31:28];
+         mx.crm[5'd31 - {ex_u.crf, 2'b00} -: 4] = 4'hF;
+@@ -3996,9 +3972,9 @@
+     // the prediction's refetches from MEM (mx.rtm), from its target in sprv
+     if (ex_u.op == OP_BRANCH) begin
+       mx.sprv = br_target;
+-      mx.rtm  = BTB && ex_pred && (ex_u.bkind == BR_BCLR || ex_u.bkind == BR_BCCTR) && br_taken && !rt_eq;
++      mx.rtm  = BTB && ex_pred && (ex_u.bkind == BR_BCLR || 1'b0) && br_taken && !rt_eq;
+       if (ex_u.lk) begin mx.lr = ex_u.pc + 32'd4; mx.lr_we = 1'b1; end
+-      if (ex_u.bkind != BR_B && ex_u.bkind != BR_BCCTR && !bo_noctr) begin
++      if (ex_u.bkind != BR_B && 1'b1 && !bo_noctr) begin
+         mx.ctr = ctr_dec; mx.ctr1 = (ctr_in == 32'd2); mx.ctr_we = 1'b1;
+       end
+     end
+@@ -4242,7 +4218,7 @@
+   // a register target fetch knew (LRA) is the register EX reads
+   always_ff @(posedge clk)
+     if (!rst && LRA && ex_valid && ex_adv && ex_u.op == OP_BRANCH && ex_pred && rp_lq && !ex_xcm &&
+-        (ex_u.bkind == BR_BCLR || ex_u.bkind == BR_BCCTR) && br_taken && !rt_eq)
++        (ex_u.bkind == BR_BCLR || 1'b0) && br_taken && !rt_eq)
+       $fatal(1, "LRA: branch at %08X: the look-ahead's target %08X is not the register's", ex_u.pc, {rp_tgt, 2'b00});
+ `endif
+ `endif
+@@ -4427,7 +4403,7 @@
+         mf_f       <= id_mf_f;
+         mf4c       <= {32{id_mf_f[4]}} & mx.crm;           // (m.crm next cycle: EX moves on)
+         mf4o       <= {32{id_mf_f[4]}} & ~mx.crm;
+-        mf_c0      <= q_pd.mfcr && ex_valid && ex_u.rc;
++        mf_c0      <= 1'b0 && ex_valid && ex_u.rc;
+         mf_b       <= id_rsel[8] && id_mf_t == 3'd0 && id_mf_f == 5'd0;
+         mf_t       <= id_mf_t;
+         ex_ltt     <= id_ltt;
+diff -ru ../maind/rtl/cpu/ppc_decode.sv stubB/ppc_decode.sv
+--- ../maind/rtl/cpu/ppc_decode.sv	2026-11-28 10:49:38.000000000 +0000
++++ stubB/ppc_decode.sv	2026-11-29 01:04:53.758184685 +0000
+@@ -266,11 +266,11 @@
+       6'd19: begin
+         case (xo10)
+           10'd16:  begin u.op = OP_BRANCH; u.bkind = BR_BCLR;  end
+-          10'd528: begin u.op = OP_BRANCH; u.bkind = BR_BCCTR; end
++          10'd528: u.op = OP_ILLEGAL;
+           10'd50:  u.op = OP_RFI;
+           10'd150: u.op = OP_ISYNC;                   // isync
+           10'd0, 10'd33, 10'd129, 10'd193, 10'd225, 10'd257, 10'd289, 10'd417, 10'd449:
+-                   u.op = OP_CRLOG;                   // mcrf and the eight CR logic ops
++                   u.op = OP_ILLEGAL;
+           default: u.op = OP_ILLEGAL;
+         endcase
+       end
+@@ -384,8 +384,8 @@
+             end
+             10'd339, 10'd371: begin u.op = OP_MFSPR; u.rd_we = 1'b1; end      // mfspr mftb
+             10'd467: begin u.op = OP_MTSPR; u.s_used = 1'b1; end              // mtspr
+-            10'd19:  begin u.op = OP_MFCR;  u.rd_we = 1'b1; end
+-            10'd144: begin u.op = OP_MTCRF; u.s_used = 1'b1; end
++            10'd19:  u.op = OP_ILLEGAL;
++            10'd144: u.op = OP_ILLEGAL;
+             10'd83:  begin u.op = OP_MFMSR; u.rd_we = 1'b1; end
+             10'd146: begin u.op = OP_MTMSR; u.s_used = 1'b1; end
+             10'd512: u.op = OP_MCRXR;

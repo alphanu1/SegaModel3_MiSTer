@@ -1,0 +1,630 @@
+diff -ru ../maind/rtl/cpu/ppc_core.sv stubF/ppc_core.sv
+--- ../maind/rtl/cpu/ppc_core.sv	2026-11-28 10:49:38.000000000 +0000
++++ stubF/ppc_core.sv	2026-11-29 01:20:10.373424782 +0000
+@@ -457,8 +457,8 @@
+   // the page MEM translates a replay on (EA[0-19], from EX's ea_x): EA's, or for a split's second word once its
+   // first has gone (m_x4) EA + 4's, a page crossing's second page (DMISS / DAR its first byte). Registers of their
+   // own beside m, loaded as it is (mem_t's layout, and so the system bench's checkpoints, stay as they were)
+-  logic [19:0] m_xpg;
+-  logic        m_x4;
++  wire  [19:0] m_xpg = m.result[31:12];
++  wire         m_x4 = 1'b0;
+   // m.pc + 4 (the refetch after an MMU write), registered from EX's ex_u.pc + 4, the adder LR, SRR0 and the
+   // redirect already share, so MEM's redirect has no adder of its own (area, R179)
+   logic [31:0] m_pc4;
+@@ -479,7 +479,7 @@
+   logic [63:0] wb_fdat_q;                              // the small unit's result
+   // the data answer: WB waits for it (pipelined loads, see "Memory ports")
+   logic        wb_iss, wb_got, wb_isld, wb_fhi, wb_c2; // a request made; answered; a load; lfd's high word; held last cycle
+-  logic        wb_sp0, wb_sp1;                         // a split's first word; a split load's second (its merge)
++  wire         wb_sp0 = 1'b0, wb_sp1 = 1'b0;
+   logic        wb_fl;                                  // wb_fpw && wb_isld: an FP load
+   logic        wb_live_q;                              // wb_isld && !wb_got, as its own register
+   logic [1:0]  wb_msize, wb_boff;
+@@ -2359,14 +2359,15 @@
+   // made: a store's bytes before the boundary are in memory (PEM 6.1.4), a
+   // load writes nothing (the instruction is run again by the handler's rfi,
+   // or the replay's refetch). String and LE accesses do not exist here.
+-  logic        ex_sp1, ex_s0ok, ex_lsm;                // the split's second cycle; its first word went; lmw / stmw
++  wire         ex_sp1 = 1'b0, ex_s0ok = 1'b0;
++  logic        ex_lsm;                                 // lmw / stmw
+   // (ex_msw / ex_msh: an integer word / halfword access that may split,
+   // registered from ID, so the split's hold is one LUT of registers and the
+   // sum's low bits: from the op decode it led a round-4 full build, ex_u.op
+   // through EX's hold into the fetch queue)
+   logic        ex_msw, ex_msh;
+   wire        ls_mem  = (is_ld || is_st) && ex_u.cop == 3'd0;
+-  wire        mis_x   = ex_msw ? boff != 2'd0 : ex_msh && boff == 2'd3;
++  wire        mis_x   = 1'b0;
+ `ifdef VERILATOR
+   always_ff @(posedge clk)
+     if (!rst && ex_valid && !ex_ifault && {ex_msw, ex_msh} != ({2{ls_mem && !ex_u.fp && !ex_u.reserve && !ex_u.cond && !ex_lsm}} &
+@@ -2381,7 +2382,7 @@
+   // f_hold -> fa_q's enable, -1.63 ns at 120 MHz)
+   (* keep = 1 *) wire xcm_ni = ex_ifault || xc_fpx || ex_fpun;     // ex_xcm without the interrupt
+   (* keep = 1 *) wire xci0   = irq_req && ex_first;                // xc_irq but for ex_s0ok
+-  wire        mis_hold = ex_valid && mis_x && !ex_sp1 && !xcm_ni && !(xci0 && !ex_s0ok);
++  wire        mis_hold = 1'b0;
+ `ifdef VERILATOR
+   always_ff @(posedge clk)
+     if (R1C && !rst && mis_hold != (ex_valid && mis_x && !ex_sp1 && !ex_xcm)) $fatal(1, "mis_hold by parts");
+@@ -2402,7 +2403,7 @@
+       2'd2, 2'd1: begin
+         st_data = (boff == 2'd0) ? vl : (boff == 2'd1) ? {vl[7:0], vl[31:8]} :
+                   (boff == 2'd2) ? {vl[15:0], vl[31:16]} : {vl[23:0], vl[31:24]};
+-        st_be   = ex_sp1 ? 4'(8'(smask) << (3'd4 - {1'b0, boff})) : smask >> boff;
++        st_be   = smask >> boff;
+       end
+       default: begin
+         st_data = {4{sv[7:0]}};
+@@ -2433,7 +2434,7 @@
+   // index and its page, which the DBAT and micro-TLB compares below translate;
+   // a second cycle whose first word replayed, ex_sp1 && !ex_s0ok, is EA's and
+   // replays again, so MEM translates the first word's page)
+-  wire  [31:0] ea_x    = op_x + op_y + {29'd0, ex_s0ok, 2'b00};   // = ea for loads and stores
++  wire  [31:0] ea_x    = op_x + op_y;
+   // (R186, D-70) the DBAT and micro-TLB compares' y operand: op_y with a split's + 4 for its second word in it
+   // (ex_s0ok), so the compares add two terms. With the + 4 as a third term of the low part, op_x[11:0] + op_y[11:0]
+   // + 4 can carry 2 into bit 12 (both halves FFD or above), which the carry-free compares cannot take: the second
+@@ -2887,12 +2888,12 @@
+   // a split's first word goes into MEM as a uop of its own (m.sp0) when it
+   // makes its request; otherwise (a replay, an exception) MEM takes nothing
+   // this cycle, and the uop goes next cycle as without a split
+-  wire   mis_go = mis_hold && !ex_hold_o && !xl_rp && !ex_xcm && !algn;
++  wire   mis_go = 1'b0;
+   // (R140) MEM's valid bit with the translation's replay (xl_rp, late from EX's sum) at the last LUT: through
+   // mis_go and d_req's shared logic it was two levels in front of m.valid (ppc_cpu spike: op_y -> the
+   // micro-TLB compare -> du_use -> xl_rp -> d_req -> m.valid, -1.88 ns at 120 MHz)
+   (* keep = 1 *) wire mv_a = ex_adv && !m_kp;
+-  (* keep = 1 *) wire mv_b = mis_hold && !ex_hold_o && !ex_xcm && !algn && !m_kp;
++  wire mv_b = 1'b0;
+ `ifdef VERILATOR
+   always_ff @(posedge clk)
+     if (R1C && !rst && (mv_a || (mv_b && !xl_rp)) != ((ex_adv || mis_go) && !m_kp)) $fatal(1, "m.valid's next value by parts");
+@@ -3873,8 +3874,8 @@
+     mx.req     = is_ld || (is_st && st_ok);
+     mx.msize   = ex_u.msize;
+     mx.boff    = boff;
+-    mx.sp0     = mis_hold;
+-    mx.sp1     = ex_sp1 && is_ld;
++    mx.sp0     = 1'b0;
++    mx.sp1     = 1'b0;
+     mx.algd4   = ex_lsm;
+     if (mis_hold) begin
+       mx.rd_we = 1'b0;                                   // (an update store writes rA from the second)
+@@ -4330,7 +4331,6 @@
+     // (R186) op_c: op_y's value, then op_y + 4 on the edge that sets ex_s0ok (mis_go && !m_kp, which only an EX
+     // that holds makes); reloaded with op_y as the next uop enters
+     if (!ex_hold || rl_y)      op_c <= rl_y ? ld_val : (({32{y_se}} & r_late) | y_fl | y_pre);
+-    else if (mis_go && !m_kp)  op_c <= {op_y[31:2] + 30'd1, op_y[1:0]};
+     if (!ex_hold || rl_a) op_a <= rl_a ? ld_val : (({32{a_se}} & r_late) | a_fl | a_pre);
+     if (!ex_hold || rl_s) op_s <= rl_s ? ld_val : (({32{s_se}} & r_late) | s_fl | s_pre);
+   end
+@@ -4350,8 +4350,6 @@
+   always_ff @(posedge clk) begin
+     if (rst) begin
+       ex_valid   <= 1'b0;
+-      ex_sp1     <= 1'b0;
+-      ex_s0ok    <= 1'b0;
+       ex_md_busy <= 1'b0;
+       md_have    <= 1'b0;
+       md_drop    <= 1'b0;
+@@ -4371,10 +4369,6 @@
+       if (ex_hold && m_kill) ex_valid <= 1'b0;         // a held uop killed from MEM leaves
+       // the split's second word: from the cycle after its first (made, or
+       // given up for a replay or exception) until the uop leaves EX
+-      if (!ex_hold || m_kill)                  ex_sp1 <= 1'b0;
+-      else if (mis_hold && !ex_hold_o && !m_kp) ex_sp1 <= 1'b1;
+-      if (!ex_hold || m_kill)                  ex_s0ok <= 1'b0;
+-      else if (mis_go && !m_kp)                ex_s0ok <= 1'b1;
+       if (!ex_hold) begin
+         md_have  <= 1'b0;
+         ex_valid <= id_adv;
+@@ -4393,8 +4387,8 @@
+         ex_md      <= id_rsel[7] && !q_pd.ifault;       // a marker's word is not run
+         ex_first   <= id_s0;
+         ex_lsm     <= q_pd.crack == 2'd2;                 // lmw / stmw
+-        ex_msw     <= id_mw && id_s0 && !q_pd.ifault;   // (an update load's second uop is its add)
+-        ex_msh     <= id_mh && id_s0 && !q_pd.ifault;
++        ex_msw     <= 1'b0;
++        ex_msh     <= 1'b0;
+         ex_step    <= id_step;
+         ex_ifault  <= q_pd.ifault;
+         ex_bk      <= {q_pd.bslot, q_pd.bpp, q_pd.bsq};
+@@ -4678,7 +4672,7 @@
+   // One merge serves MEM's early answer (a split's second word, or any load:
+   // its word twice) and WB's split second word arriving there (mg_wb): WB
+   // then holds, so MEM's uop is not taking its value in that cycle.
+-  wire         mg_wb = wb_valid && wb_sp1 && !wb_got;
++  wire         mg_wb = 1'b0;
+   wire  [31:0] mg_w1 = mg_wb ? d_rdata : (m_got ? m_dq : d_rdata);
+   wire  [31:0] mg_w0 = mg_wb ? mis_w0 : m.sp1 ? mis_w0_m : mg_w1;
+   wire  [1:0]  mg_sz = mg_wb ? wb_msize : m.msize;
+@@ -4692,8 +4686,8 @@
+   // from the port into wb_result (the 100 MHz release build's d_rdata and d_valid -> wb_result).
+   // (wb_adv && wb_sp0 is wb_valid && wb_sp0 && (wb_got || d_valid): a split's first word is an
+   // integer access that made its request, asserted below)
+-  wire         mg_sp = !mg_wb && m.sp1;                // w0 is a split's first word
+-  wire         mg_hd = wb_valid && wb_sp0;             // ... and it is in WB
++  wire         mg_sp = 1'b0;
++  wire         mg_hd = 1'b0;
+   wire         mg_1q = !mg_wb && m_got;                // w1 is m_dq, else the port's word
+   // a result byte's source byte in {w0, w1} (0-7) for data, else zero or the sign (byte 2's top bit)
+   function automatic logic [2:0] mg_ix(input logic [1:0] r, input logic [1:0] sz, input logic [1:0] bo,
+@@ -4758,8 +4752,6 @@
+       m.valid <= 1'b0;
+     end else if (!mem_hold) begin
+       m <= mx;
+-      m_xpg <= ea_x[31:12];
+-      m_x4  <= ex_s0ok;
+       m_pc4 <= ex_u.pc + 32'd4;                         // mx.pc + 4
+       for (int r = 0; r < 4; r++) mbx_q[r] <= mg_ix(r[1:0], mx.msize, mx.boff, mx.brev);
+       for (int r = 0; r < 4; r++) e_jq[r] <= la_ix(r[1:0], mx.msize, mx.boff, mx.brev);
+@@ -5215,21 +5207,18 @@
+       dcfi_q <= 1'b0;
+     end else begin
+       if (m_hid0) hid0_q <= m.sprv;
+-      if (m_hid0) hid_dce_q <= m.sprv[14];
+-      icfi_q <= m_hid0 && m.hcfi[1];
+-      dcfi_q <= m_hid0 && m.hcfi[0];
+     end
+   end
+-  assign hid_ice    = hid0_q[15];
+-  assign hid_dce    = hid_dce_q;
++  assign hid_ice    = 1'b1;
++  assign hid_dce    = 1'b1;
+ `ifdef VERILATOR
+   always_ff @(posedge clk) if (!rst && hid_dce_q != hid0_q[14]) $fatal(1, "HID0[DCE] copy");
+ `endif
+-  assign hid_ilock  = hid0_q[13];
+-  assign hid_dlock  = hid0_q[12];
+-  assign hid_icfi   = icfi_q;
+-  assign hid_dcfi   = dcfi_q;
+-  assign hid_noopti = hid0_q[0];
++  assign hid_ilock  = 1'b0;
++  assign hid_dlock  = 1'b0;
++  assign hid_icfi   = 1'b0;
++  assign hid_dcfi   = 1'b0;
++  assign hid_noopti = 1'b0;
+ 
+   // copies of SDR1, RPA and the BAT fields the translation reads
+   always_ff @(posedge clk) begin
+@@ -5300,8 +5289,6 @@
+         wb_dq     <= m_got ? m_dq : d_rdata;
+         wb_isld   <= m.is_load;
+         wb_fhi    <= m.fhi && !m_rpe && !m.algn;
+-        wb_sp0    <= m.sp0 && !m_rpe;
+-        wb_sp1    <= m.sp1 && !m_rpe;
+         wb_msize  <= m.msize;
+         wb_boff   <= m.boff;
+         wb_msigned <= m.msigned;
+@@ -5351,7 +5338,6 @@
+     // merged while WB holds; its two loads formed from d_valid beside the merge (R108)
+     if (wbr_ld)      wb_result <= ld_mg;
+     else if (wbr_rs) wb_result <= m.result;
+-    if (wb_adv && wb_sp0) mis_w0 <= ldw;                 // a split's first word, kept for its second
+   end
+ 
+   // =================================================================== events
+diff -ru ../maind/rtl/cpu/ppc_cpu.sv stubF/ppc_cpu.sv
+--- ../maind/rtl/cpu/ppc_cpu.sv	2026-11-28 10:49:38.000000000 +0000
++++ stubF/ppc_cpu.sv	2026-11-29 01:20:10.385047029 +0000
+@@ -224,7 +224,7 @@
+     .t_alloc (), .t_alloc_set (), .t_alloc_way (), .t_alloc_tag ()
+   );
+ 
+-  ppc_dcache #(.SNOOP (SNOOP), .EARLY (LU2), .WV (WV), .XLP (RPX)) u_dc (
++  ppc_dcache #(.SNOOP (1'b0), .EARLY (LU2), .WV (WV), .XLP (RPX)) u_dc (
+     .clk (clk), .rst (rst),
+     .d_req (d_req), .d_we (d_we), .d_addr (d_addr), .d_be (d_be), .d_wdata (d_wdata), .d_wimg (d_wimg),
+     .d_op (d_op), .d_rdy (d_rdy), .d_valid (d_valid), .d_rdata (d_rdata), .d_eword (d_eword), .d_eok (d_eok), .d_ew4 (d_ew4), .d_epw (d_epw),
+diff -ru ../maind/rtl/cpu/ppc_dcache.sv stubF/ppc_dcache.sv
+--- ../maind/rtl/cpu/ppc_dcache.sv	2026-11-28 10:49:38.000000000 +0000
++++ stubF/ppc_dcache.sv	2026-11-29 01:20:58.124438757 +0000
+@@ -345,7 +345,8 @@
+   logic [31:0] sb_wd, sbl_wd;
+ 
+   // UQ: a single access
+-  logic        uq_v, uq_we;
++  wire         uq_v = 1'b0;
++  logic        uq_we;
+   logic [31:2] uq_a;
+   logic [3:0]  uq_be;
+   logic [31:0] uq_wd;
+@@ -360,7 +361,8 @@
+   logic [6:0]  tw_lset;
+ 
+   // sweep
+-  logic        wk_act, wk_req, dcfi_q;
++  logic        wk_act, dcfi_q;
++  wire         wk_req = 1'b0;
+   logic [7:0]  wk_cnt;
+ 
+   // memory port
+@@ -404,10 +406,10 @@
+   // lookup cycle: the request's address and WIMG come from the core's EX
+   // translation, late in their cycle, and the compare after them did not
+   // close in the full build
+-  wire         r_rsv   = r_a[31:12] == RSV_TAG;
+-  wire         r_byp   = r_wimg[2] || !r_dce || r_rsv;
+-  wire         r_byp_l = x_v ? x_byp : r_byp;
+-  wire         r_rsv_l = x_v ? x_rsv : r_rsv;
++  wire         r_rsv   = 1'b0;
++  wire         r_byp   = 1'b0;
++  wire         r_byp_l = 1'b0;
++  wire         r_rsv_l = 1'b0;
+   wire  [1:0]  r_ph_l = x_v ? x_ph : 2'd0;
+   wire         rw_v_l = x_v && x_rwv;
+   wire  [6:0]  r_set = r_a_l[11:5];
+@@ -480,7 +482,7 @@
+   wire  [1:0]  hw     = enc4(hv);
+   wire  [1:0]  pw     = rw_v_l ? x_rw : st_mru; // the way the data output takes
+   (* keep = 1 *) wire hp  = hv[pw];
+-  wire         wt     = r_wimg_l[3];
++  wire         wt     = 1'b0;
+ 
+   // DQ: a miss or a cache operation, decided the cycle after its lookup
+   logic        dq_v, dq_any, dq_rsv;
+@@ -546,35 +548,28 @@
+     if (a_lk) begin
+       case (a_r_k_l)
+         K_LD:
+-          if (a_r_byp_l) begin
+-            if (a_dq_free) begin lkf.uq = 1'b1; lkf.ph2 = 1'b1; end
+-          end else if (a_any && a_hp && a_pm) begin
++          if (a_any && a_hp && a_pm) begin
+             if (a_dq_free) lkf.dq = 1'b1;
+           end else if (a_any) begin
+             lkf.st = 1'b1;
+             if (a_hp) lkf.ans = 1'b1; else lkf.rw = 1'b1;
+           end else if (a_dq_free) begin
+-            if (a_hid_dlock) begin lkf.uq = 1'b1; lkf.ph2 = 1'b1; end
+-            else           begin lkf.dq = 1'b1; lkf.ph1 = 1'b1; end
++            begin lkf.dq = 1'b1; lkf.ph1 = 1'b1; end
+           end
+         K_ST:
+-          if (a_r_byp_l) begin
+-            if (a_dq_free) begin lkf.uq = 1'b1; lkf.ans = 1'b1; end
+-          end else if (a_any) begin
+-            if (a_wp_free && (!a_wt || a_dq_free)) begin
+-              lkf.sb = 1'b1; lkf.uq = a_wt; lkf.ans = 1'b1; lkf.st = 1'b1; lkf.dirty = !a_wt;
++          if (a_any) begin
++            if (a_wp_free) begin
++              lkf.sb = 1'b1; lkf.ans = 1'b1; lkf.st = 1'b1; lkf.dirty = 1'b1;
+             end
+           end else if (a_dq_free) begin
+-            lkf.ans = 1'b1;
+-            if (a_wt || a_hid_dlock) lkf.uq = 1'b1; else lkf.dq = 1'b1;
++            lkf.ans = 1'b1; lkf.dq = 1'b1;
+           end
+         K_TCH:                                  // 3.2.4, 3.7.2: no-op if locked, disabled, W, I or G
+-          if (a_hid_noopti || !a_hid_dce || a_hid_dlock || a_r_byp_l || a_r_wimg_l[3] || a_r_wimg_l[0]) lkf.ans = 1'b1;
++          if (a_r_wimg_l[0]) lkf.ans = 1'b1;
+           else if (a_any) begin lkf.st = 1'b1; lkf.ans = 1'b1; end
+           else if (a_dq_free) begin lkf.dq = 1'b1; lkf.ans = 1'b1; end
+         K_DCBZ:                                 // 3.7.4; I or W is the core's alignment exception
+-          if (a_r_wimg_l[2] || a_r_wimg_l[3]) lkf.ans = 1'b1;
+-          else if (a_quiet) begin lkf.dq = 1'b1; lkf.ans = 1'b1; end
++          if (a_quiet) begin lkf.dq = 1'b1; lkf.ans = 1'b1; end
+         K_DCBST, K_DCBF, K_DCBI:
+           if (a_quiet) begin lkf.dq = 1'b1; lkf.ans = 1'b1; end
+         default: lkf.ans = 1'b1;
+@@ -700,12 +695,11 @@
+           if (dq_any && !dq_rsv) begin
+             do_z = 1'b1;
+             d_st = 1'b1; d_st_new = touch(dq_st, dq_hw); d_st_new[5 + dq_hw] = 1'b1;
+-          end else if (!hid_dlock && !dq_rsv) begin
++          end else begin
+             op_way = d_vic; do_z = 1'b1; do_tw = 1'b1; tw_tag = dq_a[31:12];
+             do_cp = d_vdirty; cp_from_vic = 1'b1;
+             d_st = 1'b1; d_st_new = touch(dq_st, d_vic); d_st_new[5 + d_vic] = 1'b1;
+-          end else
+-            do_cbz = 1'b1;                      // locked (or the bypass page): zeros to memory, no allocation
++          end
+         K_DCBST:                                // 3.7.5
+           if (dq_any && !dq_rsv && d_hdirty) begin
+             do_cp = 1'b1; d_st = 1'b1; d_st_new[5 + dq_hw] = 1'b0;
+@@ -774,9 +768,9 @@
+   // registers and their 8:1 select were; an MLAB's word is the registers' in every cycle, before and after a write)
+   (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] fbuf [8];
+   logic [7:0]  fav;
+-  wire fh = x_v && x_k == K_LD && !x_byp && x_ph == 2'd0 && f_act && f_k != K_ST && !f_mrg && x_a[31:5] == f_a[31:5] &&
++  wire fh = x_v && x_k == K_LD && x_ph == 2'd0 && f_act && f_k != K_ST && !f_mrg && x_a[31:5] == f_a[31:5] &&
+             fav[x_a[4:2]] && !mq_v && !dq_v && !uq_v;
+-  wire srd_ans  = (mp == MP_SRD) && m_rvalid;
++  wire srd_ans  = 1'b0;
+   wire cp_rd    = cp_act && !cp_cnt[3];
+   wire z_wr     = z_act && !z_wcp && !z_cnt[3];
+ 
+@@ -985,19 +979,16 @@
+ 
+     if (rst) begin
+       mq_v <= 1'b0; f_act <= 1'b0; cp_act <= 1'b0; z_act <= 1'b0; sb_v <= 1'b0; sbl_v <= 1'b0;
+-      uq_v <= 1'b0; wb_pend <= 1'b0; cb_zero <= 1'b0; mp <= MP_IDLE; m_req <= 1'b0;
+-      wk_act <= 1'b1; wk_cnt <= 8'd0; wk_req <= 1'b0; tw_last <= 1'b0; cp_dv <= 1'b0;
++      wb_pend <= 1'b0; cb_zero <= 1'b0; mp <= MP_IDLE; m_req <= 1'b0;
++      wk_act <= 1'b1; wk_cnt <= 8'd0; tw_last <= 1'b0; cp_dv <= 1'b0;
+     end else begin
+       // ---- sweep (reset, DCFI with the cache enabled: table 2-2)
+-      if (hid_dcfi && !dcfi_q && hid_dce) wk_req <= 1'b1;
+       if (wk_act) begin
+         tw_en_q  <= 2'b11;
+         tw_set_q <= wk_cnt[6:0];
+         tw_d_q   <= {4{RSV_TAG}};
+         wk_cnt   <= wk_cnt + 8'd1;
+         if (wk_cnt == 8'd127) wk_act <= 1'b0;
+-      end else if (wk_req && quiet && !r_v && !x_v && !sn_np) begin
+-        wk_req <= 1'b0; wk_act <= 1'b1; wk_cnt <= 8'd0; dcfi_ack <= 1'b1;
+       end
+ 
+       // ---- SB (its fields load every cycle; only sb_v waits on the compare)
+@@ -1008,11 +999,6 @@
+         sb_a <= r_a_l; sb_way <= hw; sb_be <= r_be_l; sb_wd <= r_wd_l;
+       end
+ 
+-      // ---- UQ (likewise, while it is free)
+-      if (l_uq) uq_v <= 1'b1;
+-      if (!uq_v) begin
+-        uq_we <= (r_k_l == K_ST); uq_a <= r_a_l; uq_be <= r_be_l; uq_wd <= r_wd_l;
+-      end
+ 
+       // ---- an allocation, in program order (the fill may start later)
+       if ((d_alloc && !d_mrg) || (do_tw && cp_from_vic)) begin
+@@ -1092,8 +1078,6 @@
+             wb_cnt <= 3'd0;
+           end else if (fill_go && !fs_int) begin
+             mp <= MP_RQ; m_req <= 1'b1; m_cmd <= MC_LINE_RD; m_addr <= {fs_a, 2'd0}; m_be <= 4'hF;
+-          end else if (uq_v && !f_act) begin
+-            mp <= MP_RQ; m_req <= 1'b1; m_cmd <= uq_we ? MC_WR : MC_RD; m_addr <= {uq_a, 2'd0}; m_be <= uq_be;
+           end
+         end
+         MP_RQ: if (m_ack) begin
+@@ -1101,8 +1085,7 @@
+           case (m_cmd)
+             MC_LINE_WR: mp <= MP_WB;
+             MC_LINE_RD: mp <= MP_FILL;
+-            MC_RD:      mp <= MP_SRD;
+-            default: begin mp <= MP_IDLE; uq_v <= 1'b0; end
++            default: mp <= MP_IDLE;
+           endcase
+         end
+         MP_WB: if (m_wnext) begin
+@@ -1110,7 +1093,6 @@
+           if (wb_cnt == 3'd7) begin mp <= MP_IDLE; wb_pend <= 1'b0; cb_zero <= 1'b0; end
+         end
+         MP_FILL: if (m_rvalid && f_cnt == 3'd7) mp <= MP_IDLE;
+-        MP_SRD: if (m_rvalid) begin mp <= MP_IDLE; uq_v <= 1'b0; end
+         default: mp <= MP_IDLE;
+       endcase
+     end
+@@ -1158,22 +1140,22 @@
+   assign sn_ack   = sn_ack_q;
+   assign res_kill = SNOOP && (rv_kill || (rsv_q && rv_new));
+ 
+-  assign m_wdata = (m_cmd == MC_WR) ? uq_wd : cb_zero ? 32'd0 : cbq[31:0];
++  assign m_wdata = cbq[31:0];
+   // a cast-out's lanes: the bytes the line has written (WV), every byte for a zeroed line (dcbz locked)
+-  assign m_wbe   = (!WV || cb_zero) ? 4'hF : ~{cb_u[0], cb_u[1], cb_u[2], cb_u[3]};
++  assign m_wbe   = (!WV) ? 4'hF : ~{cb_u[0], cb_u[1], cb_u[2], cb_u[3]};
+   // d_idle from a register (R140): its next value from the next state of each of the seventeen registers it
+   // reads. Formed in the cycle, the OR of those registers was two levels in front of the core's sync wait and
+   // from there EX's hold into every operand register's enable and the queue's pops (ppc_cpu spike: cp_act ->
+   // d_idle -> sync_wait_q -> qh_x -> f_hold -> fa_q's enable, -1.75 ns at 120 MHz, the spike's worst family).
+   // Each term below is that register's assignment above, in the same priority (a later assignment wins).
+-  wire wk_go    = !wk_act && wk_req && quiet && !r_v && !x_v && !sn_np;     // the sweep starts (wk_req clears)
++  wire wk_go    = 1'b0;     // the sweep starts (wk_req clears)
+   wire mp_wbend = mp == MP_WB && m_wnext && wb_cnt == 3'd7;
+-  wire mp_uqend = (mp == MP_RQ && m_ack && m_cmd == MC_WR) || (mp == MP_SRD && m_rvalid);
++  wire mp_uqend = 1'b0;
+   wire mpn_idle = (mp == MP_IDLE) ? !((wb_pend && !cp_act) || (fill_go && !fs_int) || (uq_v && !f_act)) :
+-                  (mp == MP_RQ)   ? (m_ack && m_cmd == MC_WR) :
++                  (mp == MP_RQ)   ? 1'b0 :
+                   (mp == MP_WB)   ? mp_wbend :
+                   (mp == MP_FILL) ? (m_rvalid && f_cnt == 3'd7) :
+-                  (mp == MP_SRD)  ? m_rvalid : 1'b1;
++                  1'b1;
+   wire mq_v_n   = (d_alloc && !fill_go) || (mq_v && !(fill_go && fs_mq));
+   wire f_act_n  = fill_go || (f_act && !(!beat_x && f_ph == 2'd3));
+   wire cp_act_n = do_cp || (fill_go && fs_cp) || (cp_act && !(!cp_rd && cp_dv));
+@@ -1181,11 +1163,11 @@
+   wire wbp_set  = (!do_cp && !(fill_go && fs_cp) && cp_act && !cp_rd && cp_dv && cp_wb) || do_cbz ||
+                   (!fill_go && f_act && !beat_x && f_ph == 2'd3 && f_wb);
+   wire wb_pend_n = !mp_wbend && (wbp_set || wb_pend);
+-  wire uq_v_n   = !mp_uqend && (l_uq || uq_v);
++  wire uq_v_n   = 1'b0;
+   wire sb_v_n   = l_sb || (f_act && f_ph == 2'd1 && f_k == K_ST);
+   wire tw_n     = wk_act || do_tw || fill_go;                                // tw_en_q's next value is nonzero
+   wire wk_act_n = wk_act ? wk_cnt != 8'd127 : wk_go;
+-  wire wk_req_n = !wk_go && (wk_req || (hid_dcfi && !dcfi_q && hid_dce));
++  wire wk_req_n = 1'b0;
+   wire fb_v_n   = !fill_go && f_act && beat_x;
+   // (d_req, late from EX's translation, joins at the last level: r_v_n is d_req || r_hold)
+   (* keep = 1 *) wire idl_n = !rst && !r_hold && !x_v_c && !l_dq && !mq_v_n && !f_act_n && !cp_act_n && !z_act_n &&
+diff -ru ../maind/rtl/cpu/ppc_icache.sv stubF/ppc_icache.sv
+--- ../maind/rtl/cpu/ppc_icache.sv	2026-11-28 10:49:38.000000000 +0000
++++ stubF/ppc_icache.sv	2026-11-29 01:21:26.159441770 +0000
+@@ -255,7 +255,8 @@
+   logic [7:0]  avail;                           // fill words written
+   logic        tw_last;
+   logic [IW-1:0] tw_lset;
+-  logic        wk_act, wk_req, icfi_q;
++  logic        wk_act, icfi_q;
++  wire         wk_req = 1'b0;
+   logic        ib2_q;                           // ISB: icbi's first set written, the second next
+   logic [7:0]  wk_cnt;
+ 
+@@ -316,7 +317,7 @@
+   always_ff @(posedge clk) if (!rst && !phit && !fast && i_req && !pend) pa_chk <= i_addr[31:2];
+   always_ff @(posedge clk) if (!rst && pend && pa != pa_chk) $fatal(1, "icache pa against its start-only load");
+ `endif
+-  wire         p_ui     = p_unc || (pend_new && (wi_q || pa[31:12] == RSV_TAG));
++  wire         p_ui     = 1'b0;
+   // (while a request is pending the tags out are always pa's set, valid and not a lookahead: ta_rd reads pa's
+   // set in every pending cycle and the request's own set in the cycle it starts, asserted below; so chk does not
+   // compare ta_idx with pa, which was on the data RAMs' address and the state write: timing, tclose3)
+@@ -325,7 +326,7 @@
+   // the 16 data RAMs' address was the system's worst I-cache path). The two differ only in a request's
+   // first pending cycle for the reserved page, which is a single read: it never uses the data RAMs, and
+   // p_unc holds it from the next cycle, so a read of pa + 1 there is never answered.
+-  wire         p_ui_a   = p_unc || (pend_new && wi_q);
++  wire         p_ui_a   = 1'b0;
+   wire         chk_a    = pend && !p_ui_a && !p_line && !t_haz && !wk_act;
+   wire         look     = !pend && ta_v && ta_look && kl_v && ta_idx == six(kl_e, kl[11:5] + 7'd1) && ta_exp == kl[31:12] &&
+                           !t_haz && !wk_act;
+@@ -340,7 +341,7 @@
+   logic        pre_q;
+   logic [1:0]  pw_q;
+   logic [19:0] ppa_q;
+-  wire         pre_take = PRE && i_pv && fast && !wk_act && !f_act && hid_ice;
++  wire         pre_take = PRE && i_pv && fast && !wk_act && !f_act;
+   // (pre_q: the last edge read the tags at T's set, so they are valid and not a lookahead; asserted below)
+   wire         pfast    = PRE && i_req && i_pre && pre_q && !pend && !t_haz && !wk_act && !f_act;
+   // each way's tag against the page, the stored way choosing last: the way
+@@ -349,7 +350,7 @@
+   logic [3:0]  pv;
+   always_comb
+     for (int w = 0; w < 4; w++) pv[w] = tg[w] == ppa_q;
+-  wire         phit     = pfast && pv[pw_q] && ppa_q != RSV_TAG;
++  wire         phit     = pfast && pv[pw_q];
+ `ifdef VERILATOR
+   always_ff @(posedge clk)
+     if (!rst && phit != (pfast && tg[pw_q] == ppa_q && ppa_q != RSV_TAG)) $fatal(1, "phit per way");
+@@ -371,8 +372,7 @@
+   always_comb begin
+     src = 2'd0;
+     if (pend && !wk_act) begin
+-      if (p_ui_a) src = 2'd2;
+-      else if (p_line) begin
++      if (p_line) begin
+         if (pfw_q) src = m_rvalid ? 2'd2 : 2'd3;   // the word is still on its way
+       end else src = 2'd1;
+     end
+@@ -382,8 +382,7 @@
+   always_comb begin
+     serve_r = 1'b0;
+     if (pend && !wk_act) begin
+-      if (p_ui_a) serve_r = (mp == MP_SRD) && m_rvalid;
+-      else if (p_line) begin
++      if (p_line) begin
+         if (pfw_q) serve_r = m_rvalid ? (beat && bw == pa[4:2]) : (fb_v && fb_w == pa[4:2]);
+         else serve_r = da_pq && da_av;
+       end
+@@ -400,8 +399,7 @@
+       if (any) begin
+         chk_hit = 1'b1;
+         if (WAYPRED && hv[st[4:3]] && da_pq && da_av) serve = 1'b1;
+-      end else if (hid_ilock) to_unc = 1'b1;
+-      else if (fill_ok) start_fill = 1'b1;
++      end else if (fill_ok) start_fill = 1'b1;
+     end
+   end
+ 
+@@ -431,7 +429,7 @@
+   // (rd_x: the read address of a request, i_req and !pend taken as given, so the core's i_req is the last select
+   // and not inside fast's net (fo 69), which came after the core's fetch issue in tz3_b8_s3's C2 path; tclose3)
+   (* keep = 1 *) wire sq_a  = i_seq && fs_q;                                         // fast, given i_req && !pend
+-  (* keep = 1 *) wire prt_a = PRE && i_pv && sq_a && !wk_act && !f_act && hid_ice;  // pre_take, given the same
++  (* keep = 1 *) wire prt_a = PRE && i_pv && sq_a && !wk_act && !f_act;  // pre_take, given the same
+   (* keep = 1 *) wire pfs_a = PRE && i_pre && pre_q && !t_haz && !wk_act && !f_act; // pfast, given the same
+   logic [DW-1:0] rd_x;
+   logic          da_av_x;
+@@ -546,7 +544,7 @@
+       endcase
+     i_way   <= (PRE && pre_q) ? pw_q : (src == 2'd1) ? st[4:3] : kl_way;
+     i_data2 <= dq2[kl_way];
+-    i_arr   <= !(pend && p_ui);
++    i_arr   <= 1'b1;
+     i_pa    <= (PRE && pre_q) ? ppa_q : pend ? pa[31:12] : nx[31:12];
+     stp_v   <= (chk_hit || start_fill || phit) && !rst && !wk_act;
+     stp_set <= ta_idx; stp_st <= st; stp_way <= pfast ? pw_q : start_fill ? vic : hw;
+@@ -569,7 +567,7 @@
+     if (rst) begin
+       pend <= 1'b0; fs_q <= 1'b0; f2_q <= 1'b0; kl_v <= 1'b0; nl_v <= 1'b0; kt_v <= 1'b0; f_act <= 1'b0; mp <= MP_IDLE; m_req <= 1'b0;
+       ib2_q <= 1'b0; kl_e <= 1'b0; nx_e <= 1'b0;
+-      wk_act <= 1'b1; wk_cnt <= 8'd0; wk_req <= 1'b0; tw_last <= 1'b0; ta_v <= 1'b0;
++      wk_act <= 1'b1; wk_cnt <= 8'd0; tw_last <= 1'b0; ta_v <= 1'b0;
+     end else begin
+       begin
+         // ---- the pre-read target, compared against the page and way the BTB holds
+@@ -586,8 +584,8 @@
+           nx      <= nxn;
+           if (kt_v) kt_v <= 1'b0;                      // this word is kl's first since the crossing
+           if (xing) begin                               // crossing into kl + 1
+-            fs_q <= nl_v && !f_act && hid_ice;
+-            f2_q <= nl_v && !f_act && hid_ice;          // its words 0 and 1
++            fs_q <= nl_v && !f_act;
++            f2_q <= nl_v && !f_act;          // its words 0 and 1
+             if (nl_v) begin
+               kl <= kl + 27'd1; kl_way <= nl_way;
+               kt_v <= 1'b1; kt_set <= six(kl_e, kl[11:5] + 7'd1); kt_st <= touch(nl_st, nl_way);
+@@ -600,31 +598,28 @@
+           end
+         end else if (i_req && !pend) begin
+           pend  <= 1'b1;
+-          p_unc <= !hid_ice;
+           fs_q  <= 1'b0;
+           f2_q  <= 1'b0;
+         end else if (pend) begin
+           fs_q <= 1'b0;
+           f2_q <= 1'b0;
+           nx   <= pa1; nx_e <= pa_e;                     // what follows pa, once it is answered
+-          p_unc <= p_ui;
+           if (serve) begin
+             if (p_line && !p_ui && serve_r) kt_v <= 1'b0;
+             i_valid <= 1'b1;
+             pend    <= 1'b0;
+-            fs_q    <= !p_ui && pa[4:2] != 3'd7 && hid_ice &&
++            fs_q    <= pa[4:2] != 3'd7 &&
+                        ave(pa[31:5], pae_c, pa1[4:2], f_act, f_line, fe_c, avail);
+-            f2_q    <= !p_ui && pa[4:2] < 3'd6 && hid_ice &&
++            f2_q    <= pa[4:2] < 3'd6 &&
+                        av(pa[31:5], pa1[4:2], f_act, f_line, avail) && av(pa[31:5], pa1[4:2] + 3'd1, f_act, f_line, avail);
+           end
+           if (chk) begin                                 // kl follows the line checked
+             kl <= pa[31:5]; kl_e <= pa_e; kl_way <= start_fill ? vic : hw;
+             kl_v <= chk_hit || start_fill; nl_v <= 1'b0; kt_v <= 1'b0;
+           end
+-          if (to_unc) p_unc <= 1'b1;
+         end else begin
+-          fs_q <= fs_q && kl_v && hid_ice;
+-          f2_q <= f2_q && kl_v && hid_ice;
++          fs_q <= fs_q && kl_v;
++          f2_q <= f2_q && kl_v;
+         end
+ 
+         if (pre_take) begin fs_q <= 1'b0; f2_q <= 1'b0; end   // T was read, not the next word
+@@ -637,15 +632,11 @@
+ 
+       // ---- sweep and icbi (the tag write port); they drop all that is known
+       // about lines, so they come after the paths above
+-      if (hid_icfi && !icfi_q && hid_ice) wk_req <= 1'b1;
+       if (wk_act) begin
+         tw_en_q <= 2'b11; tw_set_q <= IW'(wk_cnt); tw_d_q <= {4{RSV_TAG}};
+         wk_cnt  <= wk_cnt + 8'd1;
+         if (wk_cnt == 8'(NS - 1)) wk_act <= 1'b0;
+         kl_v <= 1'b0; nl_v <= 1'b0; fs_q <= 1'b0; f2_q <= 1'b0; kt_v <= 1'b0; pl_q <= 1'b0;
+-      end else if (wk_req && !f_act && mp_idle) begin
+-        wk_req <= 1'b0; wk_act <= 1'b1; wk_cnt <= 8'd0; icfi_ack <= 1'b1;
+-        kl_v <= 1'b0; nl_v <= 1'b0; fs_q <= 1'b0; f2_q <= 1'b0; kt_v <= 1'b0; pl_q <= 1'b0;
+       end else if (ISB && ib2_q) begin                  // icbi's second set: EA[19] = 1
+         tw_en_q <= 2'b11; tw_set_q <= six(1'b1, icbi_set); tw_d_q <= {4{RSV_TAG}};
+         icbi_ack <= 1'b1; ib2_q <= 1'b0;
+@@ -680,15 +671,14 @@
+       // ---- memory port
+       case (mp)
+         MP_IDLE: begin                                 // a fill or a single read, both of pa
+-          m_addr <= {pa, 2'd0}; m_be <= 4'hF; m_cmd <= start_fill ? MC_LINE_RD : MC_RD;
+-          if (start_fill || (pend && p_ui && !f_act && !wk_act)) begin mp <= MP_RQ; m_req <= 1'b1; end
++          m_addr <= {pa, 2'd0}; m_be <= 4'hF; m_cmd <= MC_LINE_RD;
++          if (start_fill) begin mp <= MP_RQ; m_req <= 1'b1; end
+         end
+         MP_RQ: if (m_ack) begin
+           m_req <= 1'b0;
+-          mp    <= (m_cmd == MC_LINE_RD) ? MP_FILL : MP_SRD;
++          mp    <= MP_FILL;
+         end
+         MP_FILL: if (m_rvalid && f_cnt == 3'd7) mp <= MP_IDLE;
+-        MP_SRD:  if (m_rvalid) mp <= MP_IDLE;
+         default: mp <= MP_IDLE;
+       endcase
+     end

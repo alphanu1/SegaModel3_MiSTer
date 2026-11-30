@@ -1,0 +1,66 @@
+--- a/rtl/cpu/ppc_dcache.sv
++++ b/rtl/cpu/ppc_dcache.sv
+@@ -158,7 +158,12 @@
+   // PRX: X waiting for its page holds the read port at its index (above)
+   parameter bit          PRX     = 1'b1,
+   // the translation-pending protocol (above); 0: d_xlp, d_xgo and d_xcan are ignored (tie them low)
+-  parameter bit          XLP     = 1'b0
++  parameter bit          XLP     = 1'b0,
++  // FBW: a line fill that needs no cast-out copy (a clean victim, no merge) goes out ahead of a write-back that
++  // is still pending, instead of behind it, unless it is the pending line itself (memory does not have it yet).
++  // The write-back follows when no such fill is waiting. Timing only: the same accesses, in another order on the
++  // port. 0: the write-back first, as before
++  parameter bit          FBW     = 1'b0
+ )(
+   input  logic        clk,
+   input  logic        rst,
+@@ -743,8 +748,7 @@
+ 
+   // ============================================================ the fill
+   // from MQ (older), or straight from DQ when the port is free
+-  wire fill_free = mp_idle && !wb_pend && !f_act && !cp_act && !z_act && !uq_v;
+-  wire fill_go   = fill_free && (mq_v || d_alloc);
++  wire fill_base = mp_idle && !f_act && !cp_act && !z_act && !uq_v;
+   wire fs_mq     = mq_v;                        // the fill's source
+   wire [31:2]  fs_a     = fs_mq ? mq_a     : dq_a;
+   wire [1:0]   fs_way   = fs_mq ? mq_way   : d_way;
+@@ -758,6 +762,7 @@
+   // WV: a store miss in work RAM is allocated without a read; the beats are made here
+   wire         fs_int   = WV && fs_k == K_ST && fs_a[31:23] == WVA;
+   wire         fs_cp    = fs_vd || fs_mrg;      // the line in the fill's way copied to the cast-out buffer
++  wire fill_go   = fill_base && (mq_v || d_alloc) && (!wb_pend || (FBW && !fs_cp && fs_a[31:5] != wb_a));
+   wire beat     = (mp == MP_FILL) && m_rvalid;
+   // an internal beat: one a cycle from the cycle after fill_go. A dirty victim's copy starts in that same cycle
+   // and has the read port first (RD_CP), so it reads word base + k in the cycle beat k is registered, and beat k
+@@ -1087,7 +1092,7 @@
+       // ---- memory port
+       case (mp)
+         MP_IDLE: begin
+-          if (wb_pend && !cp_act) begin
++          if (wb_pend && !cp_act && !(FBW && fill_go && !fs_int)) begin
+             mp <= MP_RQ; m_req <= 1'b1; m_cmd <= MC_LINE_WR; m_addr <= {wb_a, 5'd0}; m_be <= 4'hF;
+             wb_cnt <= 3'd0;
+           end else if (fill_go && !fs_int) begin
+--- a/rtl/cpu/ppc_cpu.sv
++++ b/rtl/cpu/ppc_cpu.sv
+@@ -43,6 +43,11 @@
+   parameter logic [31:0] PVR2     = PVR,              // read while pvr_alt is high (ppc_core)
+   parameter bit          BTB      = 1'b1,             // the core's BTB and the I-cache's pre-read port (D-30)
+   parameter bit          FETCH2   = 1'b0,             // two-word fetch (D-30; off by default, D-36)
++`ifdef M3_FBW
++  parameter bit          FBW      = 1'b1,             // a fill ahead of a pending write-back (ppc_dcache FBW)
++`else
++  parameter bit          FBW      = 1'b0,
++`endif
+ `ifdef M3_DIRN
+   parameter int          DIRN     = `M3_DIRN,         // the direction table's counters (ppc_core DIRN)
+ `else
+@@ -224,7 +229,7 @@
+     .t_alloc (), .t_alloc_set (), .t_alloc_way (), .t_alloc_tag ()
+   );
+ 
+-  ppc_dcache #(.SNOOP (SNOOP), .EARLY (LU2), .WV (WV), .XLP (RPX)) u_dc (
++  ppc_dcache #(.SNOOP (SNOOP), .EARLY (LU2), .WV (WV), .XLP (RPX), .FBW (FBW)) u_dc (
+     .clk (clk), .rst (rst),
+     .d_req (d_req), .d_we (d_we), .d_addr (d_addr), .d_be (d_be), .d_wdata (d_wdata), .d_wimg (d_wimg),
+     .d_op (d_op), .d_rdy (d_rdy), .d_valid (d_valid), .d_rdata (d_rdata), .d_eword (d_eword), .d_eok (d_eok), .d_ew4 (d_ew4), .d_epw (d_epw),

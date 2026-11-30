@@ -1,0 +1,738 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Sega Model 3 core for MiSTer FPGA
+// Copyright (C) 2026 alphanu1
+//
+// This program is free software: you can redistribute it and/or modify it
+// under the terms of the GNU General Public License as published by the Free
+// Software Foundation, either version 3 of the License, or (at your option)
+// any later version. See LICENSE for the full text.
+//
+// ---------------------------------------------------------------------------
+//
+// PowerPC 603e single-precision multiply-add path (study D-21): fadds, fsubs,
+// fmuls, fmadds, fmsubs, fnmadds, fnmsubs whose operands are all held exactly
+// in single (ppc_fpu_pkg::fpu_fast_route). Pipelined, one op a cycle, latency
+// sfma_latency(Q1 ... Q5) with the double unit's output register as the last
+// stage (6 with every boundary in).
+//
+// It gives the double unit's results bit for bit, by the same construction:
+// the exact product and the aligned addend added in a window, normalised,
+// rounded once to single [PEM 3.3.5, D.2]. Only the widths differ, because
+// every operand is a 24-bit significand with an exponent in -149 ... 127:
+//   V[74:0], V[i] weighs 2^(E0 + i - 1):
+//   V[48:1]  the 48-bit product (its leading one at V[48] or V[47]);
+//   V[74:51] the addend before alignment, shifted right by sh;
+//   V[0]     sticky: every addend bit shifted to or below it.
+// The anchors, the special operands riding the datapath, the zero-sum sign,
+// the rounding at a place moved up by d = -126 - E for a tiny result with
+// UE=0, the flags and FPRF are ppc_fpu_fma's (see its header), restricted to
+// single. Two things are done differently for the shorter pipe:
+//  - a tiny result's guard, round and LSB are read from the unnormalised sum
+//    at the fixed place 2^-149 (V[-148 - E0]), beside the leading-zero count,
+//    instead of through masks after the normalise shift;
+//  - the rounding carry selects between two finished results, so the add is
+//    not in front of the exponent, FPRF and overflow logic.
+//
+// EF = 1 (study R117, needs Q5): an op may take an operand from the op in R5 a cycle before that op's
+// result reaches the output register (in_sel = 3: its consumer issues LS - 1 cycles after it). S5 keeps in R5
+// the result's sign, its exponent field for both outcomes of S6's rounding carry kc (c1 or c2), and the
+// fraction bits S1 classifies; S1 runs twice, for kc = 0 and kc = 1, and R1 keeps both versions of the fields
+// that depend on it (r1x_q), chosen in S2 by kc as registered (r1_k). The significands R1 takes (frA, frC
+// into the multiplier, frB into the alignment shift) are the result's own, from S6 in that cycle. The
+// operands come in by a 4:1 select per operand (in_sel: 0 the operand register, 1 its held copy, 2 the
+// output register, 3 R5), so S1 sees one select level as with ppc_core's FP operand bypass. Valid only for
+// a producer issued with OE = UE = 0 (its result is then a single value; ppc_core's fr_sf).
+//
+// Stages (R1 ... R5 optional; the last is the double unit's output register):
+//   S1  classify, special result, exponent sums, alignment shift, anchor -> R1 (DSP in)
+//   S2  24 x 24 product; alignment shift and its sticky                   -> R2 (DSP out)
+//   S3  P +- addend and addend - P, sign                                   -> R3
+//   S4  select; leading and trailing zeros; a tiny result's guard and LSB  -> R4
+//   S5  normalise; rounding place, guard / sticky; exponent candidates     -> R5
+//   S6  round, exponent, overflow, defaults, NaN / inf / zero, flags        -> output register
+
+(* altera_attribute = "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF" *)
+module ppc_fpu_sfma
+  import ppc_fpu_pkg::*;
+#(
+  parameter int TAGW = 6,
+  parameter bit Q1 = 1'b1,
+  parameter bit Q2 = 1'b1,
+  parameter bit Q3 = 1'b1,
+  parameter bit Q4 = 1'b1,
+  parameter bit Q5 = 1'b1,
+  parameter bit EF = 1'b0
+) (
+  input  logic            clk,
+  input  logic            rst,
+
+  input  logic            in_valid,
+  input  fma_op_t         in_op,      // FMA_ADD ... FMA_NMSUB, single form
+  input  logic [7:0]      in_ctl,     // FPSCR[24:31]: VE OE UE ZE XE NI RN
+  input  logic [63:0]     in_a,
+  input  logic [63:0]     in_b,
+  input  logic [63:0]     in_c,
+  input  logic [TAGW-1:0] in_tag,
+  // EF: the operands by source (in_sel per operand, A B C: 0 in_*q, 1 in_*x, 2 in_fo, 3 R5); in_a ... in_c
+  // are not used then
+  input  logic [2:0][1:0] in_sel,
+  input  logic [63:0]     in_aq, in_bq, in_cq, in_ax, in_bx, in_cx, in_fo,
+
+  // the finished result, combinational from R5: into the output register
+  output logic            o_valid,
+  output logic [TAGW-1:0] o_tag,
+  output logic [63:0]     o_res,
+  output fpu_flags_t      o_flags
+);
+
+  localparam int EW = 13;
+  typedef logic signed [EW-1:0] exp_t;
+
+  // travels with an op to the end
+  typedef struct packed {
+    logic [TAGW-1:0] tag;
+    logic            negr, special, sp_isnan;
+    logic [1:0]      rmode;
+    logic            ve, oe, ue, ni;
+    logic            invalid;
+    logic            vxsnan, vximz, vxisi;
+  } side_t;
+
+  // ================================================================== S1
+  typedef struct packed {
+    logic [23:0] ma, mc, b;
+    logic [6:0]  sh;
+    exp_t        e0p, e0b;                // E0's two values, chosen in S2 by e0s
+    logic        e0s;
+    // for S2: the NaN operand choice, and the signs' inputs (the special
+    // value and the signs are formed there, so the NaN tests are not in
+    // front of R1's addend and signs: R63 batches 3 and 4, fa_q / fb_q into R1)
+    logic        a_nan, pb_nan, c_nan, a_s, b_s, c_s, pinf, sp_, sbe, has_b;
+    logic        pon;
+    side_t       sd;
+  } r1_t;
+
+  // S1 as a function of the op and its operands (only bits 63:29 of each are read), so EF can form it for
+  // both outcomes of the producer's rounding carry
+  function automatic r1_t s1f(input fma_op_t op, input logic [7:0] ctl, input logic [63:0] a, b, c,
+                              input logic [TAGW-1:0] tag);
+    logic has_b, has_c, subb, negr;
+    logic [10:0] a_e, b_e, c_e;
+    logic a_zero, b_zero, c_zr, a_e1, b_e1, c_e1, a_fz, b_fz, c_fz, a_inf, b_inf, a_nan, b_nan, a_snan, b_snan;
+    logic c_zero, c_inf, c_nan, c_snan, a_s, b_s, c_s;
+    logic pb_nan, nan_any, vxsnan, sp_, sbe, imz, pinf, isi, special, sp_isnan, prod_on, prod_live, add_on;
+    exp_t ep0, sh_raw, e0b, shc, shn, epc, epn;
+    logic sh_neg, sh_big, e0_b;
+    logic [6:0] sh;
+    logic [23:0] b_nrm, ma, mc;
+    r1_t  d;
+    has_b = 1'b1; has_c = 1'b1; subb = 1'b0; negr = 1'b0;
+    case (op)
+      FMA_ADD:   has_c = 1'b0;
+      FMA_SUB:   begin has_c = 1'b0; subb = 1'b1; end
+      FMA_MUL:   has_b = 1'b0;
+      FMA_MSUB:  subb = 1'b1;
+      FMA_NMADD: negr = 1'b1;
+      FMA_NMSUB: begin negr = 1'b1; subb = 1'b1; end
+      default:   ;
+    endcase
+
+    // An operand is a zero (exponent 0; the route lets no double denormal
+    // through), an infinity or NaN (exponent all ones), or a normalised value
+    // with a 24-bit significand. fadds multiply frA by 1.0.
+    a_e = a[62:52]; b_e = b[62:52]; c_e = c[62:52];
+    a_zero = (a_e == 11'd0); b_zero = (b_e == 11'd0); c_zr = (c_e == 11'd0);
+    a_e1 = (a_e == 11'h7FF); b_e1 = (b_e == 11'h7FF); c_e1 = (c_e == 11'h7FF);
+    a_fz = (a[51:29] == 23'd0); b_fz = (b[51:29] == 23'd0); c_fz = (c[51:29] == 23'd0);
+    a_inf = a_e1 & a_fz; b_inf = b_e1 & b_fz;
+    a_nan = a_e1 & ~a_fz; b_nan = b_e1 & ~b_fz;
+    a_snan = a_nan & ~a[51]; b_snan = b_nan & ~b[51];
+    c_zero = has_c & c_zr; c_inf = has_c & c_e1 & c_fz; c_nan = has_c & c_e1 & ~c_fz;
+    c_snan = c_nan & ~c[51];
+    a_s = a[63]; b_s = b[63]; c_s = has_c & c[63];
+
+    // special operands, as ppc_fpu_fma's S1b [PEM 3.3.1.7, D-4]
+    pb_nan  = has_b & b_nan;
+    nan_any = a_nan | pb_nan | c_nan;
+    vxsnan  = a_snan | (has_b & b_snan) | c_snan;
+    sp_     = a_s ^ c_s;
+    sbe     = b_s ^ subb;
+    imz     = has_c & ~a_nan & ~c_nan & ((a_inf & c_zero) | (a_zero & c_inf));
+    pinf    = (a_inf | c_inf) & ~a_nan & ~c_nan & ~imz;
+    isi     = has_b & pinf & b_inf & (sp_ != sbe);
+    // special = nan_any | imz | isi | pinf | binf, which is exactly "an operand
+    // the op reads has an all-ones exponent" (each infinity case needs one, and
+    // any infinity read is one of them): three levels instead of six
+    special  = a_e1 | (has_c & c_e1) | (has_b & b_e1);
+    sp_isnan = nan_any | imz | isi;
+
+    // (the special result's sign and the effective operation are formed in
+    // S2, from these registered: sp_sign2 below)
+    prod_on   = ~special;
+    prod_live = prod_on & ~a_zero & ~c_zero;
+    add_on    = special | (has_b & ~b_zero);
+
+    // unbiased exponents; sh puts the addend's hidden bit at V[74 - sh].
+    // ea + ec - eb + 27 is formed for both values of has_c from the raw
+    // fields (one three-input add each, with has_c, the op's, choosing after),
+    // and E0's choice between eb - 73 and ep0 is registered and made in S2,
+    // where E0 is first used: the has_c mux in front of the adders and the
+    // E0 mux after them led the core's spike (fc_q into R1, R63)
+    shc    = exp_t'({2'b00, a_e}) + exp_t'({2'b00, c_e}) - exp_t'({2'b00, b_e}) - exp_t'(996);
+    shn    = exp_t'({2'b00, a_e}) - exp_t'({2'b00, b_e}) + exp_t'(27);
+    epc    = exp_t'({2'b00, a_e}) + exp_t'({2'b00, c_e}) - exp_t'(2092);
+    epn    = exp_t'({2'b00, a_e}) - exp_t'(1069);
+    sh_raw = has_c ? shc : shn;                   // ea + ec - eb + 27
+    ep0    = has_c ? epc : epn;                   // ea + ec - 46
+    e0b    = exp_t'({2'b00, b_e}) - exp_t'(1096); // eb - 73
+    sh_neg = has_c ? shc < 0 : shn < 0;
+    sh_big = has_c ? shc > exp_t'(127) : shn > exp_t'(127);
+    // E0 = eb - 73 for a special result, no live product, or an addend above
+    // the window; else ep0
+    e0_b   = special || !prod_live || (add_on && sh_neg);
+    if (special || !prod_live)  sh = 7'd0;
+    else if (!add_on)           sh = 7'd127;
+    else if (sh_neg)            sh = 7'd0;
+    else if (sh_big)            sh = 7'd127;
+    else                        sh = sh_raw[6:0];
+
+    // The addend frB. A special result (a NaN operand's payload quieted, an
+    // infinity or the default QNaN) takes its place in S2, after the alignment
+    // shift, which is 0 for it.
+    b_nrm = {24{has_b & ~b_zero}} & {1'b1, b[51:29]};
+    ma = {~a_zero, a[51:29]};
+    mc = has_c ? {~c_zr, c[51:29]} : 24'h80_0000;
+
+    d.ma = ma;  d.mc = mc;  d.b = b_nrm;  d.sh = sh;  d.e0p = ep0;  d.e0b = e0b;  d.e0s = e0_b;
+    d.a_nan = a_nan;  d.pb_nan = pb_nan;  d.c_nan = c_nan;  d.a_s = a_s;  d.b_s = b_s;  d.c_s = c_s;
+    d.pinf = pinf;  d.sp_ = sp_;  d.sbe = sbe;  d.has_b = has_b;  d.pon = prod_on;
+    d.sd.tag      = tag;
+    d.sd.negr     = negr;
+    d.sd.special  = special;
+    d.sd.sp_isnan = sp_isnan;
+    d.sd.rmode    = ctl[1:0];
+    d.sd.ve       = ctl[7];
+    d.sd.oe       = ctl[6];
+    d.sd.ue       = ctl[5];
+    d.sd.ni       = ctl[2];
+    d.sd.invalid  = vxsnan | imz | isi;
+    d.sd.vxsnan   = vxsnan;
+    d.sd.vximz    = imz;
+    d.sd.vxisi    = isi;
+    return d;
+  endfunction
+
+  // the fields of R1 that depend on an EF operand's rounding carry (the exponent, and the classes an overflow
+  // to infinity, a flush or a result below the rounding place change); the signs, the NaN tests (an EF NaN is
+  // the producer's special result, whatever kc) and the significands do not
+  typedef struct packed {
+    logic [6:0] sh;
+    exp_t       e0p, e0b;
+    logic       e0s, pinf, pon, special, sp_isnan, invalid, vximz, vxisi;
+  } r1k_t;
+  function automatic r1k_t r1k_of(input r1_t d);
+    r1k_of = {d.sh, d.e0p, d.e0b, d.e0s, d.pinf, d.pon, d.sd.special, d.sd.sp_isnan, d.sd.invalid, d.sd.vximz, d.sd.vxisi};
+  endfunction
+  function automatic r1_t r1_with(input r1_t d, input r1k_t k);
+    r1_with = d;
+    {r1_with.sh, r1_with.e0p, r1_with.e0b, r1_with.e0s, r1_with.pinf, r1_with.pon, r1_with.sd.special,
+     r1_with.sd.sp_isnan, r1_with.sd.invalid, r1_with.sd.vximz, r1_with.sd.vxisi} = k;
+  endfunction
+
+  // EF: what R5 holds for the result's consumer (S5 below) and the S6 values the consumer's R1 takes
+  typedef struct packed {
+    logic        s;                       // the result's sign
+    logic [10:0] e0, e1;                  // its exponent field for kc = 0 / kc = 1
+    logic        q, nz;                   // fraction bit 51 and "fraction not zero" where it matters (e = 7FF)
+  } xf_t;
+  xf_t        xf5;                        // R5's (below)
+  logic       xkc6, xh6;                  // S6: the rounding carry (c1 or c2); the result's exponent is not 0
+  logic [22:0] xm6;                       // S6: the result's fraction bits 51:29
+
+  // R1 and R4 are kept where they are (preserve): Quartus merged R1 with
+  // the double unit's identical operand register (a route across both units,
+  // +0.06 ns), and retimed R4 into S5's normalise shift (-0.19 ns)
+  r1_t  s1_d;
+  (* preserve *) r1_t r1_q;
+  logic r1_v;
+  r1_t  r1e;                              // R1 as S2 sees it (EF: the kc version chosen)
+  generate if (!EF) begin : g_s1
+    assign s1_d = s1f(in_op, in_ctl, in_a, in_b, in_c, in_tag);
+    assign r1e  = r1_q;
+  end else begin : g_s1ef
+    // the operands, one 4:1 select each, for kc = 0 and kc = 1 (only the exponent differs: an R5 operand is
+    // {sign, its exponent for that kc, fraction 51:29 standing for its class bits})
+    logic [63:0] xo [2];
+    logic [63:0] opk [2][3];
+    logic [63:0] srcq [3], srcx [3];
+    assign srcq[0] = in_aq;  assign srcq[1] = in_bq;  assign srcq[2] = in_cq;
+    assign srcx[0] = in_ax;  assign srcx[1] = in_bx;  assign srcx[2] = in_cx;
+    always_comb
+      for (int k = 0; k < 2; k++) begin
+        xo[k] = {xf5.s, (k == 1) ? xf5.e1 : xf5.e0, xf5.q, 21'd0, xf5.nz, 29'd0};
+        for (int p = 0; p < 3; p++)
+          case (in_sel[p])
+            2'd0:    opk[k][p] = srcq[p];
+            2'd1:    opk[k][p] = srcx[p];
+            2'd2:    opk[k][p] = in_fo;
+            default: opk[k][p] = xo[k];
+          endcase
+      end
+    r1_t s1_0, s1_1;
+    assign s1_0 = s1f(in_op, in_ctl, opk[0][0], opk[0][1], opk[0][2], in_tag);
+    assign s1_1 = s1f(in_op, in_ctl, opk[1][0], opk[1][1], opk[1][2], in_tag);
+    // the significands of R5 operands: S6's result now
+    wire hb = !(in_op == FMA_MUL);
+    wire hc = !(in_op == FMA_ADD || in_op == FMA_SUB);
+    always_comb begin
+      s1_d = s1_0;
+      if (in_sel[0] == 2'd3) s1_d.ma = {xh6, xm6};
+      if (in_sel[2] == 2'd3 && hc) s1_d.mc = {xh6, xm6};
+      if (in_sel[1] == 2'd3) s1_d.b = {24{hb & xh6}} & {1'b1, xm6};
+    end
+    wire fw = (in_sel[0] == 2'd3) || (in_sel[1] == 2'd3) || (in_sel[2] == 2'd3);
+    r1k_t r1x_q;
+    logic r1_k;
+    always_ff @(posedge clk) begin
+      r1x_q <= r1k_of(s1_1);
+      r1_k  <= fw & xkc6;
+    end
+    assign r1e = r1_k ? r1_with(r1_q, r1x_q) : r1_q;
+`ifdef R104_CHECK
+    // an R5 operand is the result S6 forms now: R1, its kc version chosen, is S1 of these operands with that
+    // result in place
+    logic [63:0] chk [3];
+    r1_t ref1, eff1;
+    always_comb begin
+      for (int p = 0; p < 3; p++) chk[p] = (in_sel[p] == 2'd3) ? o_res : opk[0][p];
+      ref1 = s1f(in_op, in_ctl, chk[0], chk[1], chk[2], in_tag);
+      eff1 = (fw & xkc6) ? r1_with(s1_d, r1k_of(s1_1)) : s1_d;
+    end
+    always_ff @(posedge clk)
+      if (!rst && in_valid && fw) begin
+        if (!o_valid) $fatal(1, "sfma EF: an R5 operand with R5 empty");
+        if (r5_q.sd.oe || r5_q.sd.ue) $fatal(1, "sfma EF: the producer has OE or UE set");
+        if (ref1 != eff1) $fatal(1, "sfma EF: R1 %h against %h (kc %0d, sel %h; result %h, R5 e0 %h e1 %h s %b q %b nz %b, tiny %b zero %b rtz %b den_at %b ovf0 %b ovf_at %b)",
+                                 eff1, ref1, xkc6, in_sel, o_res, xf5.e0, xf5.e1, xf5.s, xf5.q, xf5.nz, r5_q.tiny, r5_q.zero, r5_q.rtz, r5_q.den_at, r5_q.ovf0, r5_q.ovf_at);
+      end
+`endif
+  end endgenerate
+  generate if (Q1) begin : g_r1
+    always_ff @(posedge clk) begin
+      if (rst) r1_v <= 1'b0;
+      else     r1_v <= in_valid;
+      r1_q <= s1_d;
+    end
+  end else begin : g_c1
+    assign r1_v = in_valid;
+    assign r1_q = s1_d;
+  end endgenerate
+
+  // ================================================================== S2
+  wire [47:0] prod2 = r1_q.ma * r1_q.mc;
+
+  // the addend at V[74:51], shifted right; bit j ends at V[51 + j - sh] and is
+  // sticky when that is 0 or below (a compare per bit, not a second shifter)
+  // A special result goes in unshifted (its sh is 0), chosen after the
+  // shift: a NaN operand's payload, quieted (frA's, frB's, frC's in that
+  // order; ma, b and mc hold them), else infinity (payload 0) or the
+  // default QNaN (its quiet bit)
+  wire        nan2 = r1e.a_nan | r1e.pb_nan | r1e.c_nan;
+  wire [22:0] nf2  = r1e.a_nan ? r1e.ma[22:0] : r1e.pb_nan ? r1e.b[22:0] : r1e.mc[22:0];
+  wire [23:0] spv2 = nan2 ? {1'b0, nf2 | (23'd1 << 22)} : {1'b0, r1e.sd.sp_isnan, 22'd0};
+  wire [73:0] al2 = r1e.sd.special ? {spv2, 50'd0} : {r1e.b, 50'd0} >> r1e.sh;
+  logic [23:0] lost2;
+  always_comb
+    for (int j = 0; j < 24; j++) lost2[j] = (8'(j) + 8'd51 <= {1'b0, r1e.sh});
+  wire st2 = !r1e.sd.special && |(r1e.b & lost2);
+  // the signs, as S1 had them (sp_sign: the special result's)
+  logic sp_sign2;
+  always_comb begin
+    if (r1e.a_nan)                              sp_sign2 = r1e.a_s;
+    else if (r1e.pb_nan)                        sp_sign2 = r1e.b_s;
+    else if (r1e.c_nan)                         sp_sign2 = r1e.c_s;
+    else if (r1e.sd.vximz | r1e.sd.vxisi)      sp_sign2 = 1'b0;
+    else if (r1e.pinf)                          sp_sign2 = r1e.sp_;
+    else                                        sp_sign2 = r1e.sbe;
+  end
+  wire r_sp2  = r1e.sd.special ? sp_sign2 : r1e.sp_;
+  wire r_sb2  = r1e.sd.special ? sp_sign2 : (r1e.has_b ? r1e.sbe : r1e.sp_);
+  wire effs2  = ~r1e.sd.special & (r_sp2 ^ r_sb2);
+
+  typedef struct packed {
+    logic [47:0] p;
+    logic [74:0] al;
+    exp_t        e0;
+    logic        sp, sb, effsub, pon;
+    side_t       sd;
+  } r2_t;
+  r2_t  s2_d, r2_q;
+  logic r2_v;
+  always_comb begin
+    s2_d.p = prod2;  s2_d.al = {al2, st2};  s2_d.e0 = r1e.e0s ? r1e.e0b : r1e.e0p;
+    s2_d.sp = r_sp2;  s2_d.sb = r_sb2;  s2_d.effsub = effs2;  s2_d.pon = r1e.pon;  s2_d.sd = r1e.sd;
+  end
+  generate if (Q2) begin : g_r2
+    always_ff @(posedge clk) begin
+      if (rst) r2_v <= 1'b0;
+      else     r2_v <= r1_v;
+      r2_q <= s2_d;
+    end
+  end else begin : g_c2
+    assign r2_v = r1_v;
+    assign r2_q = s2_d;
+  end endgenerate
+
+  // ================================================================== S3
+  // T1 = P +- addend, T2 = addend - P (used when T1 < 0); 76 bits, bit 75 the
+  // sign. Both are registered and the select made in S4: behind the 76-bit
+  // carry it missed by 0.11 ns.
+  wire [75:0] pw  = {27'd0, (r2_q.pon ? r2_q.p : 48'd0), 1'b0};
+  wire [75:0] aw  = {1'b0, r2_q.al};
+  wire [75:0] ax  = r2_q.effsub ? ~aw : aw;
+  wire [75:0] t1  = pw + ax + {75'd0, r2_q.effsub};
+  wire [75:0] t2  = aw + ~pw + 76'd1;
+  wire        neg3 = r2_q.effsub & t1[75];
+
+  // a tiny result rounds at 2^-149 = V[-148 - E0]: its guard's place, for S4
+  exp_t pd3;
+  assign pd3 = exp_t'(-149) - r2_q.e0;
+
+  typedef struct packed {
+    logic [74:0] t1, t2;
+    logic        neg;
+    exp_t        e0, pd;
+    logic        sign, effsub;
+    side_t       sd;
+  } r3_t;
+  r3_t  s3_d, r3_q;
+  logic r3_v;
+  always_comb begin
+    s3_d.t1 = t1[74:0];  s3_d.t2 = t2[74:0];  s3_d.neg = neg3;  s3_d.e0 = r2_q.e0;  s3_d.pd = pd3;
+    s3_d.sign = neg3 ? r2_q.sb : r2_q.sp;  s3_d.effsub = r2_q.effsub;  s3_d.sd = r2_q.sd;
+  end
+  // the select into each of S4's two counts from a copy of neg of its own
+  // (neg drove 150 selects; it led S4 on two seeds in the core's spike)
+  logic n3_lz, n3_tz;
+  generate if (Q3) begin : g_r3
+    (* preserve *) logic n3a, n3b;
+    always_ff @(posedge clk) begin
+      if (rst) r3_v <= 1'b0;
+      else     r3_v <= r2_v;
+      r3_q <= s3_d;
+      n3a  <= neg3;
+      n3b  <= neg3;
+    end
+    assign n3_lz = n3a;
+    assign n3_tz = n3b;
+  end else begin : g_c3
+    assign r3_v = r2_v;
+    assign r3_q = s3_d;
+    assign n3_lz = neg3;
+    assign n3_tz = neg3;
+  end endgenerate
+
+  // ================================================================== S4
+  wire [74:0] s4  = r3_q.neg ? r3_q.t2 : r3_q.t1;
+  wire [74:0] s4l = n3_lz ? r3_q.t2 : r3_q.t1;       // = s4
+  wire [74:0] s4t = n3_tz ? r3_q.t2 : r3_q.t1;       // = s4
+  // A special result is not shifted: a stopper at V[74] stops the count at 0.
+  wire force4 = r3_q.sd.special;
+  logic [6:0] lz4, tz4;
+  ppc_fpu_lzc #(.W(75)) u_lz (.clk (clk), .x (s4l | {force4, 74'd0}), .n (lz4));
+  logic [74:0] s_rev;
+  always_comb for (int i = 0; i < 75; i++) s_rev[i] = s4t[74 - i];
+  ppc_fpu_lzc #(.W(75)) u_tz (.clk (clk), .x (s_rev), .n (tz4));
+  wire zero4 = (s4 == 75'd0);
+
+  // a tiny result's guard V[pd] and LSB V[pd + 1], from the unshifted sum
+  wire pd_in = (r3_q.pd >= 0) && (r3_q.pd <= exp_t'(74));
+  wire pl_in = (r3_q.pd >= exp_t'(-1)) && (r3_q.pd <= exp_t'(73));
+  wire [6:0] pdi = r3_q.pd[6:0];
+  wire [6:0] pli = pdi + 7'd1;
+  wire g_den4 = pd_in & s4[pdi];
+  wire l_den4 = pl_in & s4[pli];
+
+  // E = E0 + 73 - lz: the compares S5 needs, as constants against lz
+  //   E < -126: lz > E0 + 199      E == -127: lz == E0 + 200
+  //   E > 127:  lz < E0 - 54       E == 127:  lz == E0 - 54
+  //   E < -151: lz > E0 + 224 (wholly below the guard bit at 2^-150)
+  //   E + 1023 (+ 192, - 192) = E0 + 1096 (+ 192, - 192) - lz
+  // E0 + 199 is clamped to -26 ... 75 (lz is 0 ... 75), so S5's tests and the
+  // rounding place d = lz - (E0 + 199) come from one 8-bit subtract (two
+  // 13-bit compares and a 13-bit subtract in front of the masks missed by
+  // 0.5 ns on one seed)
+  exp_t k199;
+  assign k199 = r3_q.e0 + exp_t'(199);
+  typedef struct packed {
+    logic [74:0] s;
+    logic [6:0]  lz, tz;
+    logic        zero, g_den, l_den;
+    exp_t        pd, k200, k54, kb;
+    logic [7:0]  kc;
+    logic        sign, effsub;
+    side_t       sd;
+  } r4_t;
+  r4_t  s4_d;
+  (* preserve *) r4_t r4_q;
+  logic r4_v;
+  always_comb begin
+    s4_d.s = s4;  s4_d.lz = lz4;  s4_d.tz = tz4;  s4_d.zero = zero4;
+    s4_d.g_den = g_den4;  s4_d.l_den = l_den4;  s4_d.pd = r3_q.pd;
+    s4_d.k200 = r3_q.e0 + exp_t'(200);
+    s4_d.k54  = r3_q.e0 - exp_t'(54);
+    s4_d.kc   = (k199 < exp_t'(-26)) ? 8'hE6 : (k199 > exp_t'(75)) ? 8'd75 : k199[7:0];
+    s4_d.kb   = r3_q.e0 + exp_t'(1096);
+    s4_d.sign = r3_q.sign;  s4_d.effsub = r3_q.effsub;  s4_d.sd = r3_q.sd;
+  end
+  generate if (Q4) begin : g_r4
+    always_ff @(posedge clk) begin
+      if (rst) r4_v <= 1'b0;
+      else     r4_v <= r3_v;
+      r4_q <= s4_d;
+    end
+  end else begin : g_c4
+    assign r4_v = r3_v;
+    assign r4_q = s4_d;
+  end endgenerate
+
+  // ================================================================== S5
+  // Normalise: only the top 27 bits are kept, n[74:48].
+  wire [74:0] n5 = r4_q.s << r4_q.lz;
+
+  exp_t lz5;
+  assign lz5 = exp_t'({6'd0, r4_q.lz});
+  wire force5 = r4_q.sd.special;
+  exp_t dd5;                                    // -126 - E
+  assign dd5 = lz5 - exp_t'({{5{r4_q.kc[7]}}, r4_q.kc});
+  wire lt126  = dd5 > 0;                        // E < -126
+  wire lt151  = dd5 > exp_t'(25);               // E < -151
+  wire tiny5  = ~force5 & ~r4_q.zero & lt126;
+  wire sden5  = ~r4_q.sd.ue & tiny5;          // denormalised: rounds at 2^-149
+  wire far5   = sden5 & lt151;
+  wire [4:0] d5 = !sden5 ? 5'd0 : far5 ? 5'd25 : dd5[4:0];
+
+  // the rounding place in z = {00, n[74:48]}: LSB at bit 3 + d
+  wire [28:0] z5 = {2'b00, n5[74:48]};
+  logic [28:0] keep5, one5;
+  always_comb
+    for (int i = 0; i < 29; i++) begin
+      keep5[i] = (6'(i) >= 6'd3 + {1'b0, d5});
+      one5[i]  = (6'(i) == 6'd3 + {1'b0, d5});
+    end
+
+  // guard, sticky, LSB: a normalised result's at fixed places of n, a
+  // denormalised one's from S4 (sticky: a one below V[pd], tz < pd)
+  wire [7:0] tzlz = {1'b0, r4_q.tz} + {1'b0, r4_q.lz};
+  wire st_n  = ~r4_q.zero & (tzlz < 8'd48);
+  wire x_den = ~r4_q.zero & (exp_t'({6'd0, r4_q.tz}) < r4_q.pd);
+  wire lsb5  = sden5 ? r4_q.l_den : n5[51];
+  wire g5    = sden5 ? r4_q.g_den : n5[50];
+  wire x5    = sden5 ? x_den : (n5[49] | n5[48] | st_n);
+
+  // the delivered biased exponent's candidates (FMA's bnu0/1/2, bo0/1):
+  // E + 1023 (+ 192 when tiny with UE=1), plus 0, 1 or 2; overflowing with
+  // OE=1, E + 1023 - 192 plus 0 or 1. Wholly below the guard, E reads -151.
+  // FPRF's single denormal class (FMA: delivered exponent below 897) needs no
+  // compare here: with single operands an exponent-adjusted result is never
+  // below 897 (a tiny product is at least 2^-298, +192 gives 917; an addend
+  // that cancels it is at least 2^-149), so it is exactly a denormalised result
+  // that did not round up to 2^-126.
+  typedef struct packed {
+    logic [10:0] v;
+  } bexp_t;
+  function automatic bexp_t bx_of(input exp_t v);
+    bx_of.v = v[10:0];
+  endfunction
+  exp_t bn5, bu5, bo5, base5;
+  assign bn5   = far5 ? exp_t'(872) : (r4_q.kb - lz5);
+  assign bu5   = r4_q.kb + exp_t'(192) - lz5;
+  assign bo5   = r4_q.kb - exp_t'(192) - lz5;
+  assign base5 = (tiny5 & r4_q.sd.ue) ? bu5 : bn5;
+  // bnu0/1/2 each formed from kb and lz on an add of its own, the tiny and
+  // far selects last: base5 + 1 and + 2 after the selects were two carry
+  // chains behind lz's compares (a D-36 round-1 uncached full build, r4_q.lz
+  // into r5_q.bnu2). base5 itself is left for the check below.
+  // (the constants written out, in the form the lines above use)
+  exp_t bnj5 [0:2];
+  wire  bu_s5 = tiny5 & r4_q.sd.ue;
+  assign bnj5[0] = bu_s5 ? (r4_q.kb + exp_t'(192) - lz5) : far5 ? exp_t'(872) : (r4_q.kb - lz5);
+  assign bnj5[1] = bu_s5 ? (r4_q.kb + exp_t'(193) - lz5) : far5 ? exp_t'(873) : (r4_q.kb + exp_t'(1) - lz5);
+  assign bnj5[2] = bu_s5 ? (r4_q.kb + exp_t'(194) - lz5) : far5 ? exp_t'(874) : (r4_q.kb + exp_t'(2) - lz5);
+`ifdef VERILATOR
+  always_ff @(posedge clk)
+    for (int j = 0; j < 3; j++)
+      if (!rst && bnj5[j] != base5 + exp_t'(j)) $fatal(1, "sfma bnu%0d against base5 + %0d", j, j);
+`endif
+
+  // EF: the result as its consumer's S1 sees it, for both outcomes of S6's rounding carry kc (with OE = UE = 0,
+  // the producers EF is used for): S6's cases in its order. A special result's fraction is s[73:51] (it is not
+  // shifted); with kc = 1 a result below the rounding place (rtz) is not 0, and with the rounding place at
+  // d = 25 (far5, or exactly 25) the carry is c2 (bnu2)
+  xf_t xf_s5;
+  always_comb begin
+    automatic logic rtz5   = (d5 >= 5'd24);
+    automatic logic toinf5 = (r4_q.sd.rmode == 2'b00) || (r4_q.sd.rmode == 2'b10 && !r4_q.sign) ||
+                             (r4_q.sd.rmode == 2'b11 && r4_q.sign);
+    automatic logic [10:0] om5 = toinf5 ? 11'h7FF : 11'h47E;
+    automatic logic ov0 = ~force5 & ~r4_q.zero & ~tiny5 & ~far5 & (lz5 < r4_q.k54);
+    automatic logic ov1 = ~force5 & ~r4_q.zero & ~tiny5 & ~far5 & (lz5 <= r4_q.k54);
+    automatic logic fl0 = r4_q.sd.ni & tiny5 & ~r4_q.sd.ue;
+    automatic logic fl1 = fl0 & ~(~far5 & (lz5 == r4_q.k200));
+    automatic logic flip5 = r4_q.sd.negr & ~(force5 & r4_q.sd.sp_isnan);
+    automatic logic zs5 = r4_q.effsub ? (r4_q.sd.rmode == 2'b11) : r4_q.sign;
+    xf_s5.s  = ((~force5 & r4_q.zero) ? zs5 : r4_q.sign) ^ flip5;
+    xf_s5.e0 = force5 ? 11'h7FF : r4_q.zero ? 11'd0 : ov0 ? om5 : (rtz5 || fl0) ? 11'd0 : bnj5[0][10:0];
+    xf_s5.e1 = force5 ? 11'h7FF : r4_q.zero ? 11'd0 : ov1 ? om5 : fl1 ? 11'd0 : (d5 == 5'd25) ? bnj5[2][10:0] : bnj5[1][10:0];
+    xf_s5.q  = force5 & r4_q.s[73];
+    xf_s5.nz = force5 & (r4_q.s[73:51] != 23'd0);
+  end
+
+  typedef struct packed {
+    logic [28:0] z, keep, one;
+    logic        lsb, g, x, rtz;
+    logic        tiny, zero, ovf0, ovf_at, den_at;
+    bexp_t       bnu0, bnu1, bnu2, bo0, bo1;
+    logic        sign, effsub;
+    side_t       sd;
+    xf_t         xf;                      // EF (S1 above)
+  } r5_t;
+  r5_t  s5_d, r5_q;
+  logic r5_v;
+  always_comb begin
+    s5_d.z = z5;  s5_d.keep = keep5;  s5_d.one = one5;
+    s5_d.lsb = lsb5;  s5_d.g = g5;  s5_d.x = x5 | far5;
+    s5_d.rtz = (d5 >= 5'd24);                 // nothing kept above the rounding place
+    s5_d.tiny = tiny5;  s5_d.zero = r4_q.zero;
+    s5_d.ovf0   = ~far5 & (lz5 < r4_q.k54);
+    s5_d.ovf_at = ~far5 & (lz5 == r4_q.k54);
+    s5_d.den_at = ~far5 & (lz5 == r4_q.k200);
+    s5_d.bnu0 = bx_of(bnj5[0]);
+    s5_d.bnu1 = bx_of(bnj5[1]);
+    s5_d.bnu2 = bx_of(bnj5[2]);
+    s5_d.bo0  = bx_of(bo5);
+    s5_d.bo1  = bx_of(bo5 + exp_t'(1));
+    s5_d.sign = r4_q.sign;  s5_d.effsub = r4_q.effsub;  s5_d.sd = r4_q.sd;
+    s5_d.xf = xf_s5;
+  end
+  generate if (Q5) begin : g_r5
+    always_ff @(posedge clk) begin
+      if (rst) r5_v <= 1'b0;
+      else     r5_v <= r4_v;
+      r5_q <= s5_d;
+    end
+  end else begin : g_c5
+    assign r5_v = r4_v;
+    assign r5_q = s5_d;
+  end endgenerate
+
+  // ================================================================== S6
+  side_t sd6;
+  assign sd6 = r5_q.sd;
+  wire spc6 = sd6.special;
+  wire g6 = r5_q.g, x6 = r5_q.x, lsb6 = r5_q.lsb;
+  logic inc6;
+  always_comb begin
+    case (sd6.rmode)
+      2'b00:   inc6 = g6 & (x6 | lsb6);
+      2'b01:   inc6 = 1'b0;
+      2'b10:   inc6 = ~r5_q.sign & (g6 | x6);
+      default: inc6 = r5_q.sign & (g6 | x6);
+    endcase
+    if (spc6) inc6 = 1'b0;
+  end
+  wire inexact6 = ~spc6 & (g6 | x6);
+  wire rzero6   = ~inc6 & r5_q.rtz;
+
+  // the kept bits masked at the adder's inputs (behind the normalise shift
+  // in S5 the mask missed by 0.39 ns)
+  wire [28:0] rr6 = (r5_q.z & r5_q.keep) + (inc6 ? r5_q.one : 29'd0);
+  wire        c2  = rr6[28], c1 = rr6[27];
+  wire [22:0] frac6 = rr6[25:3];
+
+  // Table 3-15 defaults for a disabled overflow
+  wire to_inf = (sd6.rmode == 2'b00) || (sd6.rmode == 2'b10 && !r5_q.sign) ||
+                (sd6.rmode == 2'b11 && r5_q.sign);
+  wire [62:0] ovf_mag = to_inf ? {11'h7FF, 52'd0} : 63'h47EF_FFFF_E000_0000;
+  wire zsign = r5_q.effsub ? (sd6.rmode == 2'b11) : r5_q.sign;
+  wire flip  = sd6.negr & ~(spc6 & sd6.sp_isnan);
+
+  // The two outcomes of the rounding carry c1, side by side; c2 (a single
+  // rounded up from wholly below 2^-150) only ever with c1 = 0. The add is
+  // then only in front of the fraction and the final select.
+  logic [63:0] res_k [2];
+  logic [4:0]  cls_k [2];
+  logic        ovf_k [2], ovfd_k [2];
+  genvar k;
+  generate for (k = 0; k < 2; k++) begin : g_fin
+    wire   ovf     = ~spc6 & ~r5_q.zero & ~r5_q.tiny & (r5_q.ovf0 | (r5_q.ovf_at & (k == 1)));
+    wire   ovf_dis = ovf & ~sd6.oe;
+    bexp_t bsel;
+    assign bsel    = (ovf & sd6.oe) ? ((k == 1) ? r5_q.bo1 : r5_q.bo0)
+                                    : (c2 ? r5_q.bnu2 : (k == 1) ? r5_q.bnu1 : r5_q.bnu0);
+    wire   res_den = r5_q.tiny & ~sd6.ue & ~rzero6 & ~(r5_q.den_at & (k == 1));
+    wire   flush   = sd6.ni & res_den;
+    wire   den_c   = r5_q.tiny & ~sd6.ue & ~(r5_q.den_at & (k == 1)) & ~(ovf & sd6.oe);
+    logic [63:0] r;
+    logic [4:0]  c;
+    always_comb begin
+      if (spc6)                 begin r = {r5_q.sign, 11'h7FF, frac6, 29'd0};
+                                      c = sd6.sp_isnan ? FPRF_QNAN : FPRF_PINF; end
+      else if (r5_q.zero)       begin r = {zsign, 63'd0};  c = FPRF_PZERO; end
+      else if (ovf_dis)         begin r = {r5_q.sign, ovf_mag};  c = to_inf ? FPRF_PINF : FPRF_PNORM; end
+      else if (rzero6 || flush) begin r = {r5_q.sign, 63'd0};  c = FPRF_PZERO; end
+      else                      begin r = {r5_q.sign, bsel.v, frac6, 29'd0};
+                                      c = den_c ? FPRF_PDEN : FPRF_PNORM; end
+      if (flip) r[63] = ~r[63];
+    end
+    assign res_k[k]  = r;
+    assign cls_k[k]  = c;
+    assign ovf_k[k]  = ovf;
+    assign ovfd_k[k] = ovf_dis;
+  end endgenerate
+
+  wire [63:0] res6 = c1 ? res_k[1] : res_k[0];
+  // EF: the rounding carry, and the result's significand for a consumer's R1 (exponent not 0: not a zero,
+  // not rounded to zero, not flushed)
+  assign xkc6 = c1 | c2;
+  assign xh6  = spc6 | ~(r5_q.zero | rzero6 | (sd6.ni & r5_q.tiny & ~sd6.ue & ~rzero6 & ~(r5_q.den_at & c1)));
+  assign xm6  = res6[51:29];
+  assign xf5  = r5_q.xf;
+  wire [4:0]  cls6 = c1 ? cls_k[1] : cls_k[0];
+  wire        ovf6 = c1 ? ovf_k[1] : ovf_k[0];
+  wire        ovd6 = c1 ? ovfd_k[1] : ovfd_k[0];
+  wire [4:0]  fprf6 = (cls6 == FPRF_QNAN || !res6[63]) ? cls6 :
+                      (cls6 == FPRF_PINF)  ? FPRF_NINF  :
+                      (cls6 == FPRF_PZERO) ? FPRF_NZERO :
+                      (cls6 == FPRF_PDEN)  ? FPRF_NDEN  : FPRF_NNORM;
+
+  wire wr6 = ~(sd6.invalid & sd6.ve);
+  logic fr6, fi6;
+  always_comb begin
+    fr6 = inc6 & ~ovd6;
+    fi6 = inexact6 | ovd6;
+    if (sd6.invalid) begin fr6 = 1'b0; fi6 = 1'b0; end
+  end
+
+  assign o_valid = r5_v;
+  assign o_tag   = sd6.tag;
+  assign o_res   = res6;
+  always_comb begin
+    o_flags            = '0;
+    o_flags.wr         = wr6;
+    o_flags.frfi_we    = 1'b1;
+    o_flags.fr         = fr6;
+    o_flags.fi         = fi6;
+    o_flags.fprf_we    = wr6;
+    o_flags.fpcc_we    = 1'b0;
+    o_flags.fprf       = fprf6;
+    o_flags.exc.vxsnan = sd6.vxsnan;
+    o_flags.exc.vximz  = sd6.vximz;
+    o_flags.exc.vxisi  = sd6.vxisi;
+    o_flags.exc.ox     = ovf6;
+    o_flags.exc.ux     = r5_q.tiny & (sd6.ue | inexact6);
+    o_flags.exc.xx     = fi6;
+  end
+
+endmodule

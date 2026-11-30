@@ -1,0 +1,609 @@
+// cpu-rebuild prototype: the integer pipeline of the 140 MHz design, built to the stage rule and working (it runs
+// PowerPC code against a reference model in proto/ipipe/tb). Not the core: a subset of the integer ISA, no MMU
+// beyond the micro-TLB compare of the load path, no FPU, no interrupts. What it is for: the central claim, that an
+// integer pipeline with full forwarding, load-use 3, precise flushes and holds closes with margin when
+//   - every hold is one registered bit (run_q) decided the cycle before it acts,
+//   - forwarding selects come from registers (program-order distances made at predecode, stage positions tracked),
+//   - the special registers are written speculatively in EX and restored from WB's committed copies on a flush,
+//   - the load path is three stages (EA into the arrays; arrays out, tag compares; way select into the forward).
+//
+//   F0  pc -> the instruction RAM's address         F1  word out, slot selects      F2  predecode, distances -> queue
+//   RR  queue head: GPR MLAB read, forward select, issue      EX  ALU loop, EA -> D arrays, branch resolve
+//   M1  arrays out, micro-TLB and tag compares, per-way alignment     M2  way select, the load's forward
+//   WB  GPR write, committed copies
+//
+// Result classes: fast (add / logical, and rotate-and-mask with ROTF = 1) forwards from EX into the next uop's
+// operand registers; mid (rotate-and-mask with ROTF = 0) from M1's register; late (loads, shifts by a register)
+// from M2. Branches are predicted not taken and resolved in EX through a registered redirect.
+package ipk;
+  typedef struct packed {
+    logic        we;            // writes GPR rd
+    logic [4:0]  rd;
+    logic        ua, ub, us;    // the operand slots that read a GPR
+    logic [4:0]  ra, rb, rs;
+    logic [3:0]  da, db, ds;    // each slot's producer: one-hot, the k-th uop before this one in program order
+    logic        uimm;          // y = imm
+    logic        ylr, yctr;     // y = LR / CTR (mfspr)
+    logic [31:0] imm;           // immediate, rotate mask, or the link value
+    logic        g_add, inv_x;
+    logic [1:0]  cin;           // 0 zero, 1 one, 2 CA
+    logic        ca_we;
+    logic [3:0]  tt;            // logical truth table, indexed {x, y}; 0 when not a logical op
+    logic        rot, ins;
+    logic [4:0]  sh;
+    logic        slow, sdir;    // shift by y: sdir 0 left, 1 right
+    logic        cmp, cmps, rc;
+    logic [2:0]  crf;
+    logic        ld, st, sx;
+    logic [1:0]  sz;            // 0 byte, 1 half, 2 word
+    logic        br, lk, blr;
+    logic [4:0]  bo, bi;
+    logic [29:0] tgt;
+    logic        lr_we, ctr_we;
+    logic [1:0]  cls;           // 0 fast, 1 mid, 2 late
+    logic [29:0] pc;
+    logic        ill;
+  } uop_t;
+endpackage
+
+module ipipe
+  import ipk::*;
+#(parameter bit ROTF = 1'b1) (
+  input  logic        clk, rst,
+  // instruction RAM write port (the bench loads the program; virtual pins in the fit)
+  input  logic        im_we,
+  input  logic [9:0]  im_wa,
+  input  logic [31:0] im_wd,
+  // D side set-up: micro-TLB entries and tag writes (the bench maps four pages; virtual pins in the fit)
+  input  logic        du_we,
+  input  logic [1:0]  du_ix,
+  input  logic [19:0] du_pgi, du_pai,
+  input  logic        tg_we,
+  input  logic [1:0]  tg_way,
+  input  logic [6:0]  tg_set,
+  input  logic [19:0] tg_d,
+  // injected events: a lookup that misses once (replayed after inj_n cycles), a fault on a memory uop
+  input  logic        inj_miss, inj_exc, inj_pw,
+  input  logic [3:0]  inj_n,
+  // retirement
+  output logic        rt_v, rt_exc, rt_we,
+  output logic [29:0] rt_pc,
+  output logic [4:0]  rt_rd,
+  output logic [31:0] rt_val,
+  output logic [31:0] c_cr, c_lr, c_ctr,
+  output logic        c_ca
+);
+  localparam logic [29:0] VEC = 30'h0000_0040;   // word address of the fault vector
+
+  // ------------------------------------------------------------------------------------------------ front end
+  logic        run_q;                      // the one hold: every stage from EX on moves when it is high
+  logic        redir_q, exc_q;             // registered redirect (EX mispredict) and fault flush (M2)
+  logic [29:0] redir_tgt_q;
+  wire         flush = redir_q | exc_q;
+  wire  [29:0] flush_tgt = exc_q ? VEC : redir_tgt_q;
+
+  logic [29:0] pc_q, f1_pc, f2_pc;
+  logic        f1_v, f2_v, f3_v;
+  logic [2:0]  out_q;                      // words fetched and not yet issued
+  logic        issue;
+  wire         fen = out_q < 3'd5;
+  wire  [29:0] pc_n = flush ? flush_tgt + 30'd1 : fen ? pc_q + 30'd1 : pc_q;
+  wire  [29:0] im_ra = flush ? flush_tgt : pc_q;
+  (* ramstyle = "M10K, no_rw_check" *) logic [31:0] im [0:1023];
+  logic [31:0] im_q;
+  always_ff @(posedge clk) begin
+    if (im_we) im[im_wa] <= im_wd;
+    im_q <= im[im_ra[9:0]];
+  end
+  // F1: the word out of the RAM; the slot selects that depend on the opcode alone
+  logic [31:0] f2_w;
+  logic        f2_sA, f2_dA;               // the a slot reads the rS field; the destination is the rA field
+  wire  [5:0]  f1_op = im_q[31:26];
+  wire  [9:0]  f1_xo = im_q[10:1];
+  wire         f1_x31log = f1_op == 6'd31 && (f1_xo == 10'd28 || f1_xo == 10'd60 || f1_xo == 10'd444 || f1_xo == 10'd412 ||
+                           f1_xo == 10'd316 || f1_xo == 10'd124 || f1_xo == 10'd476 || f1_xo == 10'd284 || f1_xo == 10'd24 ||
+                           f1_xo == 10'd536);
+  wire         f1_sA = f1_op == 6'd20 || f1_op == 6'd21 || (f1_op >= 6'd24 && f1_op <= 6'd29) || f1_x31log;
+  always_ff @(posedge clk) begin
+    if (rst) begin pc_q <= '0; f1_v <= 1'b0; f2_v <= 1'b0; f3_v <= 1'b0; end
+    else begin
+      pc_q <= pc_n;
+      f1_v <= !flush ? fen : 1'b1;         // a flush reads its target in this cycle
+      f1_pc <= im_ra;
+      f2_v <= f1_v && !flush;
+      f3_v <= f2_v && !flush;
+    end
+    f2_w <= im_q; f2_pc <= f1_pc; f2_sA <= f1_sA; f2_dA <= f1_sA;
+  end
+
+  // F2: predecode and the program-order distances
+  function automatic logic [31:0] maskf(input logic [4:0] mb, input logic [4:0] me);
+    logic [31:0] a, b;
+    a = 32'hFFFF_FFFF >> mb; b = 32'hFFFF_FFFF << (5'd31 - me);
+    maskf = mb <= me ? (a & b) : (a | b);
+  endfunction
+  uop_t d, d2;
+  always_comb begin
+    logic [5:0] op; logic [9:0] xo; logic [4:0] fd, fa, fb; logic [31:0] simm, uimm;
+    op = f2_w[31:26]; xo = f2_w[10:1]; fd = f2_w[25:21]; fa = f2_w[20:16]; fb = f2_w[15:11];
+    simm = {{16{f2_w[15]}}, f2_w[15:0]}; uimm = {16'd0, f2_w[15:0]};
+    d2 = '0; d2.pc = f2_pc; d2.rd = f2_dA ? fa : fd; d2.ra = f2_sA ? fd : fa; d2.rb = fb; d2.rs = f2_sA ? fa : fd;
+    d2.imm = simm; d2.bo = fd; d2.bi = fa; d2.crf = fd[4:2]; d2.sh = fb;
+    unique case (op)
+      6'd14, 6'd15: begin d2.we = 1; d2.ua = fa != 0; d2.uimm = 1; d2.g_add = 1; d2.imm = op == 6'd15 ? {f2_w[15:0], 16'd0} : simm; end
+      6'd12: begin d2.we = 1; d2.ua = 1; d2.uimm = 1; d2.g_add = 1; d2.ca_we = 1; end
+      6'd8:  begin d2.we = 1; d2.ua = 1; d2.uimm = 1; d2.g_add = 1; d2.ca_we = 1; d2.inv_x = 1; d2.cin = 2'd1; end
+      6'd10, 6'd11: begin d2.ua = 1; d2.uimm = 1; d2.cmp = 1; d2.cmps = op == 6'd11; d2.imm = op == 6'd11 ? simm : uimm; end
+      6'd24, 6'd25, 6'd26, 6'd27, 6'd28, 6'd29: begin
+        d2.we = 1; d2.ua = 1; d2.uimm = 1; d2.imm = op[0] ? {f2_w[15:0], 16'd0} : uimm;
+        d2.tt = op[2] ? 4'b1000 : op[1] ? 4'b0110 : 4'b1110; d2.rc = op[2];
+      end
+      6'd21: begin d2.we = 1; d2.ua = 1; d2.rot = 1; d2.imm = maskf(f2_w[10:6], f2_w[5:1]); d2.rc = f2_w[0]; d2.cls = ROTF ? 2'd0 : 2'd1; end
+      6'd20: begin d2.we = 1; d2.ua = 1; d2.us = 1; d2.rot = 1; d2.ins = 1; d2.imm = maskf(f2_w[10:6], f2_w[5:1]); d2.rc = f2_w[0]; d2.cls = ROTF ? 2'd0 : 2'd1; end
+      6'd32, 6'd34, 6'd40, 6'd42: begin
+        d2.we = 1; d2.ua = fa != 0; d2.uimm = 1; d2.ld = 1; d2.cls = 2'd2;
+        d2.sz = op == 6'd32 ? 2'd2 : op == 6'd34 ? 2'd0 : 2'd1; d2.sx = op == 6'd42;
+      end
+      6'd36, 6'd38, 6'd44: begin
+        d2.ua = fa != 0; d2.uimm = 1; d2.us = 1; d2.st = 1; d2.sz = op == 6'd36 ? 2'd2 : op == 6'd38 ? 2'd0 : 2'd1;
+      end
+      6'd18: begin d2.br = 1; d2.bo = 5'b10100; d2.lk = f2_w[0]; d2.lr_we = f2_w[0]; d2.uimm = 1; d2.imm = {f2_pc + 30'd1, 2'b00};
+                   d2.tgt = f2_pc + {{6{f2_w[25]}}, f2_w[25:2]}; end
+      6'd16: begin d2.br = 1; d2.lk = f2_w[0]; d2.lr_we = f2_w[0]; d2.uimm = 1; d2.imm = {f2_pc + 30'd1, 2'b00};
+                   d2.tgt = f2_pc + {{16{f2_w[15]}}, f2_w[15:2]}; end
+      6'd19: begin
+        if (xo == 10'd16) begin d2.br = 1; d2.blr = 1; d2.lk = f2_w[0]; d2.lr_we = f2_w[0]; d2.uimm = 1; d2.imm = {f2_pc + 30'd1, 2'b00}; end
+        else d2.ill = 1;
+      end
+      6'd31: begin
+        unique case (xo)
+          10'd266, 10'd778: begin d2.we = 1; d2.ua = 1; d2.ub = 1; d2.g_add = 1; d2.rc = f2_w[0]; end                                  // add
+          10'd40:  begin d2.we = 1; d2.ua = 1; d2.ub = 1; d2.g_add = 1; d2.inv_x = 1; d2.cin = 2'd1; d2.rc = f2_w[0]; end                // subf
+          10'd10:  begin d2.we = 1; d2.ua = 1; d2.ub = 1; d2.g_add = 1; d2.ca_we = 1; d2.rc = f2_w[0]; end                              // addc
+          10'd8:   begin d2.we = 1; d2.ua = 1; d2.ub = 1; d2.g_add = 1; d2.inv_x = 1; d2.cin = 2'd1; d2.ca_we = 1; d2.rc = f2_w[0]; end   // subfc
+          10'd138: begin d2.we = 1; d2.ua = 1; d2.ub = 1; d2.g_add = 1; d2.cin = 2'd2; d2.ca_we = 1; d2.rc = f2_w[0]; end                // adde
+          10'd136: begin d2.we = 1; d2.ua = 1; d2.ub = 1; d2.g_add = 1; d2.inv_x = 1; d2.cin = 2'd2; d2.ca_we = 1; d2.rc = f2_w[0]; end   // subfe
+          10'd104: begin d2.we = 1; d2.ua = 1; d2.g_add = 1; d2.inv_x = 1; d2.cin = 2'd1; d2.rc = f2_w[0]; end                          // neg
+          10'd0, 10'd32: begin d2.ua = 1; d2.ub = 1; d2.cmp = 1; d2.cmps = xo == 10'd0; end
+          10'd28:  begin d2.we = 1; d2.ua = 1; d2.ub = 1; d2.tt = 4'b1000; d2.rc = f2_w[0]; end
+          10'd60:  begin d2.we = 1; d2.ua = 1; d2.ub = 1; d2.tt = 4'b0100; d2.rc = f2_w[0]; end
+          10'd444: begin d2.we = 1; d2.ua = 1; d2.ub = 1; d2.tt = 4'b1110; d2.rc = f2_w[0]; end
+          10'd412: begin d2.we = 1; d2.ua = 1; d2.ub = 1; d2.tt = 4'b1101; d2.rc = f2_w[0]; end
+          10'd316: begin d2.we = 1; d2.ua = 1; d2.ub = 1; d2.tt = 4'b0110; d2.rc = f2_w[0]; end
+          10'd124: begin d2.we = 1; d2.ua = 1; d2.ub = 1; d2.tt = 4'b0001; d2.rc = f2_w[0]; end
+          10'd476: begin d2.we = 1; d2.ua = 1; d2.ub = 1; d2.tt = 4'b0111; d2.rc = f2_w[0]; end
+          10'd284: begin d2.we = 1; d2.ua = 1; d2.ub = 1; d2.tt = 4'b1001; d2.rc = f2_w[0]; end
+          10'd24, 10'd536: begin d2.we = 1; d2.ua = 1; d2.ub = 1; d2.slow = 1; d2.sdir = xo == 10'd536; d2.cls = 2'd2; end              // slw, srw
+          10'd23:  begin d2.we = 1; d2.ua = fa != 0; d2.ub = 1; d2.ld = 1; d2.sz = 2'd2; d2.cls = 2'd2; end                             // lwzx
+          10'd151: begin d2.ua = fa != 0; d2.ub = 1; d2.us = 1; d2.st = 1; d2.sz = 2'd2; end                                           // stwx
+          10'd339: begin d2.we = 1; d2.g_add = 1; d2.ylr = f2_w[20:11] == 10'h100; d2.yctr = f2_w[20:11] == 10'h120;                  // mflr, mfctr
+                         d2.ill = !(d2.ylr || d2.yctr); end
+          10'd467: begin d2.rb = fd; d2.ub = 1; d2.lr_we = f2_w[20:11] == 10'h100; d2.ctr_we = f2_w[20:11] == 10'h120;                // mtlr, mtctr
+                         d2.ill = !(d2.lr_we || d2.ctr_we); end
+          default: d2.ill = 1;
+        endcase
+      end
+      default: d2.ill = 1;
+    endcase
+    if (d2.ill) begin d2.we = 0; d2.ua = 0; d2.ub = 0; d2.us = 0; end
+  end
+  always_ff @(posedge clk) d <= d2;
+  // the last four uops pushed: their destinations
+  logic [3:0]      pd_we;
+  logic [3:0][4:0] pd_rd;
+  function automatic logic [3:0] pdist(input logic u, input logic [4:0] r);
+    logic [3:0] m;
+    for (int k = 0; k < 4; k++) m[k] = u && pd_we[k] && pd_rd[k] == r;
+    pdist = {m[3] & ~m[2] & ~m[1] & ~m[0], m[2] & ~m[1] & ~m[0], m[1] & ~m[0], m[0]};
+  endfunction
+  uop_t dq;
+  always_comb begin dq = d; dq.da = pdist(d.ua, d.ra); dq.db = pdist(d.ub, d.rb); dq.ds = pdist(d.us, d.rs); end
+  wire push = f3_v && !flush;
+  always_ff @(posedge clk) begin
+    if (rst || flush) pd_we <= '0;
+    else if (push) begin pd_we <= {pd_we[2:0], d.we}; pd_rd <= {pd_rd[2:0], d.rd}; end
+  end
+
+  // the queue: four entries, the head a register
+  localparam int UW = $bits(uop_t);
+  // every uop pushed is written to the MLAB; the head is a register beside its entry (hp), so the uop last issued
+  // can be put back (undo_q: its entry is still there, and EX's register still holds it)
+  (* ramstyle = "MLAB, no_rw_check" *) logic [UW-1:0] qm [0:7];
+  logic [2:0] qn, hp, wp;
+  logic       h_v, qm_ne, undo_q;
+  uop_t       h, x1, ex;
+  wire  [2:0] hp1 = hp + 3'd1;
+  assign x1 = qm[hp1];
+  wire  [2:0] qn_n = qn + {2'd0, push} - {2'd0, issue} + {2'd0, undo_q};
+  always_ff @(posedge clk) begin
+    if (push) qm[wp] <= dq;
+    if (rst || flush) begin qn <= '0; hp <= '0; wp <= '0; h_v <= 1'b0; qm_ne <= 1'b0; out_q <= (rst ? 3'd0 : 3'd1); end
+    else begin
+      qn <= qn_n; h_v <= qn_n != 3'd0; qm_ne <= qn_n >= 3'd2;
+      if (push) wp <= wp + 3'd1;
+      if (issue) hp <= hp1; else if (undo_q) hp <= hp - 3'd1;
+      out_q <= out_q + {2'd0, fen} - {2'd0, issue} + {2'd0, undo_q};
+    end
+    if (undo_q) h <= ex;
+    else if (issue) h <= qm_ne ? x1 : dq;
+    else if (qn == 3'd0) h <= dq;
+  end
+
+  // ------------------------------------------------------------------------------------------- issue tracking
+  // the last four uops issued (slot 0 the latest): where each is and whether its result can be taken
+  logic [4:0][2:0] s_st;        // (a fifth slot, for the undo) 0 EX, 1 M1, 2 M2, 3 WB, 4 gone (the register file has it)
+  logic [4:0][1:0] s_cl;
+  logic [3:0]      s_nr;        // not ready for a uop that issues this cycle
+  logic [3:0]      s_ex, s_m1, s_m2, s_wb, s_gn;
+  logic [1:0]      drain_q;     // after a flush: the older uops' register writes
+  logic            drain0_q;
+  logic            ex_v, ex_dec, ex_live;
+  logic            hz_q;        // the head may not issue this cycle (made the cycle before, from registers)
+  // the one hold, a register, in five copies: issue, RR -> EX, EX -> M1, M1 -> M2, M2 -> WB
+  (* dont_merge *) logic run_a, run_b, run_c, run_d, run_e;
+  assign issue = h_v && !hz_q && run_a && !flush && drain0_q;
+  function automatic logic [2:0] adv(input logic [2:0] s); adv = s == 3'd4 ? 3'd4 : s + 3'd1; endfunction
+  function automatic logic crrd(input uop_t u); crrd = u.br && !u.bo[4] && u.bi[4:2] == 3'd0; endfunction
+  // both next states of the slots: with an issue and without
+  logic [4:0][2:0] st_i, st_n;
+  logic [4:0][1:0] cl_i, cl_n;
+  logic [3:0]      nr_i, nr_n;
+  logic [4:0][3:0] fi, fn;                   // [source][slot], for either next state
+  always_comb begin
+    for (int k = 0; k < 4; k++) begin
+      if (k == 0) begin st_i[k] = 3'd0; cl_i[k] = h.cls; end
+      else begin st_i[k] = adv(s_st[k - 1]); cl_i[k] = s_cl[k - 1]; end
+      st_n[k] = adv(s_st[k]); cl_n[k] = s_cl[k];
+      nr_i[k] = (st_i[k] == 3'd0 && cl_i[k] != 2'd0) || (st_i[k] == 3'd1 && cl_i[k] == 2'd2);
+      nr_n[k] = (st_n[k] == 3'd0 && cl_n[k] != 2'd0) || (st_n[k] == 3'd1 && cl_n[k] == 2'd2);
+      fi[0][k] = st_i[k] == 3'd0 && cl_i[k] == 2'd0; fn[0][k] = st_n[k] == 3'd0 && cl_n[k] == 2'd0;
+      for (int j = 1; j < 5; j++) begin fi[j][k] = st_i[k] == 3'(j); fn[j][k] = st_n[k] == 3'(j); end
+    end
+    st_i[4] = adv(s_st[3]); cl_i[4] = s_cl[3]; st_n[4] = adv(s_st[4]); cl_n[4] = s_cl[4];
+  end
+  // an operand's source as its uop will find it next cycle: {register file, WB, M2, M1, EX's result}
+  function automatic logic [4:0] fsel(input logic [3:0] dd, input logic u, input logic [4:0][3:0] f);
+    fsel = {u && (dd == 4'd0 || |(dd & f[4])), |(dd & f[3]), |(dd & f[2]), |(dd & f[1]), |(dd & f[0])};
+  endfunction
+  logic [4:0] fs_x, fs_y, fs_s;
+  logic       fsg_x, fsg_y, fsg_s;           // EX's result is the source and EX's uop an add: the sum's own gate
+  // the head's hazard as it will stand next cycle: the head staying, the next entry moving up behind an issue, or
+  // a uop straight from the push (which waits a cycle if it depends on anything in flight)
+  wire hz_stay = |((h.da | h.db | h.ds) & nr_n);
+  wire hz_new  = (|((x1.da | x1.db | x1.ds) & nr_i)) || ((x1.ylr || x1.yctr) && (h.lr_we || h.ctr_we || (h.br && !h.bo[2]))) ||
+                 (crrd(x1) && h.rc);
+  wire hz_byp  = (|(dq.da | dq.db | dq.ds)) || dq.ylr || dq.yctr || crrd(dq);
+  always_ff @(posedge clk) begin
+    if (rst) begin
+      for (int k = 0; k < 5; k++) begin s_st[k] <= 3'd4; s_cl[k] <= '0; end
+      s_nr <= '0; s_ex <= '0; s_m1 <= '0; s_m2 <= '0; s_wb <= '0; s_gn <= '1; drain_q <= '0; drain0_q <= 1'b1; hz_q <= 1'b0;
+    end else begin
+      if (flush) begin drain_q <= 2'd2; drain0_q <= 1'b0; end
+      else if (run_a && drain_q != 0) begin drain_q <= drain_q - 2'd1; drain0_q <= drain_q == 2'd1; end
+      if (undo_q) hz_q <= 1'b1;                 // the uop put back waits a cycle for its selects
+      else if (issue) hz_q <= qm_ne ? hz_new : hz_byp;
+      else if (qn == 0) hz_q <= hz_byp;
+      else if (run_a) hz_q <= hz_stay;
+      // (a uop straight from the push issues at once only with no producer in flight: the register file)
+      if (issue && qm_ne) begin fs_x <= fsel(x1.da, x1.ua, fi); fs_y <= fsel(x1.db, x1.ub, fi); fs_s <= fsel(x1.ds, x1.us, fi);
+        fsg_x <= h.g_add && |(x1.da & fi[0]); fsg_y <= h.g_add && |(x1.db & fi[0]); fsg_s <= h.g_add && |(x1.ds & fi[0]); end
+      else if (issue || qn == 0) begin fs_x <= {dq.ua, 4'd0}; fs_y <= {dq.ub, 4'd0}; fs_s <= {dq.us, 4'd0}; fsg_x <= 1'b0; fsg_y <= 1'b0; fsg_s <= 1'b0; end
+      else if (run_a) begin fs_x <= fsel(h.da, h.ua, fn); fs_y <= fsel(h.db, h.ub, fn); fs_s <= fsel(h.ds, h.us, fn); fsg_x <= 1'b0; fsg_y <= 1'b0; fsg_s <= 1'b0; end
+      if (undo_q) begin
+        // the issue of the cycle before is taken back: every slot steps down (the stages are as they stand)
+        for (int k = 0; k < 4; k++) begin
+          s_st[k] <= s_st[k + 1]; s_cl[k] <= s_cl[k + 1];
+          s_nr[k] <= (s_st[k + 1] == 3'd0 && s_cl[k + 1] != 2'd0) || (s_st[k + 1] == 3'd1 && s_cl[k + 1] == 2'd2);
+          s_ex[k] <= s_st[k + 1] == 3'd0 && s_cl[k + 1] == 2'd0;
+          s_m1[k] <= s_st[k + 1] == 3'd1; s_m2[k] <= s_st[k + 1] == 3'd2; s_wb[k] <= s_st[k + 1] == 3'd3; s_gn[k] <= s_st[k + 1] == 3'd4;
+        end
+        s_st[4] <= 3'd4;
+      end else if (run_a) begin
+        s_st[4] <= issue ? st_i[4] : st_n[4]; s_cl[4] <= issue ? cl_i[4] : cl_n[4];
+        for (int k = 0; k < 4; k++) begin
+          logic [2:0] st; logic [1:0] cl;
+          st = issue ? st_i[k] : st_n[k]; cl = issue ? cl_i[k] : cl_n[k];
+          s_st[k] <= st; s_cl[k] <= cl;
+          s_nr[k] <= issue ? nr_i[k] : nr_n[k];
+          s_ex[k] <= st == 3'd0 && cl == 2'd0;
+          s_m1[k] <= st == 3'd1;
+          s_m2[k] <= st == 3'd2;
+          s_wb[k] <= st == 3'd3;
+          s_gn[k] <= st == 3'd4;
+        end
+      end
+    end
+  end
+
+  // ------------------------------------------------------------------------------------------------------ RR
+  logic [31:0] rf_a, rf_b, rf_s;
+  logic        wb_v, wb_we;
+  logic [4:0]  wb_rd;
+  logic [31:0] wb_res;
+  ppc_regfile u_rf (.clk, .ra({1'b0, h.ra}), .rb({1'b0, h.rb}), .rs({1'b0, h.rs}), .qa(rf_a), .qb(rf_b), .qs(rf_s),
+                    .we(wb_we && wb_v && run_e), .wa({1'b0, wb_rd}), .wd(wb_res));
+  logic [31:0] m1_res, m2_val, ex_fast, lr_q, ctr_q;
+  // the operand selects come from registers (fs_*); EX's result and M2's value join last
+  wire [31:0] pre_x = ({32{fs_x[1]}} & m1_res) | ({32{fs_x[3]}} & wb_res) | ({32{fs_x[4]}} & rf_a);
+  wire [31:0] pre_y = ({32{fs_y[1]}} & m1_res) | ({32{fs_y[3]}} & wb_res) | ({32{fs_y[4]}} & rf_b) |
+                      ({32{h.uimm}} & h.imm) | ({32{h.ylr}} & lr_q) | ({32{h.yctr}} & ctr_q);
+  wire [31:0] pre_s = ({32{fs_s[1]}} & m1_res) | ({32{fs_s[3]}} & wb_res) | ({32{fs_s[4]}} & rf_s);
+  wire        fx_x = fs_x[0], fx_y = fs_y[0], fx_s = fs_s[0];
+  wire        fl_x = fs_x[2], fl_y = fs_y[2], fl_s = fs_s[2];
+`ifdef VERILATOR
+  // against the selects made in the cycle itself from the slots' registered flags
+  function automatic logic [4:0] fold(input logic [3:0] dd, input logic u);
+    fold = {u && (dd == 4'd0 || |(dd & s_gn)), |(dd & s_wb), |(dd & s_m2), |(dd & s_m1), |(dd & s_ex)};
+  endfunction
+  always_ff @(posedge clk)
+    if (!rst && issue && {fs_x, fs_y, fs_s} != {fold(h.da, h.ua), fold(h.db, h.ub), fold(h.ds, h.us)})
+      $fatal(1, "forward selects made ahead differ: %b %b %b", fs_x, fs_y, fs_s);
+`endif
+
+  // ------------------------------------------------------------------------------------------------------ EX
+  // three copies of the operands: the adder and logical loop; rotate, compare, shift; the arrays' address
+  logic [31:0] op_x, op_y, op_s, ex_mask;
+  (* dont_merge *) logic [31:0] op_xb, op_yb;
+  (* dont_merge *) logic [11:0] op_xa, op_ya;
+  logic [3:0]  ex_tt;
+  logic        ex_gadd, ex_c1, ex_cfw, ex_cfw2;
+  logic [3:0]  ex_crf_q, crl_q, crl2_q;
+  logic [31:0] cr_q;
+  logic        ca_q;
+  logic        ex_cin_q;                               // the carry in, made as the uop is issued
+  wire         cin = ex_cin_q;
+  wire  [32:0] sum = {1'b0, op_x ^ {32{ex.inv_x}}} + {1'b0, op_y} + {32'd0, cin};
+  logic [31:0] lgc, rotv;
+  always_comb begin
+    logic [63:0] dbl;
+    for (int i = 0; i < 32; i++) lgc[i] = ex_tt[{op_x[i], op_y[i]}];
+    dbl = {op_xb, op_xb} << ex.sh;
+    rotv = (dbl[63:32] & ex_mask) | ({32{ex.ins}} & op_s & ~ex_mask);
+  end
+  assign ex_fast = ({32{ex_gadd}} & sum[31:0]) | lgc | (ROTF ? rotv : 32'd0);
+  wire [31:0] ex_res = ex_fast | (ROTF ? 32'd0 : rotv);
+  wire        c_eq = op_xb == op_yb;
+  wire        c_lt = {ex.cmps ^ op_xb[31], op_xb[30:0]} < {ex.cmps ^ op_yb[31], op_yb[30:0]};
+  wire [3:0]  cmpv = {c_lt, !c_lt && !c_eq, c_eq, 1'b0};
+  wire [1:0]  bix = 2'd3 - ex.bi[1:0];
+  wire        crbit = ex_cfw ? crl_q[bix] : ex_cfw2 ? crl2_q[bix] : ex_crf_q[bix];
+  wire        ctr_ok = ex.bo[2] || (!ex_c1 ^ ex.bo[1]);
+  wire        cond_ok = ex.bo[4] || (crbit == ex.bo[3]);
+  wire        taken = ex.br && ctr_ok && cond_ok;
+  assign      ex_live = ex_v && !flush;
+  assign      ex_dec = ex.br && !ex.bo[2];
+  logic [31:0] sh_p;
+  always_comb sh_p = ex.sdir ? op_xb >> op_yb[3:0] : op_xb << op_yb[3:0];
+  wire [3:0] h_crf = cr_q[31 - {h.bi[4:2], 2'b00} -: 4];
+  wire       ctr1_now = ctr_q == 32'd1, ctr2_now = ctr_q == 32'd2, y1_now = op_yb == 32'd1;
+  // the sum joins at the last LUT by a gate of its own; the logical result beside it; everything else is ahead
+  wire [31:0] ex_mid = lgc | (ROTF ? rotv : 32'd0);
+  wire [31:0] nx_x = ({32{fsg_x}} & sum[31:0]) | ({32{fx_x}} & ex_mid) | ({32{fl_x}} & m2_val) | pre_x;
+  wire [31:0] nx_y = ({32{fsg_y}} & sum[31:0]) | ({32{fx_y}} & ex_mid) | ({32{fl_y}} & m2_val) | pre_y;
+  wire [31:0] nx_s = ({32{fsg_s}} & sum[31:0]) | ({32{fx_s}} & ex_mid) | ({32{fl_s}} & m2_val) | pre_s;
+`ifdef VERILATOR
+  always_ff @(posedge clk)
+    if (!rst && issue && ({fsg_x, fsg_y, fsg_s} != {fx_x && ex_gadd, fx_y && ex_gadd, fx_s && ex_gadd})) $fatal(1, "the sum's gate made ahead differs");
+`endif
+
+  // ---------------------------------------------------------------------------------------------- D side arrays
+  // Load-use 3 with every decision from a register: M1 takes the predicted (MRU) way's word, aligned, and the tag
+  // compare's group bits into registers; M2 forwards that word with nothing in front of it and finishes the
+  // compare. A wrong way or a miss is known as the load leaves M2: the hold falls for the next cycle, the one uop
+  // issued in this cycle is taken back (undo_q), and the load, now in WB, gets its word there (from the four words
+  // kept with it for a wrong way; by a replayed lookup for a miss). A store writes from WB, by the compared way.
+  wire [31:0] ea = sum[31:0];
+  logic [1:0]  rp_q;                        // replay: 0 the EA from EX, 1 WB's, 2 M1's
+  logic        rp_on_q;
+  logic [31:0] rpl_ea_q;
+  logic [31:0] m1_ea, m2_ea, wb_ea, pw_ea, lk_ea;
+  logic        lk_v, lk_ld;
+  logic [1:0]  lk_rp;
+  wire [11:0] ra_x = rp_on_q ? 12'd0 : (op_xa ^ {12{ex.inv_x}});
+  wire [11:0] ra_y = rp_on_q ? rpl_ea_q[11:0] : op_ya;
+  wire [12:0] ram_s = {1'b0, ra_x} + {1'b0, ra_y} + {12'd0, !rp_on_q && cin};
+  wire [11:0] ram_a = ram_s[11:0];
+  logic [19:0] lk_pa;
+  logic        lk_pv;
+  logic [3:0]  uhb, uhr, lk_uh;
+  logic [3:0][19:0] du_pg, du_pa;
+  always_comb begin
+    lk_pa = '0;
+    for (int e = 0; e < 4; e++) begin
+      uhb[e] = du_pg[e] == op_xb[31:12]; uhr[e] = du_pg[e] == rpl_ea_q[31:12];
+      lk_pa |= {20{lk_uh[e]}} & du_pa[e];
+    end
+  end
+  wire        samepg = ram_s[12] ? op_yb[31:12] == 20'hFFFFF : op_yb[31:12] == 20'd0;
+  wire        ram_en = run_d || rp_on_q;
+  logic [3:0][31:0] dq_w;
+  logic [3:0][19:0] tq_w;
+  logic        wb_st, wb_exc, pw_st;
+  logic [3:0]  wb_hit, wb_lane;
+  logic [31:0] wb_sd;
+  uop_t        wb;
+  wire         st_go = run_e && wb_v && wb_st;
+  wire  [1:0]  wb_hw = {wb_hit[3] | wb_hit[2], wb_hit[3] | wb_hit[1]};
+  genvar w, b;
+  generate for (w = 0; w < 4; w++) begin : g_w
+    (* ramstyle = "M10K, no_rw_check" *) logic [19:0] tm [0:127];
+    always_ff @(posedge clk) begin
+      if (tg_we && tg_way == 2'(w)) tm[tg_set] <= tg_d;
+      if (ram_en) tq_w[w] <= tm[ram_a[11:5]];
+    end
+    for (b = 0; b < 4; b++) begin : g_b
+      (* ramstyle = "M10K, no_rw_check" *) logic [7:0] dm [0:1023];
+      always_ff @(posedge clk) begin
+        if (st_go && wb_hit[w] && wb_lane[b]) dm[wb_ea[11:2]] <= wb_sd[8*b +: 8];
+        if (ram_en) dq_w[w][8*b +: 8] <= dm[ram_a[11:2]];
+      end
+    end
+  end endgenerate
+  always_ff @(posedge clk) if (du_we) begin du_pg[du_ix] <= du_pgi; du_pa[du_ix] <= du_pai; end
+  // each set's most recently used way
+  (* ramstyle = "MLAB, no_rw_check" *) logic [1:0] mru [0:127];
+  logic        inj_m, inj_e, inj_w;
+  wire  [1:0]  pw = mru[lk_ea[11:5]] ^ {2{inj_w}};
+  always_ff @(posedge clk) if (run_e && wb_v && (wb.ld || wb.st) && !wb_exc && wb_hit != 4'd0) mru[wb_ea[11:5]] <= wb_hw;
+
+  // ------------------------------------------------------------------------------------------------------ M1
+  uop_t        m1;
+  logic        m1_v;
+  logic [31:0] m1_sd, m1_shp;
+  logic [1:0]  m1_shc;
+  logic        m1_crw; logic [3:0] m1_crv; logic [2:0] m1_crf; logic m1_caw, m1_cav, m1_dec;
+  logic [31:0] m1_y;
+  function automatic logic [31:0] align(input logic [31:0] wd, input logic [1:0] sz, input logic [1:0] bo, input logic sx);
+    logic [15:0] hh; logic [7:0] bb;
+    hh = bo[1] ? wd[15:0] : wd[31:16]; bb = wd[31 - 8*bo -: 8];
+    case (sz) 2'd2: align = wd; 2'd1: align = sx ? {{16{hh[15]}}, hh} : {16'd0, hh}; default: align = {24'd0, bb}; endcase
+  endfunction
+  logic [1:0]  lk_sz, lk_bo; logic lk_sx;
+  wire [31:0]  m1_pword = align(dq_w[pw], lk_sz, lk_bo, lk_sx);
+  // the tag compare's first two levels: each way's tag against the page, in four groups of five bits
+  logic [3:0][3:0] m1_h4;
+  always_comb for (int k = 0; k < 4; k++) for (int g = 0; g < 4; g++) m1_h4[k][g] = tq_w[k][5*g +: 5] == lk_pa[5*g +: 5];
+  wire         m1_z = m1_res == 32'd0;
+  wire [3:0]   m1_rcv = {m1_res[31], !m1_res[31] && !m1_z, m1_z, 1'b0};
+
+  // ------------------------------------------------------------------------------------------------------ M2
+  uop_t        m2;
+  logic        m2_v, m2_exc, m2_chk, m2_ist, m2_ld, m2_pv;
+  logic [31:0] m2_res, m2_word, m2_sd;
+  logic [3:0][31:0] m2_dq4;
+  logic [3:0][3:0]  m2_h4;
+  logic [1:0]  m2_pw;
+  logic [3:0]  m2_lane;
+  logic        m2_crw; logic [3:0] m2_crv; logic [2:0] m2_crf; logic m2_caw, m2_cav, m2_dec;
+  logic [31:0] m2_y;
+  logic [3:0]  hit;
+  // a load reading a word a store ahead has not written yet (a store writes as it leaves WB)
+  wire         stl = lk_rp != 2'd1 && ((m2_v && m2.st && lk_ea[11:2] == m2_ea[11:2]) || (wb_v && wb_st && lk_ea[11:2] == wb_ea[11:2]) ||
+                                       (pw_st && lk_ea[11:2] == pw_ea[11:2]));
+  always_comb for (int k = 0; k < 4; k++) hit[k] = m2_pv && (&m2_h4[k]);
+  assign m2_val = m2_res | (m2_word & {32{m2_ld}});
+  wire m2_fault = m2_v && m2_exc && (m2.ld || m2.st);
+  wire m2_miss  = hit == 4'd0 || m2_ist;
+  wire m2_bad   = m2_v && m2_chk && !m2_exc && !exc_q && (m2_miss || (m2_ld && !hit[m2_pw]));
+
+  // ------------------------------------------------------------------------------------- the hold and the replay
+  typedef enum logic [2:0] { S_RUN, S_FIX, S_WAIT, S_RDA, S_RDB, S_RDC } st_t;
+  st_t        st_q;
+  logic [3:0] wcnt_q;
+  logic [3:0][3:0] rl_h4;
+  logic       rl_pv, rl_ist;
+  logic [3:0][31:0] wb_dq4;
+  logic [3:0] rl_hit;
+  always_comb for (int k = 0; k < 4; k++) rl_hit[k] = rl_pv && (&rl_h4[k]);
+  wire        rl_bad = rl_hit == 4'd0 || rl_ist;
+  wire        run_n = st_q == S_RUN ? !m2_bad : st_q == S_FIX;
+  always_ff @(posedge clk) begin
+    if (rst) begin st_q <= S_RUN; run_q <= 1'b1; rp_q <= 2'd0; rp_on_q <= 1'b0; end
+    else begin
+      run_q <= run_n;
+      unique case (st_q)
+        S_RUN:  begin wcnt_q <= inj_n; if (m2_bad) st_q <= m2_miss ? S_WAIT : S_FIX; end
+        S_FIX:  st_q <= S_RUN;
+        S_WAIT: if (wcnt_q == 0) begin st_q <= S_RDA; rp_q <= 2'd1; rp_on_q <= 1'b1; rpl_ea_q <= wb_ea; end else wcnt_q <= wcnt_q - 4'd1;
+        S_RDA:  begin st_q <= S_RDB; rp_q <= 2'd2; rpl_ea_q <= m1_ea; end
+        S_RDB:  begin st_q <= S_RDC; rp_q <= 2'd0; rp_on_q <= 1'b0; rl_h4 <= m1_h4; rl_pv <= lk_pv; rl_ist <= inj_m; end
+        S_RDC:  begin wcnt_q <= inj_n; st_q <= rl_bad ? S_WAIT : S_FIX; end
+        default: st_q <= S_RUN;
+      endcase
+    end
+    run_a <= rst || run_n; run_b <= rst || run_n; run_c <= rst || run_n; run_d <= rst || run_n; run_e <= rst || run_n;
+`ifdef VERILATOR
+    if (!rst && {run_a, run_b, run_c, run_d, run_e} != {5{run_q}}) $fatal(1, "a copy of the hold differs");
+`endif
+  end
+
+  // ------------------------------------------------------------------------------------------------ the train
+  logic        wb_crw; logic [3:0] wb_crv; logic [2:0] wb_crf; logic wb_caw, wb_cav, wb_dec;
+  logic [31:0] wb_y;
+  function automatic logic [3:0] lanes(input logic [1:0] sz, input logic [1:0] bo);
+    case (sz) 2'd2: lanes = 4'b1111; 2'd1: lanes = bo[1] ? 4'b0011 : 4'b1100; default: lanes = 4'b1000 >> bo; endcase
+  endfunction
+  function automatic logic [31:0] sdal(input logic [31:0] v, input logic [1:0] sz);
+    case (sz) 2'd2: sdal = v; 2'd1: sdal = {v[15:0], v[15:0]}; default: sdal = {4{v[7:0]}}; endcase
+  endfunction
+  always_ff @(posedge clk) begin
+    // the lookup's own registers follow the arrays' address
+    if (ram_en) begin
+      lk_ea <= rp_on_q ? rpl_ea_q : ea; lk_rp <= rp_q;
+      lk_uh <= rp_on_q ? uhr : uhb; lk_pv <= rp_on_q ? |uhr : (|uhb && samepg);
+      if (rp_q == 2'd1) begin lk_v <= wb_v && (wb.ld || wb.st); lk_ld <= wb.ld; lk_sz <= wb.sz; lk_bo <= wb_ea[1:0]; lk_sx <= wb.sx; end
+      else if (rp_q == 2'd2) begin lk_v <= m1_v && (m1.ld || m1.st); lk_ld <= m1.ld; lk_sz <= m1.sz; lk_bo <= m1_ea[1:0]; lk_sx <= m1.sx; end
+      else begin lk_v <= ex_live && (ex.ld || ex.st); lk_ld <= ex.ld; lk_sz <= ex.sz; lk_bo <= ea[1:0]; lk_sx <= ex.sx; end
+      inj_m <= inj_miss; inj_e <= inj_exc; inj_w <= inj_pw;
+    end
+    // the replay: WB's lookup again, its four words into WB's own copy; then the way; then the word
+    if (st_q == S_RDB) wb_dq4 <= dq_w;
+    if (st_q == S_RDC && !rl_bad) wb_hit <= rl_hit;
+    if (st_q == S_FIX && wb.ld) wb_res <= align(wb_dq4[wb_hw], wb.sz, wb_ea[1:0], wb.sx);
+    undo_q <= 1'b0;
+    if (rst) begin ex_v <= 1'b0; m1_v <= 1'b0; m2_v <= 1'b0; wb_v <= 1'b0; redir_q <= 1'b0; exc_q <= 1'b0; pw_st <= 1'b0;
+                   cr_q <= '0; ca_q <= 1'b0; lr_q <= '0; ctr_q <= '0; c_cr <= '0; c_ca <= 1'b0; c_lr <= '0; c_ctr <= '0; end
+    else begin
+      redir_q <= 1'b0; exc_q <= 1'b0;
+      if (run_b) begin
+        // RR -> EX (not the uop issued in the cycle the load in M2 turns out wrong: it goes back to the queue)
+        ex_v <= issue && !m2_bad; undo_q <= issue && m2_bad;
+        ex <= h; op_x <= nx_x; op_y <= nx_y; op_s <= nx_s; op_xb <= nx_x; op_yb <= nx_y; op_xa <= nx_x[11:0]; op_ya <= nx_y[11:0];
+        ex_mask <= h.rot ? h.imm : 32'd0; ex_tt <= h.tt; ex_gadd <= h.g_add;
+        ex_cin_q <= h.cin == 2'd1 || (h.cin == 2'd2 && ((ex_live && ex.ca_we) ? sum[32] : ca_q));
+        ex_crf_q <= (m1_v && m1_crw && m1_crf == h.bi[4:2]) ? m1_crv : h_crf;
+        ex_cfw <= ex_live && ex.cmp && ex.crf == h.bi[4:2];
+        ex_cfw2 <= m1_v && m1.rc && h.bi[4:2] == 3'd0;
+        ex_c1 <= ex_live && ex.ctr_we ? y1_now : ex_live && ex_dec ? ctr2_now : ctr1_now;
+      end
+      if (run_c) begin
+        // M1: a record form's CR0, a compare's field (a stage after its result)
+        if (m1_v && m1.rc && !exc_q) begin cr_q[31:28] <= m1_rcv; crl2_q <= m1_rcv; end
+        if (m1_v && m1_crw && !exc_q) cr_q[31 - {m1_crf, 2'b00} -: 4] <= m1_crv;
+        // EX -> M1: the speculative special registers
+        m1_v <= ex_live; m1 <= ex; m1_res <= ex_res; m1_ea <= ea; m1_sd <= op_s; m1_shp <= sh_p; m1_shc <= op_yb[5:4]; m1_y <= op_yb;
+        m1_crw <= ex.cmp; m1_crv <= cmpv; m1_crf <= ex.crf; m1_caw <= ex.ca_we; m1_cav <= sum[32]; m1_dec <= ex_dec;
+        if (ex_live) begin
+          if (ex.cmp) crl_q <= cmpv;
+          if (ex.ca_we) ca_q <= sum[32];
+          if (ex.lr_we) lr_q <= op_yb;
+          if (ex.ctr_we) ctr_q <= op_yb; else if (ex_dec) ctr_q <= ctr_q - 32'd1;
+          if (taken) begin redir_q <= 1'b1; redir_tgt_q <= ex.blr ? lr_q[31:2] : ex.tgt; end
+        end
+      end
+      if (run_d) begin
+        // M1 -> M2
+        m2_v <= m1_v && !exc_q; m2 <= m1; m2_ea <= m1_ea;
+        m2_res <= m1.slow ? (m1_shc == 2'd0 ? m1_shp : m1_shc == 2'd1 ? (m1.sdir ? m1_shp >> 16 : m1_shp << 16) : 32'd0) : m1_res;
+        m2_sd <= sdal(m1_sd, m1.sz); m2_lane <= lanes(m1.sz, m1_ea[1:0]);
+        m2_crw <= m1_crw || m1.rc; m2_crv <= m1.rc ? m1_rcv : m1_crv; m2_crf <= m1.rc ? 3'd0 : m1_crf;
+        m2_caw <= m1_caw; m2_cav <= m1_cav; m2_dec <= m1_dec; m2_y <= m1_y;
+        m2_word <= m1_pword; m2_h4 <= m1_h4; m2_pv <= lk_pv; m2_pw <= pw; m2_dq4 <= dq_w;
+        m2_chk <= lk_v; m2_ld <= lk_ld; m2_ist <= inj_m || stl; m2_exc <= inj_e;
+      end
+      if (run_e) begin
+        // M2 -> WB
+        wb_v <= m2_v && !exc_q; wb <= m2; wb_res <= m2_val; wb_we <= m2.we && !m2_fault; wb_rd <= m2.rd; wb_ea <= m2_ea;
+        wb_st <= m2.st && !m2_fault && m2_v && !exc_q; wb_exc <= m2_fault;
+        wb_hit <= hit; wb_dq4 <= m2_dq4; wb_sd <= m2_sd; wb_lane <= m2_lane;
+        wb_crw <= m2_crw; wb_crv <= m2_crv; wb_crf <= m2_crf; wb_caw <= m2_caw; wb_cav <= m2_cav; wb_dec <= m2_dec; wb_y <= m2_y;
+        if (m2_fault && !exc_q) exc_q <= 1'b1;
+        // past WB: a store's address for one more cycle
+        pw_st <= st_go; pw_ea <= wb_ea;
+        // WB: the committed copies
+        if (wb_v && !wb_exc) begin
+          if (wb_crw) c_cr[31 - {wb_crf, 2'b00} -: 4] <= wb_crv;
+          if (wb_caw) c_ca <= wb_cav;
+          if (wb.lr_we) c_lr <= wb_y;
+          if (wb.ctr_we) c_ctr <= wb_y; else if (wb_dec) c_ctr <= c_ctr - 32'd1;
+        end
+      end
+      // a fault: everything younger is dropped and the speculative registers go back to the committed ones
+      if (exc_q) begin
+        ex_v <= 1'b0; m1_v <= 1'b0; m2_v <= 1'b0;
+        cr_q <= c_cr; ca_q <= c_ca; lr_q <= c_lr; ctr_q <= c_ctr;
+      end else if (redir_q) ex_v <= 1'b0;
+    end
+  end
+  assign rt_v = wb_v && run_e; assign rt_exc = wb_exc; assign rt_we = wb_we; assign rt_pc = wb.pc; assign rt_rd = wb_rd; assign rt_val = wb_res;
+endmodule

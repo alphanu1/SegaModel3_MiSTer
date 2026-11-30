@@ -1,0 +1,7 @@
+#!/bin/bash
+# lat54.sh: the directed latency count of v54 (proto/ipipe54/tblat.cpp, ROTF 0): each pattern's loop iteration, median
+A=/home/ben/source/Mister_Cores/SegaModel3_MiSTer/sm3-builds/cpu-rebuild; cd $A; O=obj/iplat54; rm -rf $O
+flock ../verilator.lock systemd-run --user --scope -q -p MemoryMax=7G verilator --cc --exe --build -j 4 -O2 -Wno-fatal -GROTF="1'b0" \
+  --top-module ipipe -Mdir $O proto/ipipe54/ipipe.sv tree/rtl/cpu/ppc_regfile.sv proto/ipipe54/tblat.cpp -o Vipipe > $O.build.log 2>&1 || { echo BUILD FAIL; grep -E "^%Error|error" $O.build.log | head; exit 1; }
+for k in $(seq 1 34); do timeout 10m systemd-run --user --scope -q -p MemoryMax=7G $O/Vipipe 3 100000 0 0 0 0 0 0 0 0 $k 2>&1 | grep -E "LAT|FAIL|Fatal"; done
+rm -rf $O

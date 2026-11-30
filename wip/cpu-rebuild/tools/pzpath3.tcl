@@ -1,0 +1,24 @@
+# pzpath.tcl: the worst path of each named family (from -> to, keeper patterns inside u_cfp|u_ip) at slow 100 C,
+# point by point, into pzpath3.txt (run in a fit folder with its database)
+project_open Model3
+create_timing_netlist
+read_sdc
+set_operating_conditions -model slow -temperature 100 -voltage 1100
+update_timing_netlist
+set fo [open pzpath3.txt w]
+set P "*u_cfp|*u_ip|"
+foreach {fr to} {
+  t_srq* exc_tgt_q*  m2_v exc_tgt_q*  wb.st* du_pa*  wb_v* *ram_block*  t_srq* wb_st  msr_q* xv*  t_srq* t_e*  exc_q qn*  lk_uh* m2_h4*
+} {
+  set fk [get_keepers $P$fr]; set tk [get_keepers $P$to]
+  if {[get_collection_size $fk] == 0 || [get_collection_size $tk] == 0} { puts $fo "== $fr -> $to: no keepers"; continue }
+  foreach_in_collection p [get_timing_paths -setup -npaths 1 -from $fk -to $tk] {
+    puts $fo [format "== %s -> %s slack %.3f" $fr $to [get_path_info $p -slack]]
+    foreach_in_collection pt [get_path_info $p -arrival_points] {
+      set nm "?"; catch { set nm [get_node_info -name [get_point_info $pt -node]] }
+      puts $fo "  [get_point_info $pt -type] [get_point_info $pt -incr] [get_point_info $pt -total] $nm"
+    }
+  }
+}
+close $fo
+project_close

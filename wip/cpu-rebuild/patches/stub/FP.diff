@@ -1,0 +1,103 @@
+diff -ru ../maind/rtl/cpu/ppc_core.sv stubFP/ppc_core.sv
+--- ../maind/rtl/cpu/ppc_core.sv	2026-11-28 10:49:38.000000000 +0000
++++ stubFP/ppc_core.sv	2026-11-29 01:30:20.759881125 +0000
+@@ -792,8 +792,6 @@
+   logic [17:0] q_rf;                                   // the queue head's {rS, rA, rB, sh}, a copy for the GPR file
+   logic [PDW-1:0] q2_pdv, q3_pdv;
+   pd_t         q2_pd, q3_pd;
+-  assign q2_pd = pd_t'(q2_pdv);
+-  assign q3_pd = pd_t'(q3_pdv);
+   wire         la_crb = (q_cnt > 3'd0 && (q_pd.w_cr  || q_pd.fwcr))  || (q_cnt > 3'd1 && (q1_pd.w_cr || q1_pd.fwcr)) ||
+                         (q_cnt > 3'd2 && (q2_pd.w_cr || q2_pd.fwcr)) || (q_cnt > 3'd3 && (q3_pd.w_cr || q3_pd.fwcr)) ||
+                         (ex_valid && ex_w_cr) || (m.valid && m.cr_we);
+@@ -1277,7 +1275,9 @@
+   (* keep = 1 *) wire q_pop3 = q_take && !redir_hard_q;
+   wire [3:0] q_pop = {q_pop3, q_pop2, q_pop1, q_pop0};
+   // the key bits go with each word (pd_t's bslot, bpp, bsq)
+-  pd_t pd_w1, pd_w2f;
++  pd_t pd_w1, pd_w2f, q_pd_r, q1_pd_r;
++`define NOFP(p) p.fua = 1'b0; p.fub = 1'b0; p.fuc = 1'b0; p.fpw = 1'b0; p.fdx = 1'b0; p.fwcr = 1'b0; p.fck1 = 1'b0; \
++  p.ffma = 1'b0; p.fdiv = 1'b0; p.fmsc = 1'b0; p.fmw = 1'b0; p.ffsx = 1'b0; p.ff2c = 1'b0; p.frq = 1'b0; p.frs = 1'b0; p.frc = 1'b0;
+   always_comb begin
+     pd_w1 = pd_w;   pd_w1.bslot  = 1'b0; pd_w1.bpp  = FETCH2 && rq_pp_q; pd_w1.bsq  = rq_sq_q; pd_w1.lar  = la1[1] && (pw_op == 6'd16 || !la1[0] || (bq_out && !bt_slot && bt_preg)); pd_w1.dv = dt_fq;
+     pd_w2f = pd_w2; pd_w2f.bslot = 1'b1; pd_w2f.bpp = FETCH2 && rq_pp_q; pd_w2f.bsq = rq_sq_q; pd_w2f.lar = la2[1] && (pw2_op == 6'd16 || !la2[0] || (bq_out && bt_slot && bt_preg));
+@@ -1288,9 +1288,11 @@
+     .we2 (rsp_use && w2_in && !pw_pred && !redir_hard_q),
+     .w2_insn (i_data2), .w2_pc ({f_rsp4, 2'b00}), .w2_pred (w2_prd), .w2_pd (pd_w2f),
+     .pop (q_pop), .count (q_cnt),
+-    .r_insn (q_hi), .r_pc (q_hp), .r_pred (q_hd), .r_pd (q_pd),
+-    .r1_insn (q1_hi), .r1_pd (q1_pd), .r2_pd (q2_pdv), .r3_pd (q3_pdv), .r_rf (q_rf)
++    .r_insn (q_hi), .r_pc (q_hp), .r_pred (q_hd), .r_pd (q_pd_r),
++    .r1_insn (q1_hi), .r1_pd (q1_pd_r), .r2_pd (q2_pdv), .r3_pd (q3_pdv), .r_rf (q_rf)
+   );
++  always_comb begin q_pd = q_pd_r; q1_pd = q1_pd_r; q2_pd = pd_t'(q2_pdv); q3_pd = pd_t'(q3_pdv);
++    `NOFP(q_pd) `NOFP(q1_pd) `NOFP(q2_pd) `NOFP(q3_pd) end
+ 
+   // ==================================================================== decode
+   logic [4:0]  id_step;
+diff -ru ../maind/rtl/cpu/ppc_decode.sv stubFP/ppc_decode.sv
+--- ../maind/rtl/cpu/ppc_decode.sv	2026-11-28 10:49:38.000000000 +0000
++++ stubFP/ppc_decode.sv	2026-11-29 01:30:20.759735455 +0000
+@@ -403,8 +403,8 @@
+             // FP loads and stores in the X form
+             10'd535, 10'd567, 10'd599, 10'd631,                              // lfsx lfsux lfdx lfdux
+             10'd663, 10'd695, 10'd727, 10'd759:                              // stfsx stfsux stfdx stfdux
+-              fp_ls(xo10[7], xo10[6], xo10[5], 1'b1, 1'b0);
+-            10'd983: fp_ls(1'b1, 1'b0, 1'b0, 1'b1, 1'b1);                    // stfiwx
++              u.op = OP_ILLEGAL;
++            10'd983: u.op = OP_ILLEGAL;                    // stfiwx
+             10'd306:            begin u.op = OP_TLBIE; u.b_used = 1'b1; end   // tlbie
+             10'd978, 10'd1010:  begin u.op = OP_TLBL;  u.b_used = 1'b1; end   // tlbld tlbli
+             // Cache operations (603e 3.7), EA (rA|0) + rB, no GPR written.
+@@ -436,11 +436,11 @@
+       // ------------------------------------------------- FP loads and stores
+       6'd48, 6'd49, 6'd50, 6'd51,                     // lfs lfsu lfd lfdu
+       6'd52, 6'd53, 6'd54, 6'd55: begin               // stfs stfsu stfd stfdu
+-        fp_ls(opcd[2], opcd[1], opcd[0], 1'b0, 1'b0);
++        u.op = OP_ILLEGAL;
+       end
+ 
+       // ----------------------------------------------- FP arithmetic, FPSCR
+-      6'd59, 6'd63: if (FPA) fp_arith(opcd[2]); else u.op = OP_ILLEGAL;
++      6'd59, 6'd63: u.op = OP_ILLEGAL;
+ 
+       default: u.op = OP_ILLEGAL;                     // reserved opcodes
+     endcase
+diff -ru ../maind/rtl/cpu/ppc_pdec.sv stubFP/ppc_pdec.sv
+--- ../maind/rtl/cpu/ppc_pdec.sv	2026-11-28 10:49:38.000000000 +0000
++++ stubFP/ppc_pdec.sv	2026-11-29 01:30:20.759811345 +0000
+@@ -68,14 +68,6 @@
+         6'd37, 6'd39, 6'd45: vo = 29'h04600005;
+         6'd46: vo = 29'h0C408010;
+         6'd47: vo = 29'h0C608014;
+-        6'd48: vo = 29'h0C400110;
+-        6'd49: vo = 29'h04400101;
+-        6'd50: vo = 29'h0C400A10;
+-        6'd51: vo = 29'h04400A01;
+-        6'd52: vo = 29'h0C600410;
+-        6'd53: vo = 29'h04600401;
+-        6'd54: vo = 29'h0C600C10;
+-        6'd55: vo = 29'h04600C01;
+         default: vo = 29'h05C01020;
+       endcase
+       case (x)
+@@ -128,19 +120,11 @@
+         10'd476: v31 = 29'h10B3002E;
+         10'd491: v31 = 29'h12C80023;
+         10'd512: v31 = 29'h04000020;
+-        10'd535: v31 = 29'h0C400132;
+         10'd536: v31 = 29'h1162002E;
+         10'd566, 10'd598, 10'd854: v31 = 29'h05A00020;
+-        10'd567: v31 = 29'h04400123;
+         10'd595: v31 = 29'h050AE000;
+-        10'd599: v31 = 29'h0C400A32;
+-        10'd631: v31 = 29'h04400A23;
+         10'd659: v31 = 29'h050A0022;
+-        10'd663, 10'd983: v31 = 29'h0C600432;
+-        10'd695: v31 = 29'h04600423;
+-        10'd727: v31 = 29'h0C600C32;
+         10'd747: v31 = 29'h126800A3;
+-        10'd759: v31 = 29'h04600C23;
+         10'd792: v31 = 29'h118300AE;
+         10'd824: v31 = 29'h1183608C;
+         10'd922: v31 = 29'h1207002C;
