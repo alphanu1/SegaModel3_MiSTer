@@ -5184,3 +5184,135 @@ What would reach 157 alone, each of them held for a decision:
   157 for a CPU this size is a decision, not a finding. The old bar would be carried over.
 
 Not built: anything past v62.
+
+## 134. The cycle routes priced (no RTL): added cycles, the clock each allows, the frame against v62 and today's core
+
+The question for each form: is a cycle that buys MHz a net speed gain? Nothing here is built.
+
+Cycles: `tools/price63.py` (price58.py's method, `model/price63.txt`). It is a rigid count on review140's replay
+traces: Daytona 2 race (7,167,394 busy cycles) and Sega Rally 2 start line (5,437,269). A result is usable L cycles
+after its producer leaves EX, and each consumer's added wait is the most over its sources, against v62's latencies.
+Those are: fast 1, mid 2, late 3, load 3; compare CR 1, record-form CR0 2; CA 1. As a check, v62's own classes
+against today's core come out at +2.61 % / +3.93 %. Section 2's per-rule counts sum to +2.63 % / +3.81 %.
+
+| form | what moves | D2 | SR2 |
+|---|---|---|---|
+| S1a | the rotator into M1 (mid 2 -> 3) | +0.72 % | +2.08 % |
+| S1b | the compare and the carry into M1 (CR 1 -> 2, CA 1 -> 2) | +1.07 % | +1.68 % |
+| S1c | the whole ALU a cycle later (fast 2, mid 3, late 4, CR +1, CA +1) | +6.10 % | +6.95 % |
+| S2 | M2's load word through a register before the forward (load 3 -> 4) | +1.44 % | +1.99 % |
+| S4 | the address adder split from the lookup (load 3 -> 4) | +1.44 % | +1.99 % |
+| S3 | the operand choice as its own stage (every latency +1 and every hard redirect +1) | +7.71 % operands, +0.81 % redirects (est.): +8.5 % | +9.25 % operands, +0.68 % redirects (est.): +9.9 % |
+
+(S3's redirects: the rigid count is +1.85 % / +1.12 %; section 2's RTL check (xrh) measured +0.81 % / +0.68 % for one
+cycle more after every hard redirect, and that is the figure used.)
+
+The clock each allows (an estimate): I took v62's own fit lists and removed every path the form would take out of the
+cycle. The worst path left gives the clock, assuming everything else stays where this fit put it.
+- In the chip: slow 100 lists (6,000 endpoints) and slow -40 failing lists, seeds 1-3.
+- Alone: the worst lists, seeds 1-3.
+
+| form | chip, worst seed and corner | alone, worst seed | what is then the worst |
+|---|---|---|---|
+| none (v62) | 130.4 MHz | 131.9 MHz | op_ya -> lk_pw (s2 -40) |
+| S1a / S1b / S1c / S2 | 130.4 | 131.9 | op_ya -> lk_pw |
+| S4 | 131.1 | 131.9 | op_yb -> crl_q |
+| S3 | 130.4 | 132.1 | op_ya -> lk_pw; alone f2_w -> d.il2 |
+| S3 + S1c + S4 (every path into or out of the operand registers gone) | 131.7 | 132.1 | m2_hwb -> run_ah (s3, -1.34 ns at 6.25) |
+
+No single cycle form buys more than about 1.4 MHz. The paths it removes are only part of each seed's tail: at 157 in
+the chip, seed 3 has 213 failing families and 159 of them are outside the operand / EX / address classes. At 140
+there are 6 / 12 / 16 failing families, and 0 / 3 / 8 of them lie outside those classes.
+
+Frame time is busy cycles / clock. The baselines are v62 at the in-chip clock it reaches, 130.3 MHz (worst seed,
+G3), and today's core at its board clock, 140 MHz, which runs on the board with setup at -4 ns and so is not a
+release. v62's cycles against today's are taken as its classes only (+2.61 % / +3.93 %). The rest of section 5's
+ledger is left out.
+
+| form | clock (est.) | D2 frame vs v62 | SR2 vs v62 | D2 vs today | SR2 vs today | break-even clock D2 / SR2 | at +20 MHz (150.3), vs v62 D2 / SR2 |
+|---|---|---|---|---|---|---|---|
+| v62 | 130.3 | 0 | 0 | +10.3 % | +11.7 % | | |
+| S1a | 130.4 | +0.6 % | +2.0 % | +11.0 % | +13.9 % | 131.2 / 133.0 | -12.7 % / -11.5 % |
+| S1b | 130.4 | +1.0 % | +1.6 % | +11.4 % | +13.5 % | 131.7 / 132.5 | -12.4 % / -11.9 % |
+| S1c | 130.4 | +6.0 % | +6.9 % | +16.9 % | +19.3 % | 138.2 / 139.4 | -8.0 % / -7.3 % |
+| S2 | 130.4 | +1.4 % | +1.9 % | +11.8 % | +13.8 % | 132.2 / 132.9 | -12.1 % / -11.6 % |
+| S4 | 131.1 | +0.8 % | +1.4 % | +11.2 % | +13.2 % | 132.2 / 132.9 | -12.1 % / -11.6 % |
+| S3 | 130.4 | +8.4 % | +9.9 % | +19.6 % | +22.7 % | 141.4 / 143.2 | -5.9 % / -4.7 % |
+| S3 + S1c + S4 | 131.7 | +7.4 % | +8.8 % | +18.4 % | +21.5 % | 141.4 / 143.2 | -5.9 % / -4.7 % |
+
+(Negative is faster.) A cycle that bought about 20 MHz would be a clear net gain for every form, 5-13 % of the busy
+frame. On v62's own fits, though, no single form buys more than about 1.4 MHz, so each one measured here is a net
+loss of 0.6-9.9 %. v62 at 130.3 needs 143.7 / 145.5 MHz to match today's core at 140 on the classes alone. All the
+clocks above are estimates from v62's fits, not new fits.
+
+## 135. v63m (`proto/ipipe63m`, on v62): the footprint route measured. Register state read by index into MLABs, zero cycles
+
+The question: how much MHz is the CPU's footprint worth? v63m moves into MLABs the state that is only ever read one
+word at a time, at an address that is a register or one LUT from registers. Each piece, with the cycle it lives in
+and what shares that cycle:
+- The IBATs' lower halves (BRPN, PP, G; ibl_m, 4 x 18). Cycle: the fetch's BAT step. i_bh (the compares, a register)
+  -> the lowest hit's number (one LUT) -> the MLAB -> i_bpa / i_bpp / i_bg. The same cycle holds the ITLB's compare
+  and i_srq. Written by the BAT's registered entry (bw_q) at cw_gok, as the registers were.
+- The DBATs' lower halves (BRPN, PP, the two WIMG terms; dbl_m, 4 x 19). Cycle: S_TB's edge, t_bh -> t_bpa / t_bpp /
+  t_bat. The same cycle holds the DTLB's compares t_c0 / t_c1.
+- SPRG0-3 (sg_m, 4 x 32). Cycle: EX's SPR read, ex.sprn -> the MLAB -> spx_c -> m1_spc. The same cycle holds the
+  other SPRs' case and WB's writer taken over.
+- The micro-TLB's physical pages (dp_m, 4 x 20). Cycle: M1, lk_ue -> the MLAB -> the tag compare's halves (m2_hwa /
+  m2_hwb / m2_oka / m2_okb, rl_ha / rl_hb). The same cycle holds the tag RAMs' read and the predicted way's word.
+Not moved: the BATs' upper halves (BEPI, BL, Vs / Vp: all four compared at once), the micro-TLB's tags and valid
+bits (compared at once), SRR0 / SRR1, DSISR, DAR, DMISS / DCMP / IMISS / ICMP, SDR1 and RPA. Hardware writes several of
+these in one cycle, or reads them as wires (rfi, the hashes, tlbld). Putting any of them in an MLAB needs a port or a
+cycle, so I stopped on those.
+
+The registers stay in the source as the bench's reference. Nothing synthesised reads them, and checks compare each
+MLAB with them. Two wrong turns, both in the map:
+- With the read address a plain register (lk_ue, ex.sprn), Quartus took it into the memory's address register. It
+  then added 80 / 128 registers of read-during-write pass-through, and the memory came out as altsyncram AUTO, not
+  MLAB. A kept LUT on the address fixes it, as ppc_core's spr_mem does.
+- An assertion that reads every word at once stops Quartus taking the array as a memory at all. Those checks are now
+  inside `synthesis translate_off`; Verilator still runs them (checked with the planted SGM).
+
+G1: tb59 52/52, tb59k 52/52, BTB 12, real 12, hin 12, tb59k real 16, D-eviction 16, I-eviction 16. Cycles are equal
+to v62's in every run, and the latency loops are equal. Planted faults: BLM (IBAT entry number off by one; the bench
+sets up IBAT0 only) 16/16, DBM (DBAT number bits swapped) 16/16, SGM (SPRG number not mapped) 16/16, DPM (the walk's
+page not written) 16/16. All four are caught first by the MLAB-against-register checks. With the assertions silenced
+the model catches BLM 8/8, DBM 2/8, SGM 8/8 and DPM 6/8. Gaps in the bench: BAT entries 2 and 3 and two BATs hitting
+at once are never exercised.
+
+G4: map 5,325 ALM, 7,204 ALUTs, 5,795 registers. Against v62 that is -63 ALM, -101 ALUTs, -356 registers. MLAB
+memory bits go from 6,304 to 6,660 (four new MLABs, 356 bits); M10K is unchanged (79 alone, 417 in the chip).
+Fitted alone:
+- ALMs needed 5,561 / 5,526 / 5,533 against v62's 5,606 / 5,577 / 5,596: -45 to -63. The ALMs used for memory rise
+  290 -> 340: five more MLAB LABs.
+- LABs used 775 / 756 / 775 against 783 / 778 / 782, so -1 % to -3 %.
+Projection about 11,654 of 13,328: about 1,674 free, 474 spare.
+
+G2, alone at 6.25 (`proto/fits/ip63m_0_160*`):
+
+| seed | slow 100 / -40 (ns) | worst corner | v62 | at 157: endpoints, summed, families |
+|---|---|---|---|---|
+| 1 | -1.018 / -1.032 | 137.3 MHz | 131.8 | 251, -51.5, 76 |
+| 2 | -0.925 / -0.763 | 139.4 MHz | 133.2 | 302, -104.2, 82 |
+| 3 | -1.251 / -1.273 | 132.9 MHz | 140.7 | 269, -83.3, 89 |
+
+Hold is +0.101 or better. The mean is 136.5 MHz against v62's 135.2 and the worst seed 132.9 against 131.8. The
+seeds moved +5.5 / +6.2 / -7.8 MHz, so the difference is inside the seed spread. Routing per level (300 worst paths a
+seed, three seeds) is unchanged within 0.1 ns: three levels 4.15 against 4.24 ns, four levels 4.18 against 4.13.
+The new memory reads, alone:
+- lk_ue -> the page MLAB -> m2_oka is -0.41 ns on seed 1, against v62's +0.21 through the 4:1: the MLAB's read
+  costs about 0.6 ns on M1's compare.
+- ex.sprn -> m1_spc is -0.18 on seed 2, against v62's -0.25 (s3).
+- The BAT reads are not on the worst lists.
+
+G3, the chip at 6.25, relaxed rest, seed 1 (`fits/probeZ63mr_s1`, KEEPDB):
+- Setup -1.255 / -1.247 ns slow 100 / -40, which is 133.2 MHz against v62 s1's 136.0. Hold is +0.128 or better.
+- At 157: 716 failing endpoints, summed -213.2 (forward / hold / rest -95.5 / -20.3 / -97.3), 196 families. v62
+  s1 had 508 and -86.3.
+- Worst: m2_hwa -> run_e -1.25 (six levels), fs_x -> op_xb, op_xb -> m1_rr, op_xa -> lk_pw, d_run -> run_ah,
+  ex_crf_q -> redir_tgt_q, exc_q -> db_bepi / db_bl.
+- The whole chip 32,315 ALM, 417 M10K.
+
+What the footprint is worth: removing 1-3 % of the CPU's LABs moved nothing I can tell from the seed spread. Alone
+it was about +1 MHz on the mean; in the chip, seed 1 got 2.8 MHz worse. Routing per level did not change. Section
+133's v9 comparison needs about half the footprint (2,300 against 5,500 ALM) for 0.7-1.1 ns. The state that can go
+to MLABs with no cycle is about 300 bits here, so this route does not reach it.

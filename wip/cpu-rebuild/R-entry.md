@@ -614,3 +614,24 @@ accesses under the page taken on trust; the board.
     (carry, rotator, compare) fail at 157 alone by 0.4-0.9 ns where v9's were at the edge.
   So I do not expect 157 alone with zero added cycles inside the ALM projection. The routes that would get there
   (an added cycle, a smaller MMU / SPR footprint, or a bar change for a CPU this size) are held for a decision.
+- (2026-11-30) The cycle routes priced (no RTL), on the replay traces' rigid count against v62. Each form's clock is
+  estimated from v62's own fits with the paths it takes out removed.
+  - Rotator into M1: +0.72 % / +2.08 % of the D2 / SR2 busy frame.
+  - Compare and carry into M1: +1.07 % / +1.68 %.
+  - The whole ALU a cycle later: +6.10 % / +6.95 %.
+  - M2's load word registered, or the address adder split: +1.44 % / +1.99 %.
+  - The operand choice as a stage: about +8.5 % / +9.9 %.
+  None of them moves the worst path by more than about 1.4 MHz in the chip (130.3 -> 131.7 at best), because the next
+  families are within 0.1-0.3 ns. So each is a net loss of 0.6-9.9 % of the frame. A form that bought 20 MHz would
+  have gained 5-13 %. v62 at its in-chip 130.3 MHz is +10 % / +12 % of the frame against today's core at its
+  board clock of 140 (the classes only).
+- v63m (measurement): the BATs' lower halves, the SPRGs and the micro-TLB's pages moved into MLABs with no added
+  cycle. That is -63 ALM in the map, -45 to -63 fitted, -356 registers and 1-3 % fewer LABs.
+  - Alone: 137.3 / 139.4 / 132.9 MHz against v62's 131.8 / 133.2 / 140.7, inside the seed spread.
+  - Chip seed 1: 133.2 against 136.0.
+  - Routing per level is unchanged.
+  - The page MLAB's read costs M1's compare about 0.6 ns.
+  - Two map lessons: a plain-register read address is taken into the memory with pass-through registers, and an
+    assertion reading every word stops the inference.
+  The footprint that MLABs can take with no cycle is too small to matter. Section 133's 0.7-1.1 ns would need about
+  half the CPU's area.
