@@ -295,7 +295,9 @@ module ipipe
   logic [31:0] dmiss_q, dcmp_q, imiss_q, icmp_q, sdr1_q;
   logic [31:0] dsisr_q, dar_q, dec_q;      // (v36)
   logic        int_q, dec_pend, xd_t;
-  logic [26:0] rpa_q;                      // RPN, C, WIMG, PP
+  logic [26:0] rpa_q;                      // RPN, C, WIMG, PP (for tlbld)
+  logic [31:0] rpa_w;                      // (v62) RPA as written, for mfspr (today's core keeps the whole word: ppc_core.sv 5259, 2136-2149;
+                                           // 603e table 2-7: bit 23, R, reads back)
   logic        last_i_q;
   logic [31:0] dlru, ilru;
   logic        cw_sr, cw_tld, cw_tli, cw_tie, cw_bat, cw_way;
@@ -436,7 +438,11 @@ module ipipe
   function automatic logic [5:0] kd6(input logic [31:0] w);
     logic [5:0] op; logic [9:0] xo; logic o31;
     op = w[31:26]; xo = w[10:1]; o31 = op == 6'd31;
+`ifdef KD_BREAK
+    kd6[0] = op == 6'd25 || op == 6'd27 || op == 6'd29;      // (planted: addis's shifted immediate left out)
+`else
     kd6[0] = op == 6'd15 || op == 6'd25 || op == 6'd27 || op == 6'd29;
+`endif
     kd6[1] = op == 6'd10 || op == 6'd24 || op == 6'd26 || op == 6'd28;
     kd6[2] = op == 6'd20 || op == 6'd21 || op == 6'd23;
 `ifdef NO_SRAWI_ROT
@@ -444,11 +450,7 @@ module ipipe
 `else
     kd6[3] = o31 && xo == 10'd824;
 `endif
-`ifdef KD_BREAK
-    kd6[4] = op == 6'd16 || op == 6'd18 || (op == 6'd19 && xo == 10'd16);      // (planted: bcctr's link left out)
-`else
     kd6[4] = op == 6'd16 || op == 6'd18 || (op == 6'd19 && (xo == 10'd16 || xo == 10'd528));
-`endif
     kd6[5] = o31 && (xo[8:0] == 9'd202 || xo[8:0] == 9'd234 || xo[8:0] == 9'd200 || xo[8:0] == 9'd232);
   endfunction
   logic [1:0]  idir_q;
@@ -2319,10 +2321,11 @@ module ipipe
     for (int g = 0; g < 6; g++) m1_h4[k][g] = tq_w[k][3*g +: 3] == lk_pau[3*g +: 3];
     m1_h4[k][6] = tq_w[k][19:18] == lk_pau[19:18];
   end
-  // (v59, form B2) the compare finished in M1 from registers on both sides: the page the micro-TLB hit chose
-  // as the lookup's registers load (lk_paq, the same AND-OR as lk_pa, a cycle earlier: lk_uh -> lk_pa -> the groups is
-  // gone), the groups' AND made in M1 (m1_hw), so the per-way hit is a register in M2 (m2_hw, m2_okq). An entry is
-  // written only in the walk or at an rfi's flush, and the lookup is loaded again before it is read (checked).
+  // (v59 B2, v60 B3, v62 halves) the compare finished in M1. The page side is lk_pau = du_pa[lk_ue], a 4:1 from registers
+  // in M1's own cycle beside the tag RAMs' output; the groups' AND is made in M1 (m1_hw, and v62's halves m1_ha / m1_hb),
+  // so the per-way hit is a register in M2. The micro-TLB's entries change in S_TC (the walk's new entry; M1's lookup is
+  // made again at S_RDB), entry 0 at an rfi's prefill, and du_v is cleared at every flush with exc_q (any exception,
+  // mtmsr, a synchronising MMU write); the lookup is loaded again before it is read (checked).
   logic [3:0]      m1_hw;
   always_comb for (int k = 0; k < 4; k++) m1_hw[k] = &m1_h4[k];
   // (v62) the compare in halves: groups 0-3 (m1_ha) and 4-6 (m1_hb) ANDed in M1 and registered apart, the page-valid in
@@ -2330,7 +2333,7 @@ module ipipe
   // 140, slow -40, probeZ61r s2)
   logic [3:0] m1_ha, m1_hb;
 `ifdef HHV_BREAK
-  always_comb for (int k = 0; k < 4; k++) begin m1_ha[k] = &m1_h4[k][3:0]; m1_hb[k] = &m1_h4[k][5:4]; end      // (planted: group 6 left out)
+  always_comb for (int k = 0; k < 4; k++) begin m1_ha[k] = &m1_h4[k][3:1]; m1_hb[k] = &m1_h4[k][6:4]; end      // (planted: group 0 left out)
 `else
   always_comb for (int k = 0; k < 4; k++) begin m1_ha[k] = &m1_h4[k][3:0]; m1_hb[k] = &m1_h4[k][6:4]; end
 `endif
@@ -2530,7 +2533,8 @@ module ipipe
     // the entry: V and the VSID from the compare register, EA[4-14] from the operand, RPA; tlbie writes V = 0
     cw_e = {wb.mmw == 2'd2 && (wb.ti ? icmp_q[31] : dcmp_q[31]), wb.ti ? icmp_q[30:7] : dcmp_q[30:7], wb_y[27:17], rpa_q};
   end
-  function automatic logic [31:0] rpa_m(input logic [5:0] n); rpa_m = n == 6'd14 ? 32'hFFFF_F0FB : 32'hFFFF_FFFF; endfunction
+  // (v62) RPA reads back the whole word (v59's masks out, the review of v61, finding 1); RPB plants v59's mask
+  function automatic logic [31:0] rpa_m(input logic [5:0] n); rpa_m = 32'hFFFF_FFFF; endfunction
   // (v59) HASH1 / HASH2 as a reader in M1 sees them: its inputs with an older mtspr still in M2 or WB taken over. v58 read
   // the registers; in real mode, where these writes refetch nothing, an mfspr HASH1 one or two behind mtspr DMISS was
   // stale (found by tb59's SPR blocks in real mode)
@@ -2554,17 +2558,17 @@ module ipipe
     unique case (m1.sprn)
       5'd0: spr_c = srr0_q; 5'd1: spr_c = srr1_q; 5'd6: spr_c = msr_q; 6'd32: spr_c = dsisr_q; 6'd33: spr_c = dar_q; 6'd34: spr_c = dec_q;
       5'd8: spr_c = dmiss_q; 5'd9: spr_c = dcmp_q; 5'd10: spr_c = hash1_e; 5'd11: spr_c = hash2_e; 5'd12: spr_c = imiss_q; 5'd13: spr_c = icmp_q;
-      5'd14: spr_c = {rpa_q[26:7], 4'd0, rpa_q[6:2], 1'b0, rpa_q[1:0]}; 5'd15: spr_c = sdr1_q; 6'd35: spr_c = cr_q;      // (v41) 35: mfcr
+      5'd14: spr_c = rpa_w; 5'd15: spr_c = sdr1_q; 6'd35: spr_c = cr_q;      // (v41) 35: mfcr
       6'd36: spr_c = {so_q, ov_q, ca_q, 22'd0, cnt_q};      // (v42) mfxer: every older writer has left EX
       default: spr_c = sprg_q[m1.sprn[1:0] ^ 2'd2];
     endcase
 `ifdef SPR_BREAK
     spr_rd = (wb_v && !wb_exc && wb.spw && sq_w1) ? wb_y : spr_c;
 `else
-    // (v59) RPA read through a bypass in its own format, as the register gives it (bits 20-23 and 29 zero): v58 gave an
-    // mfspr RPA one or two behind its mtspr the bits it drops (found by tb59's SPR blocks)
+    // (v62) the bypass passes the mtspr's word as it is: RPA reads back as written (v59 had masked it to the 27-bit
+    // register's form; the review of v61, finding 1). v58's bypass was right
 `ifdef RPB_BREAK
-    spr_rd = (m2_v && m2.spw && sq_21) ? m2_y : (wb_v && !wb_exc && wb.spw && sq_w1) ? wb_y : spr_c;      // (planted: v58's bypass)
+    spr_rd = (m2_v && m2.spw && sq_21) ? m2_y : (wb_v && !wb_exc && wb.spw && sq_w1) ? wb_y : spr_c;
 `else
     spr_rd = (m2_v && m2.spw && sq_21) ? m2_y & rpa_m(m1.sprn) : (wb_v && !wb_exc && wb.spw && sq_w1) ? wb_y & rpa_m(m1.sprn) : spr_c;
 `endif
@@ -2600,14 +2604,14 @@ module ipipe
     unique case (ex.sprn)
       5'd0: spx_c = srr0_q; 5'd1: spx_c = srr1_q; 5'd6: spx_c = msr_q; 6'd32: spx_c = dsisr_q; 6'd33: spx_c = dar_q;
       5'd8: spx_c = dmiss_q; 5'd9: spx_c = dcmp_q; 5'd12: spx_c = imiss_q; 5'd13: spx_c = icmp_q;
-      5'd14: spx_c = {rpa_q[26:7], 4'd0, rpa_q[6:2], 1'b0, rpa_q[1:0]}; 5'd15: spx_c = sdr1_q;
+      5'd14: spx_c = rpa_w; 5'd15: spx_c = sdr1_q;
       default: spx_c = sprg_q[ex.sprn[1:0] ^ 2'd2];
     endcase
   end
   // WB's writer of EX's SPR leaving at this edge (the commit case's own set: no MSR, DEC, CR or XER through spw)
   wire         wb_cm = wb_v && !wb_exc && wb.spw;
   wire         wcm_x = wb_cm && wb.sprn == ex.sprn && (ex.sprn[5:4] == 2'd0 ? ex.sprn[3:0] != 4'd6 && ex.sprn[3:0] != 4'd7 && ex.sprn[3:0] != 4'd10 && ex.sprn[3:0] != 4'd11 : ex.sprn == 6'd32 || ex.sprn == 6'd33);
-  wire [31:0]  wcm_v = ex.sprn == 6'd14 ? {wb_y[31:12], 4'd0, wb_y[7:3], 1'b0, wb_y[1:0]} : wb_y;
+  wire [31:0]  wcm_v = wb_y;      // (v62) RPA as written
   // HASH1 / HASH2 of their inputs' next values (an mtspr leaving WB; a fault's writes are taken a cycle later, long
   // before a reader behind the flush reaches M1: checked)
   // (the inputs as the reader in M1 will see them next cycle: an older mtspr in M1 (moving) or M2 is still pending then, and
@@ -2656,9 +2660,11 @@ module ipipe
     end
   logic        rpk_q;                       // (v59) the reader is RPA: a bypassed value in RPA's format
 `ifdef RPB_BREAK
-  wire  [31:0] rpk_m = 32'hFFFF_FFFF;
+  wire  [31:0] rpk_m = rpk_q ? 32'hFFFF_F0FB : 32'hFFFF_FFFF;      // (planted: v59's RPA mask on the bypass and the register)
+  wire  [31:0] rpw_m = 32'hFFFF_F0FB;
 `else
-  wire  [31:0] rpk_m = rpk_q ? 32'hFFFF_F0FB : 32'hFFFF_FFFF;
+  wire  [31:0] rpk_m = 32'hFFFF_FFFF;      // (v62) no mask: RPA reads back as written
+  wire  [31:0] rpw_m = 32'hFFFF_FFFF;
 `endif
   always_ff @(posedge clk) if (run_c) rpk_q <= ex.sprn == 6'd14;
   wire [31:0]  spr_rx = ({32{byp2_q}} & m2_y & rpk_m) | ({32{bypw_q}} & wb_y & rpk_m) | ({32{m1_kg[0]}} & m1_spc) | ({32{m1_kg[1]}} & cr_q) |
@@ -3525,6 +3531,8 @@ module ipipe
       if (!rst && run_e && !exc_q && irq_take && !int_q) dp_n = 1'b0;      // taken: the fault's entry clears it (the M2 -> WB block)
 `ifdef IPQ_BREAK
       ee_n = rst ? 1'b0 : (exc_q && wb_x == 2'd1) ? 1'b0 : (exc_q && wb_x == 2'd3 && wb.msrw) ? wb_y[15] : msr_q[15];      // (planted: rfi's MSR[EE] not taken)
+`elsif MEE_BREAK
+      ee_n = rst ? 1'b0 : (exc_q && wb_x == 2'd1) ? 1'b0 : (exc_q && wb_x == 2'd2) ? srr1_q[15] : msr_q[15];      // (planted: mtmsr's MSR[EE] not taken)
 `else
       ee_n = rst ? 1'b0 : (exc_q && wb_x == 2'd1) ? 1'b0 : (exc_q && wb_x == 2'd2) ? srr1_q[15] : (exc_q && wb_x == 2'd3 && wb.msrw) ? wb_y[15] : msr_q[15];
 `endif
@@ -3725,7 +3733,7 @@ module ipipe
               5'd0: srr0_q <= wb_y; 5'd1: srr1_q <= wb_y; 6'd32: dsisr_q <= wb_y; 6'd33: dar_q <= wb_y;
               5'd2, 5'd3, 5'd4, 5'd5: sprg_q[wb.sprn[1:0] ^ 2'd2] <= wb_y;
               5'd8: dmiss_q <= wb_y; 5'd9: dcmp_q <= wb_y; 5'd12: imiss_q <= wb_y; 5'd13: icmp_q <= wb_y;
-              5'd14: rpa_q <= {wb_y[31:12], wb_y[7:3], wb_y[1:0]}; 5'd15: sdr1_q <= wb_y;
+              5'd14: begin rpa_q <= {wb_y[31:12], wb_y[7:3], wb_y[1:0]}; rpa_w <= wb_y & rpw_m; end 5'd15: sdr1_q <= wb_y;
               default: ;
             endcase
           end

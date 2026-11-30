@@ -324,7 +324,7 @@ struct Iss {
             if (n == 18) dsisr = v; else if (n == 19) dar = v;
             if (n == 1) { so = v >> 31 & 1; ov = v >> 30 & 1; ca = v >> 29 & 1; cnt = v & 0x7F; g_cov3[6]++; xlast = 1; }      // (v42) mtxer
             if (n == 8) lr = v; else if (n == 9) ctr = v; else if (n == 26) srr0 = v; else if (n == 27) srr1 = v; else if (n >= 272 && n <= 275) sprg[n - 272] = v;
-            else if (n == 976) dmiss = v; else if (n == 977) dcmp = v; else if (n == 980) imiss = v; else if (n == 981) icmp = v; else if (n == 982) rpa = v & 0xFFFFF0FBu; else if (n == 25) sdr1 = v;
+            else if (n == 976) dmiss = v; else if (n == 977) dcmp = v; else if (n == 980) imiss = v; else if (n == 981) icmp = v; else if (n == 982) rpa = v;      /* (tb59, 2026-11-30) RPA reads back as written, as today's core (ppc_core.sv 5259 / 2136-2149) and the 603e's table 2-7 (R, bit 23); tlbld reads its fields */ else if (n == 25) sdr1 = v;
             else if (n >= 528 && n <= 543) { auto &bt = n < 536 ? mmu.ibat[(n - 528) >> 1] : mmu.bat[(n - 536) >> 1];
               if (!(n & 1)) { bt.bepi = v >> 17; bt.bl = (v >> 2) & 0x7FF; bt.v = (v >> 1) & 1; bt.vp = v & 1; } else { bt.brpn = v >> 17; bt.pp = v & 3; bt.wimg = (v >> 3) & 15; } }
             break; }
@@ -416,7 +416,16 @@ static std::vector<uint32_t> prog(int n) {
     uint32_t k = R(100), w; int sp = R(50);
     if ((sp == 0 || sp == 20 || sp == 21 || sp == 49 || R(6) == 0) && i < 980) {      // (tb59) an SPR written, d - 1 others, the SPR read (d = 1 .. 4; v33's SPRG block is its d = 1, 2)
       static const int g1[] = {272, 273, 274, 275, 26, 27, 18, 19}, hw[] = {976, 977, 980, 981, 25, 982};
-      int c = R(10), d = 1 + R(4), rs = dreg(), rd = dreg(), wn, rn; g_cov59[0]++; g_cov59[d]++;
+      int c = R(12), d = 1 + R(4), rs = dreg(), rd = dreg(), wn, rn; g_cov59[0]++; g_cov59[d]++;
+#ifdef TB59_NOMSR
+      if (c >= 10) c = R(10);
+#endif
+      if (c >= 10) {      // (tb59, review of v61) mtmsr changing MSR[EE] (10) or MSR[TGPR] (11), d - 1 others, then back
+        for (int z = 1; z <= 2 * d + 6; z++) prot[i + z] = 1;
+        p[i++] = X(0, 0, 0, 83); p[i++] = c == 10 ? I(26, 0, 0, 0x8000) : I(25, 0, 0, 0x0002); p[i++] = X(0, 0, 0, 146);      // mfmsr; xori EE / oris TGPR; mtmsr
+        for (int z = 1; z < d; z++) { int o = 1 + R(3); p[i++] = I(14, o, o, R(65536)); }                              // writes to r1 .. r3 (shadows under TGPR)
+        p[i++] = X(0, 0, 0, 83); p[i++] = c == 10 ? I(26, 0, 0, 0x8000) : I(27, 0, 0, 0x0002); w = X(0, 0, 0, 146);      // mfmsr; xori EE / xoris TGPR; mtmsr
+        g_cov59[c + 1]++; p[i] = w; continue; }
       if (c <= 3) { wn = g1[R(8)]; rn = R(4) ? wn : g1[R(8)]; g_cov59[5]++; }                         // the SPRGs, SRR0 / SRR1, DSISR / DAR (now and then another one read)
       else if (c == 4) { wn = rn = 22; p[i++] = I(14, rs, 0, 100 + R(900)); g_cov59[6]++; }           // DEC
       else if (c == 5) { wn = rn = 1; g_cov59[7]++; }                                                 // XER
@@ -884,7 +893,7 @@ int main(int argc, char **argv) {
   t->final();
   std::printf("PASS seed %llu: %ld retired in %ld cycles (%.3f a uop), %ld faults (injected %ld, DSI %ld, load miss %ld, store miss %ld, C %ld, ITLB miss %ld, ISI %ld, sc %ld, program %ld, external %ld, decrementer %ld, alignment %ld; %ld in far pages; misses timed %ld: %.1f clocks to the exception, %.1f from it to the retry [load %.1f, store %.1f, C %.1f, ITLB %.1f])\n", (unsigned long long)seed, ret, cyc, double(cyc) / ret, faults, nc[0], nc[1], nc[2], nc[3], nc[4], nc[5], nc[6], nc[7], nc[8], nc[9], nc[10], nc[11], nfar, mx_n, mx_n ? double(mx_d) / mx_n : 0.0, mx_n ? double(mx_h) / mx_n : 0.0, mx_nk[2] ? double(mx_hk[2]) / mx_nk[2] : 0.0, mx_nk[3] ? double(mx_hk[3]) / mx_nk[3] : 0.0, mx_nk[4] ? double(mx_hk[4]) / mx_nk[4] : 0.0, mx_nk[5] ? double(mx_hk[5]) / mx_nk[5] : 0.0);
   std::printf("COV seed %llu: update loads %ld, update stores %ld (indexed %ld), lmw words %ld, stmw words %ld, lmw / stmw completed %ld, indexed byte / half %ld, addic. / addze / addme / subfze / subfme %ld\n", (unsigned long long)seed, g_cov[0], g_cov[1], g_cov[2], g_cov[3], g_cov[4], g_cov[5], g_cov[6], g_cov[7]);
-  std::printf("COV59 seed %llu: SPR blocks %ld (d 1: %ld, 2: %ld, 3: %ld, 4: %ld; SPRG / SRR / DSISR / DAR %ld, DEC %ld, XER %ld, CR %ld, hashes %ld), DEC reads retired %ld\n", (unsigned long long)seed, g_cov59[0], g_cov59[1], g_cov59[2], g_cov59[3], g_cov59[4], g_cov59[5], g_cov59[6], g_cov59[7], g_cov59[8], g_cov59[9], g_cov59[10]);
+  std::printf("COV59 seed %llu: SPR blocks %ld (d 1: %ld, 2: %ld, 3: %ld, 4: %ld; SPRG / SRR / DSISR / DAR %ld, DEC %ld, XER %ld, CR %ld, hashes %ld), DEC reads retired %ld, mtmsr EE %ld, TGPR %ld\n", (unsigned long long)seed, g_cov59[0], g_cov59[1], g_cov59[2], g_cov59[3], g_cov59[4], g_cov59[5], g_cov59[6], g_cov59[7], g_cov59[8], g_cov59[9], g_cov59[10], g_cov59[11], g_cov59[12]);
   std::printf("COV2 seed %llu: CR logicals %ld, mcrf %ld, mfcr %ld, mtcrf %ld, bcctr %ld\n", (unsigned long long)seed, g_cov2[0], g_cov2[1], g_cov2[2], g_cov2[3], g_cov2[4]);
   std::printf("COV4 seed %llu: sraw %ld, srawi %ld (by 32 or more %ld, CA set %ld), cntlzw %ld, rlwnm %ld, late record forms %ld, extsb / extsh %ld, carry readers right behind sraw / srawi %ld, CR0 readers right behind a late record form %ld, mfcr right behind one %ld\n",
               (unsigned long long)seed, g_cov4[0], g_cov4[1], g_cov4[2], g_cov4[3], g_cov4[4], g_cov4[5], g_cov4[6], g_cov4[7], g_cov4[8], g_cov4[9], g_cov4[10]);

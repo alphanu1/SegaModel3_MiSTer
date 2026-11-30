@@ -601,3 +601,16 @@ accesses under the page taken on trust; the board.
   against 157: -0.95 to -1.26 ns, 315-1,199 failing endpoints, 393 families; too long for one version. Planned as
   v62 (register enables and fan-out: hold banks, the MMU / SPR writes, the front end, the flush into the divider, M2's
   not-good), v63 (the operand network), v64 (the multiply's DSP inputs).
+- v62 (v61 with section 130's five forms: hold copies for the large banks, the BAT writes by registered entry, the
+  front end's BTB groups / early MRU / d.imm kinds, the divider's flush copy and the fill's delay-zero, M2's compare
+  in halves) also brought the RPA readback to today's core and the manual: mfspr RPA returns the whole word mtspr wrote,
+  with rpa_q's 27 bits kept for tlbld / tlbli. v59's masks had been a wrong turn. Cycles are equal to v61 with only that
+  change, and the map is +17 ALM.
+  - Alone at 6.25: 131.8 / 133.2 / 140.7 MHz worst corner (v61 129.2-131.4).
+  - In the chip (relaxed rest, fitted at 6.25): 136.0 / 130.3 / 131.1 MHz, better on seed 1 and worse on seeds 2
+    and 3, on new families.
+  - The M1 compare into the halves measured 3-5 levels, not the two expected.
+  - Alone at the same level count, the CPU at 5,600 ALM routes 0.7-1.1 ns longer than v9 at 2,273. EX's own paths
+    (carry, rotator, compare) fail at 157 alone by 0.4-0.9 ns where v9's were at the edge.
+  So I do not expect 157 alone with zero added cycles inside the ALM projection. The routes that would get there
+  (an added cycle, a smaller MMU / SPR footprint, or a bar change for a CPU this size) are held for a decision.

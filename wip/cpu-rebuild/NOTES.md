@@ -5043,3 +5043,144 @@ own probe wrapper and pipeline, the SDC lines of `tools/sdc_r160.txt`), seed 1:
   is a property of the old probe wrapper's chip; noted, not followed up.
 - A slip in the work, recorded: the v9 calibration fit was first started with a shell "&" (against the working rules).
   I stopped it and its orphaned compile before it got past analysis, removed its folder and started it again properly.
+
+## 132. v62 (`proto/ipipe62`, on v61): built, benched, fitted alone and in the chip
+
+What went in (section 130's five forms, plus the review of v61):
+1. Hold copies for the large banks: run_q4 (WB's four words), run_m4 (M2's four words), run_wr (wb_res), each a
+   dont_merge copy loaded as the others (rst || its own kept rn LUT).
+2. The BAT writes by entry: bw_q, a one-hot of the written BAT half made from M2's SPR number as the uop enters WB;
+   cw_gok kept; each entry's write is cw_gok && its bit.
+3. The front end: the BTB's compare in three kept 3-bit groups (bt_g0..2) with the take per copy, pc_o kept; the
+   I-side MRU read a cycle early at im_ra into imu_q (its write at that edge taken over); d.imm's six kinds (f2_k)
+   made from F1's word as it loads.
+4. The divider's flush as its own copy (flq_d) and the fill word's delay-zero as a register (dfl_dz).
+5. M2's tag compare in halves made in M1 (m2_hwa / m2_hwb, m2_oka / m2_okb, rl_ha / rl_hb); m2_bl / m2_qu kept.
+Not built from section 128: the shadow flag as a register (form 6); section 130 left it out.
+
+From the review of v61:
+- RPA: mfspr RPA reads back the whole word mtspr wrote. v59's masks are gone; rpa_w holds the word for mfspr and
+  rpa_q keeps the 27 bits tlbld / tlbli use. Today's core does the same: RPA is not one of the registers it keeps
+  apart (ix 13-18), so mtspr writes the whole word into spr_mem (ppc_core.sv 5259) and mfspr reads it from there
+  (2136-2149); rpa_q there is its own 27-bit copy for tlbld (5237). The bench model's RPA mask is gone too
+  (tb59.cpp: rpa = v). v61f (`proto/ipipe61f`) is v61 with only this change, the cycle reference for the new bench.
+- The M1 compare's comment rewritten (du_pa[lk_ue] in M1, du_v cleared at every exc_q flush). Its timing, from the
+  fits: the halves are a register in M2 as the comment says, but M1's path into them is 3-5 levels, not the two
+  section 128 form 1 expected: du_pa -> m2_hwa/hwb -0.88 ns at 6.25 in probeZ62r s2 (5 levels), -0.39 in s3; alone
+  -0.25 to +0.21. Out of the halves into the hold copies is still 5-6 levels (m2_hwa -> run_ah -0.61 alone s2, m2_hwb
+  -> run_ah -1.34 in the chip s3). Section 128's "two levels (four in v61)" was wrong.
+- The bench:
+  - a directed SPR-block form: mfmsr; xori EE or xoris TGPR; mtmsr; d - 1 writes to r1-r3 (the shadows under TGPR);
+    then the same back. It drives ip_q's mtmsr branch and the TGPR copy. A wrong turn first: the closing andis.
+    cleared MSR bits 0-15 as well as TGPR and ended every run early on a wild MSR; xoris toggles TGPR back.
+    3-5 such blocks a seed (SPR blocks are about 22 a seed).
+  - a planted fault for that branch, MEE (mtmsr's EE not taken): 9 of 16.
+  - full62.sh now also runs TB59H in real mode (hin, 12) and tb59k in real mode (16), for the reference too.
+  - three weak planted faults made stronger: HHV (now group 0 of the first half left out; group 6 had caught 0 of
+    16), KD (now addis's shifted immediate; bcctr's link had caught 6), RPB (v59's mask on the bypass and on the
+    register; the bypass alone had caught 6).
+
+G1: tb59 52/52, tb59k 52/52, BTB 12/12, real 12/12, hin 12/12, tb59k real 16/16, D-eviction 16/16, I-eviction 16/16.
+Cycles: every run equal to v61f (t59, t59k, bt, real, hin, t59k real); the latency loops equal to v59's. Planted
+faults, runs failing of 16: HBK 12, BWQ 16, BTK 16, IMU 16, KD 16, HHV 13, FLD 16, DZQ 16, DQJ 10, CRW 15, UE 16,
+CGT 16, IPQ 16, MEE 9, QNF 16, RNC 12, TGW 16, MRS 8, SPB 12, RPB 10, DWE 16, DIM 16, FBS 8, SHQ 16; CZ 13 at ROTF 0
+(sixteen seeds). Every one of them except MRS and part of RPB stops first on an equivalence assertion; which of them the
+model also catches on its own was measured with the assertions silenced (each `$fatal` made a dead `$display`, 4 seeds
+at ROTF 0 and 1, 8 runs). Runs where the model's own check fails:
+- 8 of 8: BWQ, BTK, KD, FLD, DZQ, CGT, QNF, TGW, DWE, DIM, SHQ.
+- 6 of 8: HBK, HHV, DQJ, UE, RNC, SPB.
+- 4 of 8: RPB, FBS.
+- 0 of 8: IMU, CRW, IPQ, MEE. The cycle counts in these runs are also equal to v62's.
+These four plant a wrong state that is put right before anything reads it:
+- IPQ and MEE: ip_q is made again from msr_q the next cycle, while the rfi's or mtmsr's flush keeps M2 empty for
+  longer than that.
+- CRW: the flushed compare's CR write is written over before it is read.
+- IMU: whenever the MRU's write meets the early read's set, F1's way comes from f1_fw, not imu_q. So the takeover in
+  imu_q is not seen in these runs either.
+The model cannot catch any of these four, because there is nothing architectural or in the timing for it to see. For
+them the equivalence assertions are the only guard, and they are the check that the forms are equal by construction.
+Nothing cheap makes the model see them.
+
+G4: map at ROTF 0 5,388 ALM, 7,305 ALUTs, 6,151 registers (v61 5,371 / 7,214 / 6,115): +17 ALM. Projection for the
+finished CPU about 11,717 of today's 13,328, about 1,611 free, about 411 spare over the 1,200.
+
+G2, alone (section 32's flow, 6.25 ns; `proto/fits/ip62_0_160*`):
+
+| seed | slow 100 / slow -40 / fast 100 / fast -40 setup (ns) | hold | worst corner | ALMs | v61 |
+|---|---|---|---|---|---|
+| 1 | -1.330 / -1.335 / +1.984 / +2.708 | +0.127 to +0.259 | 131.8 MHz | 5,606 | 130.4 |
+| 2 | -1.258 / -1.108 / +1.824 / +2.556 | +0.092 to +0.321 | 133.2 MHz | 5,577 | 129.2 |
+| 3 | -0.856 / -0.808 / +2.097 / +2.787 | +0.114 to +0.233 | 140.7 MHz | 5,596 | 131.4 |
+
+At 157 alone: 335 / 393 / 261 failing endpoints, summed -84.8 / -79.1 / -41.0 ns (v61 s1-s3: 414 / 290 / 343,
+-131.4 / -72.8 / -88.6), 152 / 91 / 83 families. Into the operand registers or out to the DSPs about half (-41 / -29 /
+-18). The largest: hr_a -> op_xb / op_x (-1.15 / -1.21, 5 levels), wb_res / m2_word / m1_rr -> op_* (3-4 levels,
+5.0-5.4 ns routing), op_xb -> m1_rr, exc_q -> du_pg / du_pa (2 levels, 5.2 ns routing), f2_w -> d.il2 (-1.20),
+crl2_q -> redir_tgt_q, exc_tgt_q -> iu_pg / iu_pa, drain0_q / h_v -> h.tgt / h.imm, op_yb -> m1_pmd (1 level).
+
+G3, in the chip, relaxed rest, fitted at 6.25 (`fits/probeZ62r_s*`, KEEPDB):
+
+| seed | slow 100 / -40 setup (ns) | failing 100 / -40 | hold (worst corner) | worst corner | at 140 | at 157: endpoints, summed, forward / hold / rest |
+|---|---|---|---|---|---|---|
+| 1 | -1.105 / -1.064 | 796 / 394 | +0.124 | 136.0 MHz | -0.212 | 508, -86.3, -47.8 / -15.8 / -22.7 |
+| 2 | -1.238 / -1.419 | 1,166 / 853 | +0.071 | 130.3 MHz | -0.526 | 869, -262.6, -72.5 / -38.2 / -151.9 |
+| 3 | -1.375 / -1.242 | 1,154 / 750 | +0.127 | 131.1 MHz | -0.482 | 904, -244.2, -83.0 / -5.7 / -155.6 |
+
+("At 140" is the CPU paths' slack plus 0.893 ns, from the 6.25 fit.) Against v61 at 157 (section 130, read from fits
+at 140): seed 1 much better (508 against 1,199 endpoints, -86 against -356), seeds 2 and 3 worse (869 against 560,
+904 against 750). The hold network is down to -6 to -38 summed (v61 -11 to -71). The rest moved to new families:
+wb_v -> sl_d / sl_a (the store line's shift enable, -54.6 + -11.2 in s2, two levels with 4.8 ns of routing), dfl_set
+-> rpl_ea_q (-18.8, s3), exc_q -> du_pa / dmiss_q, ex.md -> d_res_q / d_q (the divider), wb.ld -> wb_res, the BTB RAM
+-> pc_q, run_e -> sdr1_q / rpa_w / rpa_q (the new 32-bit rpa_w on run_e). The whole chip: 32,691-32,826 ALM.
+
+v62 moved G2 (+1.4 / +4.0 / +9.3 MHz alone) and left G3 about where it was (better on one seed, worse on two). It
+passes G1 and G4, not G2 or G3.
+
+## 133. Can G2 (157 MHz alone) be reached with zero added cycles inside the ALM projection? (no RTL)
+
+The question before building past v62. My answer from the measurements: not on the present road. I expect v63 (the
+operand network) and v64 (the DSP inputs) to bring the CPU alone to about 138-145 MHz on its worst seed, not 157.
+
+1. The budget at 157. From the fits, a register-to-register path has about 0.70 ns of set-up, clock skew and
+   uncertainty on top of its cells and routing, so a path has about 5.67 ns for cells and routing. Cells cost about
+   1.4 ns at two levels, 1.9 at three and 2.1 at four. That leaves about 4.2 ns of routing at two levels, 3.7 at three
+   and 3.5 at four.
+2. What routing costs at this size. At the same number of levels, v61 alone (5,542 ALM) routes 0.7-1.1 ns longer than
+   v9 alone (2,273 ALM). Three levels average 4.18 ns against 3.48, and four levels 4.37 against 3.25. v62 is the
+   same: three-level paths 4.2-4.8 ns, and two-level paths on wide nets 4.6-5.2 ns (exc_q -> du_pg, wb_v -> sl_d).
+   v9 fits the 157 budget at three levels; v61 / v62 do not at three, and only just at two.
+3. EX's own logic shows it most plainly. The paths out of the operand registers are the ALU's carry (op_xb -> ca_q),
+   the rotator (-> m1_rr), the compare (-> crl_q) and the address adder (-> lk_nf). They are the same logic as v9's:
+   - at 157 alone v9 had them at -0.17 to +0.15 ns (3.0-3.9 ns of routing);
+   - v62 has them at -0.41 to -0.92, with 32-53 failing endpoints a seed (3.8-5.2 ns of routing).
+   The operand registers are already per-consumer copies (op_x / op_xb / op_xa, ...). No form in v63's operand
+   network touches these paths; they are EX's single cycle. Shortening them with zero added cycles would mean a
+   smaller footprint around EX, not fewer levels.
+4. The tail is wide and moves with the seed. Alone at 157, v62 has 83-152 failing families a seed, and about 80 % of
+   the failing endpoints are three levels or more. The worst corner runs from 131.8 to 140.7 MHz across three seeds.
+   That 9 MHz spread is as large as anything one version has moved. In the chip, seed 1 improved by three quarters
+   while seeds 2 and 3 got worse on new families (the store line's enable, the fill's replay address, the divider).
+   That is the pattern v58-v61 showed: the targeted families go and others take their place.
+5. Area works against it. Every zero-cycle form available is a register copy, a pre-decoded select or a kept LUT,
+   so it costs registers and LUTs. v62's +17 ALM net came only with cuts elsewhere. 411 ALM are spare for timing
+   over the 1,200, and the footprint is itself the cause in 2. An operand network rewritten to two levels from
+   registered one-hot selects is about 224 bits by three LUTs plus about 40 select copies. That is roughly v61's
+   operand logic again, not less.
+
+So the estimate for v63 + v64 is this. The operand network's half of the summed slack mostly goes, and the worst
+seed reaches about 138-145 MHz alone. EX's own paths (-0.4 to -0.9), the RAM-output paths (the BTB -> pc_q, the tag
+RAM -> the compare, the queue's read address) and the wide two-level nets stay. None of them has a zero-cycle form
+that does not add area.
+
+What would reach 157 alone, each of them held for a decision:
+- An added cycle where the paths are: EX split (the carry / rotate / compare into M1), or a registered forward from
+  M2's load word. Each costs CPI and would need pricing on the bench first.
+- A smaller CPU footprint at the same function: moving register state that is not read in the critical cycles (the
+  BATs, the SPRs, the micro-TLB's tags) into MLABs. This is an area-first rewrite of the MMU / SPR side, not a
+  timing form, and it would have to be measured before it could be priced.
+- A bar change. G2 = 157 comes from v9, where the chip cost 11-15 MHz against the CPU alone. For v61 / v62 the chip
+  costs 0-10 MHz: v62 alone 131.8 / 133.2 / 140.7 against 136.0 / 130.3 / 131.1 in the chip, and v61's methods did
+  not order the same way either. G3 (closed in the chip) is the gate the product needs. Whether G2 should stay at
+  157 for a CPU this size is a decision, not a finding. The old bar would be carried over.
+
+Not built: anything past v62.
