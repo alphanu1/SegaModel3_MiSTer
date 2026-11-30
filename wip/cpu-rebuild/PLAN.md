@@ -8,6 +8,13 @@ The new 603e closes at 140 MHz in the chip, with the CPU on its own at 160 MHz a
 the rest of the chip is closed too. Zero added cycles against today's core, today's behaviour, no group bigger than
 today's.
 
+## Decided 2026-11-30, after the design review
+- The CPU must close 140 MHz in the chip; anything slower isn't usable, because the games need 140. G3 is the pass:
+  setup at least +0.25 ns at both slow corners, hold at least +0.05 ns, seeds 1-3. G2 (alone) is recorded
+  only; reference v48 alone 144.2 / 144.8 / 146.0 MHz.
+- Speed is compared 140 against 140. The re-staged classes cost +2.6 % / +3.9 % cycles against today's core; that
+  has to be won back (the FP store slot and other cycle gains) to at least match today's core at 140.
+
 ## Gates, for every version
 | gate | what | pass |
 |---|---|---|
