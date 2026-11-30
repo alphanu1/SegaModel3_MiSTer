@@ -5316,3 +5316,68 @@ What the footprint is worth: removing 1-3 % of the CPU's LABs moved nothing I ca
 it was about +1 MHz on the mean; in the chip, seed 1 got 2.8 MHz worse. Routing per level did not change. Section
 133's v9 comparison needs about half the footprint (2,300 against 5,500 ALM) for 0.7-1.1 ns. The state that can go
 to MLABs with no cycle is about 300 bits here, so this route does not reach it.
+
+## 136. The gate after the design review; the FP-side measurement dropped; the multiply's pull at 140
+
+(2026-11-30) decided, after the design review (`cpu-review/REVIEW-design.md`):
+- The CPU must close 140 MHz in the chip. Anything slower isn't usable, because the games need 140. G3 is the pass:
+  in the chip, rest relaxed, CPU paths at 140, setup at least +0.25 ns at both slow corners and hold at least +0.05
+  ns, on seeds 1-3. Why +0.25: under the relaxed measurement the same RTL moves 0.1-0.3 ns between seeds, and the
+  versions that later held in the real chip had +0.0 to +0.46.
+- G2 (alone) is recorded only. The reference is v48 alone at 6.25 ns: 144.2 / 144.8 / 146.0 MHz worst corner (the
+  review's fits, `cpu-review/fits/ip48_0_160_s*`). v48 closed in the real chip on three seeds, and the 157 bar would
+  have failed it by 11-13 MHz.
+- Old bars, carried over:
+  - G2: 157 MHz alone at every corner, seeds 1-3 (sections 129-131).
+  - G3: closed at every corner at 140 (first form), then 157 with the fit at 6.25 (section 130).
+- Speed is compared 140 against 140. Section 134's "against today's core" columns set v62's closed worst-corner clock
+  against today's core at 140, which on paper fails setup by 4 ns. That mixes a closed figure with an unclosed one,
+  and I record it as a wrong turn. On equal terms, closed against closed, today's core closes near 96-100 MHz.
+
+The FP-side measurement (v62 beside wt/dmc's FP units, MC + PRE, behind registers, seeds 1-2) was dropped before it
+was fitted. Without the FP issue logic it measures only placement pressure, and its result would not change the next
+step. I had written the wrapper (all the FP units with the core's parameters; the double unit's multi-clock lines
+from mc12.sdc by hierarchy) and the tree, but started no fit: no Quartus process ran for it, and no fit folder was
+made. I deleted the tree (`wt/pZ62f`).
+- A finding from building it, for when the FP side goes in: the probe SDC's `set_max_delay 7.143` on u_cfp -> u_cfp
+  would override the double unit's multi-clock paths, because max_delay ranks above multicycle. The system clock is
+  140 MHz already, so the line is redundant at 140. The trees from probeZ62n on leave it out.
+- ppc_fpu_fast's MC select (issue values in the issue cycle, a held copy after) is a bench device. In a fit it would
+  time e_v -> the select -> R1 as one clock, through the whole first two-clock group. The real core must give the
+  unit operand registers loaded on a double op alone, as its comment says.
+
+probeZ62n (`wt/pZ62n`): v62 with the multiply's products forced to zero, as probeZ53n was (no DSP; the fabric copies
+and the sum go with them). The SDC is the relaxed rest with CPU paths at 140 (the 6.25 lines and the redundant 7.143
+line left out). Seed 1. Results below.
+
+probeZ62n seed 1 (`fits/probeZ62n_s1`, KEEPDB), fitted and read at 140:
+
+| corner | setup worst | failing | hold worst |
+|---|---|---|---|
+| slow 100 | -0.188 | 5 | +0.171 |
+| slow -40 | -0.275 | 3 | +0.134 |
+| fast 100 / -40 | +3.156 / +3.694 | 0 | +0.143 / +0.102 |
+
+The whole chip is 32,795 ALM, 417 M10K and 77 DSP (80 with the multiply).
+
+Against the margin, slow 100: 24 endpoints under +0.25 in 17 families. The sum short of +0.25 is -3.6 ns, and none of
+it is into the DSPs. The families are sh -> op_x / op_xb / op_ya (the head's shadow flag, four levels),
+ht_a / hr_a -> op_xb / op_x, m2_word / m2_wm -> op_y / op_yb, and m2_pv / m2_chk -> run_e / run_ah (the hit into the
+hold).
+
+What to set it against, seed 1:
+
+| fit | method | worst slow 100 / -40 at 140 | failing at 140 | under +0.25 (endpoints, families, ns short) |
+|---|---|---|---|---|
+| probeZ62n (v62, products zeroed) | fitted at 140 | -0.188 / -0.275 | 5 / 3 | 24, 17, -3.6 |
+| probeZ62r (v62) | fitted at 6.25, read at 140 | -0.212 / -0.171 | 8 | 25, 12, -4.0 |
+| probeZ61r (v61) | fitted at 140 | -0.293 / -0.173 | 27 | 171, 56, -24.7 |
+
+- On seed 1 the multiply's pull under the relaxed method is about 0.1 ns or less, not the 20 ns summed that
+  probeZ53n showed under the plain probe (section 108). That figure came from the plain method, like the others of
+  that period.
+- The v62 comparison is not like for like: probeZ62r was fitted at 6.25, which pushes harder than a fit at 140. A fit
+  of v62 at 140 with probeZ62n's SDC, seed 1, would make it exact. It has not been run.
+- Without the multiply, v62 still misses G3's margin on this seed by 0.44 / 0.53 ns, on the shadow flag, the
+  operand choice and the hit into the hold. So the multiply's slower class would not close G3 on its own. That class
+  is a cycle form and my decision, with section 101's price (+0.037 % / +0.097 % of the busy frame).

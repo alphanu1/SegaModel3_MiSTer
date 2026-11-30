@@ -635,3 +635,15 @@ accesses under the page taken on trust; the board.
     assertion reading every word stops the inference.
   The footprint that MLABs can take with no cycle is too small to matter. Section 133's 0.7-1.1 ns would need about
   half the CPU's area.
+- (2026-11-30) decided, after the design review: the CPU must close 140 MHz in the chip, because the games need 140.
+  G3 is the pass: rest relaxed, CPU paths at 140, setup at least +0.25 ns at both slow corners and hold at least
+  +0.05 ns, on seeds 1-3. G2 (alone) is a record, with v48 alone at 144.2 / 144.8 / 146.0 MHz as the reference; the
+  157 bar would have failed v48, which closed in the real chip. Speed is compared 140 against 140. Section 134's
+  "against today's core" set a closed clock against an unclosed one: a wrong turn.
+  - The FP-side measurement (v62 beside the FP units behind registers) was dropped before any fit ran. Without the
+    issue logic it measures only placement pressure. A finding from building it: the probe SDC's 7.143 ns max_delay
+    on u_cfp would override the double unit's multi-clock paths, so the trees from probeZ62n on leave it out.
+  - probeZ62n (v62 with the products zeroed), seed 1, at 140: -0.188 / -0.275 ns, 5 / 3 failing. v62 read at 140
+    from its 6.25 fit was -0.212 / -0.171, so under the relaxed method the multiply's pull is about 0.1 ns or less.
+    probeZ53n's large effect came from the plain method. Without the multiply, v62 still misses the +0.25 margin by
+    0.44 / 0.53 ns, on the shadow flag, the operand choice and the hit into the hold.
