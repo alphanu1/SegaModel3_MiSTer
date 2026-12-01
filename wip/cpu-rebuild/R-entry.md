@@ -663,3 +663,19 @@ accesses under the page taken on trust; the board.
   The targeted families moved (M2 word -> y +0.58 -> +1.00; the hit into the hold off the list), and new ones appeared
   on every seed: the I-side MRU early read, the prefill, WB's four words, the decode. This is the tail that moves
   with placement, now measured like for like at 140.
+- (2026-12-01) the fitter-only bar, the placement written into the project, six fitter / synthesis settings and the
+  best fit's RAM sites do not move G3 out of the seeds' spread (-0.10 to -0.95 ns over 29 fits of v62 / v64; NOTES
+  143-145). Alone at 6.25 ns on six seeds the integer half reads 137.6 MHz and the same pipeline with the multiply and
+  the divider pruned 147.9; it is their presence, not a coupling (NOTES 146-148). Zero-cycle forms on the two units,
+  all measured alone, none worth 5 MHz: operand registers of their own (v65, the base: passes G1), the operands'
+  "others" a level shorter (v66), the multiply in two DSP blocks (v68, a named block), the blocks' input registers
+  loaded at issue (v69: 5 MHz worse), no LUT in front of the blocks (v70) (NOTES 147-150).
+  - With both units pruned the probe in the chip reads +0.18 / -0.35 / +0.07 ns against v65's -0.10 / -0.83 / -0.56:
+    0.47 ns better, and still short of +0.25 on every seed, with hold at -0.075 on one. The two units are not the
+    whole distance.
+- (2026-12-01) decided: **a cycle may be added to the multiply and to the divider**, to be won back later elsewhere.
+  Nothing else gets a cycle. Price on the replay traces, rigid, in % of the busy frame (Daytona 2 race / Sega Rally 2
+  start; `model/price49.txt`): the multiply a class later (its result from WB, as a sign-extending load's) +0.037 /
+  +0.097 against the form built, still -0.029 / -0.513 against today's core; the divider a cycle later +0.009 / +0.075
+  (666 / 4,080 divides), two cycles +0.019 / +0.150; a divide then stands at +0.007 / +0.020 against today's core with
+  one cycle more. Together, one cycle each: **+0.046 / +0.172**. NOTES 151.

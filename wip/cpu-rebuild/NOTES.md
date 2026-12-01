@@ -6173,3 +6173,287 @@ nothing); the multiply in two blocks (v68: nothing).
 
 The cycle form stays where section 147 left it: on file at +0.037 % / +0.097 % of the busy frame, not measured for
 timing, not built.
+
+## 150. The attached units taken apart in place; v69 and v70; both units pruned in the chip (2026-12-01)
+
+**In place** (v65 with parts pruned; six alone seeds; `logs/alone_six9.txt`; measurements, never benched):
+
+| variant | DSP blocks | seeds 1-6 (MHz) | mean | sd |
+|---|---|---|---|---|
+| v65 | 3 | 142.8 / 140.0 / 135.4 / 138.0 / 136.3 / 133.2 | 137.6 | 3.4 |
+| the high product pruned (65h: mullw / mulli whole) | 2 | 140.3 / 142.3 / 134.8 / 140.2 / 143.3 / 139.5 | 140.1 | 3.0 |
+| the middle and high pruned (65mh: xl * yl alone) | 1 | 137.6 / 143.9 / 143.0 / 143.1 / 130.1 / 138.2 | 139.3 | 5.3 |
+| the multiply pruned, the divider whole (65n) | 0 | 144.7 / 139.5 / 149.7 / 144.2 / 136.5 / 145.8 | 143.4 | 4.7 |
+| the divider pruned, the multiply whole (65d) | 3 | 130.1 / 139.4 / 136.0 / 139.4 / 130.9 / 135.1 | 135.1 | 4.0 |
+| both pruned (64nd) | 0 | 152.2 / 145.8 / 148.7 / 148.3 / 145.4 / 147.1 | 147.9 | 2.5 |
+
+- In place the multiply is about 6 MHz of the 10 and most of that arrives with the first product (one block, the low
+  word's path into M2's register: 139.3 against 143.4). The divider shows only once the multiply is gone (143.4 against
+  147.9); with the multiply whole, taking the divider out changes nothing (135.1 against 137.6).
+- The divider's two sides had been cut one at a time on three seeds (section 147: operands 136.3, outputs 135.8) with
+  the multiply whole, where the divider does not show at all; they say nothing either way.
+- No part is worth 5 MHz by itself. The steps are 2-4 MHz and six seeds resolve about 3.
+
+**The multiply's own path.** In v65's alone fits the unit's own families under +0.25 at 140 are op_xm -> m1_phh / m1_pll
+(-0.10 to +0.00: the kept LUT, 2.8 ns of routing and 4.1 ns in the block, all in EX's cycle) and the sign registers.
+Two forms for it, both zero cycles:
+
+- **v69** (`proto/ipipe69`): each DSP block's operands in registers of its own, loaded at issue from the multiply's
+  choice LUT with nothing after them (v51's form with v65's own choice LUT). Quartus packs them: the fit's DSP report
+  has every block's input registers "yes". EX's multiply is then inside the block. The cycle the load lives in is RR's,
+  behind the forward network, and that is where it fails: m1_rr / fs_x / fsg_y / hr_a -> the blocks' registers at -0.36
+  to +0.09 with over 5 ns of routing. Six seeds: 132.5 / 131.0 / 137.6 / 136.5 / 124.7 / 133.7, **mean 132.7**, 130
+  pipeline families under the bar. Worse than v65 by 5 MHz. Not benched, not carried.
+- **v70** (`proto/ipipe70`): the registers stay in the fabric and the kept LUT between them and the blocks goes; the
+  packing is refused by attribute (QII_AUTO_PACKED_REGISTERS OFF on op_xm, op_ym and the sign registers; the report
+  has the input registers "no"). One LUT and one hop less in EX, 66 LUTs fewer. The unit's own path improves (op_xm ->
+  m1_phh worst +0.20). Six seeds: 141.3 / 141.2 / 137.6 / 132.7 / 134.9 / 134.8, **mean 137.1**: v65's figure. The
+  pipeline's families are unchanged (53 against 51). Not benched, not carried; the attribute is worth remembering.
+
+**Both units pruned, in the chip** (`wt/pZ64nd` = `wt/pZ64o67` with `ipipe64nd`; 6.667 bar, rest relaxed, signed off at
+140; a measurement, not a version):
+
+| fit | setup slow 100 / -40 (failing) | 100th / 300th worst | hold, worst corner | prototype ALM |
+|---|---|---|---|---|
+| probeZ64nd s1 | +0.181 (0) / +0.195 (0) | +0.743 / +0.946 | +0.142 | 4,872 |
+| probeZ64nd s2 | -0.242 (2) / -0.351 (3) | +0.408 / +0.724 | **-0.075** (slow -40; -0.048 slow 100, +0.004 fast -40) | 4,887 |
+| probeZ64nd s3 | +0.090 (0) / +0.065 (0) | +0.694 / +0.946 | +0.065 | 4,862 |
+
+- Against v65 (-0.10 / -0.83 / -0.56) that is about 0.47 ns better in the mean and the first readings at or above
+  zero since v48. It is also the answer to "what is the most a form on the two units could give": **with the two units
+  costing nothing at all, G3 still fails on all three seeds** (+0.18, -0.35, +0.07 against +0.25), and one seed fails
+  hold.
+- So the alone figure I was steering by (147.9, +0.27 or better on six seeds) is not a figure that passes the gate in
+  the chip. Whatever is done to the multiply and the divider, the gate needs about 0.2 to 0.6 ns more from the rest of
+  the integer half at 4,870 ALM, before groups D and F and the FP side are added.
+
+## 151. A cycle for the multiply and the divider: the decision, the price, the measurement form (2026-12-01)
+
+(2026-12-01) decided: **a cycle may be added to the multiply and to the divider, to be won back later elsewhere.
+Nothing else gets a cycle.** PLAN.md's "zero added cycles" stands for everything but these two units.
+
+**The price** (rigid: every added bubble a lost cycle, nothing absorbed; % of the busy frame, Daytona 2 race d2r_4302,
+7,167,394 busy cycles / Sega Rally 2 start sr2r_5620, 5,437,269; from `model/price49.txt`, price49.py's counts, which
+is price58's method):
+
+| | Daytona 2 | Sega Rally 2 |
+|---|---|---|
+| the multiply a class later (class 3: usable by a uop leaving EX four cycles after it, from WB, as lha's): consumers at EX-leave distance 1-3 wait one more | +2,659 cycles, **+0.037 %** | +5,301 cycles, **+0.097 %** |
+| its record forms serialize a cycle longer (mullw.: 6 / 57) | +6, +0.0001 % | +57, +0.001 % |
+| the divider a cycle later (666 / 4,080 divides, each one cycle) | +666, **+0.009 %** | +4,080, **+0.075 %** |
+| the divider two cycles later | +1,332, +0.019 % | +8,160, +0.150 % |
+| **one cycle each, together** | **+0.046 %** | **+0.172 %** |
+| one for the multiply, two for the divider | +0.056 % | +0.247 % |
+
+Against today's core the multiply is still ahead with the cycle (-0.029 % / -0.513 %: its two held cycles are gone);
+a divide comes to +0.007 % / +0.020 % behind today's (the two uops that go ahead of it were worth 0.002 % / 0.055 %).
+
+**What the cycle can buy at most** is already measured: with both units gone altogether the probe in the chip reads
++0.18 / -0.35 / +0.07 (section 150) and alone 147.9. A cycle form keeps the units, so it lies between v65 and that.
+It cannot pass G3 by itself; it can bring the integer half within reach of the rest.
+
+**The split, by what sections 146-150 point at.**
+- The multiply: its EX cycle today is operand register -> the block (4.1 ns inside) -> the block's output register,
+  which ties the operand registers to the DSP column inside the forward network; then M1's sum beside M2's register.
+  With the cycle: EX is only the way into each block's own input register; M1 is the multiply, block register to block
+  register (no fabric in it); M2 is the sum and the word, into WB's register. A consumer takes it from WB (class 3).
+  The three things the zero-cycle forms could not have at once are then each in a cycle of their own: the route to the
+  blocks (v65 had it beside the multiply, v69 behind the forward network), the multiply, the sum.
+- The divider: its quotient is taken in its last cycle from the restore step's logic into WB's register (dv_q); with
+  the cycle it is taken from its own register (dv_rq) the cycle after. Its start is left where it is until a
+  measurement says the start is in a failing family (it has not been: dv_ld's path has +2.0 ns in v65's kept fit).
+
+**The measurement form** (`proto/ipipe71m`, on v65; never benched: the registers and the logic between them are the
+form's, the staging of values for dependents is not done): eight input registers for the blocks loaded from op_xm /
+op_ym as EX ends, the products into the blocks' output registers as M1 ends, the sum and the word in M2 joined into
+WB's register's own choice (wb_mn), M2's register without the product; the divider's quotient from dv_rq at both
+places it is taken. Six alone seeds against v65's 137.6 and the both-pruned 147.9; the real v71 (the class changed in
+the decode and the issue tracking, the late CR0 / OV made in WB as a divide's are, the full G1 proof) only if it shows
+5 MHz.
+
+**Queued behind v71m's six seeds, before the FP issue is designed (2026-12-01):** what the FP units' presence costs the
+integer half, measured as sections 146-148 measured the multiply and the divider. The 140 MHz units from `wt/dmc` (the
+double unit's 12-clock form, the 8-stage single unit) as islands beside v65 (beside v71 if it is carried), fed and
+read by dummy registers; six seeds alone, then the chip at 140 on seeds 1-3. Since presence was the cost for the
+multiply, this is the measurement the FP issue's design starts from. The requirement for the FP issue: it closes at
+140 with no cycle added against today's core's FP timing; the FP store slot is the planned cycle gain. Section 152
+when it is run.
+
+**Added to the queued FP presence measurement (2026-12-01):** beside the unpinned islands, a pinned variant: the FP
+units' DSP blocks and RAM blocks given single-node location assignments at sites chosen for how they will be wired
+(next to EX's operand / forwarding side, where the FP issue will sit, in one or two adjacent DSP / RAM columns, so the
+integer half is not split around them), the sites read from v65's kept placement. Six alone seeds and the chip on
+seeds 1-3, as the unpinned. And one six-seed run of the multiply's own three blocks pinned away from where the fitter
+puts them (`XQSF=` in `tools/alone.sh`): v65 with Mult0 / Add64 / Mult3 at the edge column (DSP_X86), where the pipeline
+can lie on one side of them only.
+
+## 152. The bar calibrated on v48, the last version that closed in the real chip (2026-12-01)
+
+`wt/pZ48o` = `wt/pZ64o67` with v48's file (the trees differ in nothing else): the same method as every fit of sections
+143-150, rest relaxed, 6.667 bar for the fitter, signed off at 140.
+
+| fit | setup slow 100 / -40 (failing) | 100th / 300th worst | hold, worst corner | prototype ALM |
+|---|---|---|---|---|
+| probeZ48o s1 | +0.277 (0) / +0.261 (0) | +0.784 / +1.020 | +0.120 | 4,486 |
+| probeZ48o s2 | -0.220 (6) / -0.133 (2) | +0.319 / +0.630 | +0.130 | 4,495 |
+| probeZ48o s3 | +0.066 (0) / +0.008 (0) | +0.671 / +0.839 | +0.130 | 4,476 |
+
+Side by side, worst slow corner by seed:
+
+| | seed 1 | seed 2 | seed 3 | ALM in the chip |
+|---|---|---|---|---|
+| v48 | +0.261 | -0.220 | +0.008 | 4,486 |
+| v64 with the multiply and divider pruned | +0.181 | -0.351 | +0.065 | 4,872 |
+| v65 | -0.103 | -0.825 | -0.558 | 5,191 |
+
+- **v48 does not pass G3 as the gate is written**: one seed of three clears +0.25, one is negative. v48 is the version
+  section 99 records as closing in the real chip on three seeds (+0.001 to +0.279 under the plain probe), and the gate's
+  +0.25 was set from the versions that later held there ("+0.0 to +0.46", section 136). Under today's method the same
+  RTL gives -0.22 on seed 2. The margin of 0.25 on three seeds is a bar no version of this pipeline has met, v48
+  included.
+- v64 without its multiply and divider reads as v48 does, seed for seed, within 0.13 ns, at 390 ALM more. So what
+  sections 146-150 found is the whole of the difference between v48 and today: the two units. Group C, the fixes and
+  the forms of v51-v64 cost nothing that shows.
+- Seed 2 is the worst seed for all three. Its placement of the probe is the strip along the bottom edge in every case
+  I looked at (section 145).
+- I do not change the bar; that is a decision (PLAN.md). What the calibration says about it: reaching "as good as
+  v48" is a matter of the two units (the cycle of section 151 is aimed at exactly that); reaching +0.25 on three seeds
+  is 0.25 to 0.5 ns beyond anything this pipeline has done at any size, on the seed that lands as a strip.
+
+## 153. The floor before the multiply and the divider: v48's worst paths in the chip against 64nd's and v65's (desk, 2026-12-01)
+
+From the nine kept fits (probeZ48o, probeZ64nd, probeZ65, seeds 1-3; all rest relaxed, 6.667 bar, signed off at 140):
+each fit's prototype paths under +1.5 ns at slow 100 C (`probe_worst.txt`), by `tools/floor.py`. The whole list, the 20
+worst a seed with levels and the routing / cell split, is `logs/floor_v48_64nd_v65.txt`; the table below has each
+seed's six worst families (slack, levels, routing / cells in ns).
+
+| fit | the six worst families |
+|---|---|
+| v48 s1 | wb.sprn -> m2_res +0.277 (7 lv, 3.60 / 2.59); wb.sz -> wb_dq4 +0.417 (3 lv, 4.60 / 1.84); redir_q -> qn +0.423 (5 lv, 4.25 / 2.21); f2_pc -> fr_rdy_q +0.465 (5 lv, 3.15 / 2.93); redir_q -> h_v +0.475 (5 lv, 5.10 / 1.36); RAM:btb_rtl_0 -> pc_q +0.511 (5 lv, 2.08 / 1.95) |
+| v48 s2 | run_e -> RAM:g_w.g_b.dm -0.220 (3 lv, 4.89 / 2.66); op_ya -> lk_pw -0.165 (4 lv, 3.62 / 3.04); run_a -> s_l3 -0.089 (6 lv, 4.15 / 2.42); hr_s -> op_s -0.045 (4 lv, 4.81 / 1.68); run_a -> fs_s +0.006 (5 lv, 4.84 / 1.65); m2_ld -> op_ya +0.036 (4 lv, 5.48 / 0.95) |
+| v48 s3 | cfa -> crl_q +0.066 (4 lv, 4.54 / 1.85); crl_q -> crl_q +0.152 (4 lv, 4.69 / 1.65); exc_q -> ex_crf_q +0.173 (6 lv, 4.82 / 1.86); m2_ld -> op_y +0.258 (4 lv, 4.16 / 2.40); exc_q -> pc_q +0.258 (6 lv, 4.15 / 2.06); vt_q -> rpl_ea_q +0.333 (5 lv, 4.48 / 1.98) |
+| 64nd s1 | h.rot -> op_y +0.181 (3 lv, 4.22 / 2.11); wb_v -> RAM:g_w.g_b.dm +0.244 (2 lv, 5.19 / 1.15); qn -> imu_q +0.249 (6 lv, 4.30 / 2.38); m2_v -> h_pq +0.311 (6 lv, 3.75 / 2.44); m2_hwb -> undo_q +0.322 (4 lv, 3.96 / 2.15); ex.inv_x -> op_x +0.350 (2 lv, 4.33 / 2.17) |
+| 64nd s2 | hr_a -> op_x -0.242 (4 lv, 4.21 / 2.90); op_y -> op_ya -0.162 (2 lv, 5.24 / 1.39); fsg_y -> op_yb +0.023 (3 lv, 4.48 / 1.96); fsg_y -> op_y +0.027 (3 lv, 4.47 / 1.96); hr_b -> op_yb +0.029 (4 lv, 3.90 / 2.50); hr_a -> op_xa +0.033 (4 lv, 3.60 / 2.84) |
+| 64nd s3 | op_yb -> crl_q +0.090 (6 lv, 3.71 / 2.68); m1_cz -> cr_q +0.229 (7 lv, 4.05 / 2.20); hr_a -> op_xb +0.264 (4 lv, 4.28 / 2.23); hr_b -> op_ya +0.294 (4 lv, 4.54 / 1.98); m1_cz -> crl2_q +0.316 (7 lv, 4.07 / 2.11); h.imm -> op_yb +0.328 (3 lv, 3.95 / 2.21) |
+| v65 s1 | ix_busy -> il_pg -0.103 (5 lv, 4.42 / 2.20); op_yb -> m1_shp -0.084 (3 lv, 6.01 / 0.93); hr_b -> op_yb -0.066 (4 lv, 4.31 / 2.56); qn -> fr_way -0.045 (4 lv, 4.84 / 1.56); m1_rr -> op_y +0.018 (4 lv, 5.07 / 1.79); m2_res -> op_yb +0.031 (3 lv, 4.28 / 2.16) |
+| v65 s2 | run_ah -> hr_b -0.825 (4 lv, 4.68 / 2.63); run_ah -> h_v -0.632 (5 lv, 4.74 / 2.37); run_ah -> ht_b -0.615 (5 lv, 4.31 / 2.79); run_ah -> h.pc -0.533 (3 lv, 4.76 / 2.23); run_ah -> hr_a -0.500 (4 lv, 4.88 / 2.08); op_xa -> lk_pw -0.496 (4 lv, 3.40 / 3.59) |
+| v65 s3 | m1_rr -> op_y -0.558 (4 lv, 4.60 / 2.43); m1_rr -> op_yb -0.366 (4 lv, 4.43 / 2.44); run_ah -> hr_a -0.318 (3 lv, 4.61 / 2.17); m1_rf -> op_yb -0.239 (4 lv, 5.02 / 2.11); ex_v -> exq_b -0.192 (6 lv, 4.62 / 2.42); run_ah -> h.ra -0.163 (3 lv, 5.19 / 1.83) |
+
+A family here is source register -> destination register, indices stripped. "Under +0.5" is the reach of a version
+that would pass the gate's +0.25 with room for the seed.
+
+**Which families limit v48, and what became of them** (worst slack over the three seeds, v48 / 64nd / v65; seeds under
++0.5 in each):
+
+| class | families | what they are |
+|---|---|---|
+| **the floor since v48**: under +0.5 in v48 and still in 64nd or v65 | 22 | the operand choice from the head's numbers and the forward selects (hr_a -> op_x +0.33 / -0.24 / +0.16; hr_a -> op_xb +0.10 / +0.22 / +0.21; hr_a -> op_xa +0.08 / +0.03 / +0.58; hr_s -> op_s -0.04 / +0.54 / +0.26; hr_b -> op_ya; fs_x -> op_xb; fs_y -> op_ya; fs_s -> op_s; m2_res -> op_x / op_xb / op_y / op_yb: 3-5 levels, 4.2-5.5 ns of routing); the compare and the carry into CR and XER (op_yb -> crl_q +0.18 / +0.08 / -0.17; op_yb -> m1_crv; op_yb -> ca_q: 6 levels); WB's store into the D-cache's data RAM and WB's four words (wb_v -> the data RAM +0.42 / +0.24 / +0.33, 2-3 levels with 5 ns of routing; wb.sz -> wb_dq4); the replay's address (wb_ea / vt_q -> rpl_ea_q); the BTB into pc_q; run_a -> s_l3 |
+| v48's own, gone since: under +0.5 in v48 only | 53 | m2_ld -> op_* (seven families, +0.04 to +0.16: gone with v53's word gate a register a bit); run_e -> the data RAM / sl_d / sl_l (-0.22: gone with v62's hold copies); m2_h4 -> run_a / run_e (v61-v62's hit as a register); wb.sprn -> m2_res (v48 seed 1's worst, +0.28, 7 levels: gone with v53 / v59's SPR read); hz_q -> the head (v58); cfa / crl_q -> crl_q, exc_q -> ex_crf_q / exq_b / pc_q (v58-v61); op_ya -> lk_pw / lk_nf |
+| new since v48, the units aside: under +0.5 in 64nd, not in v48 | 62 | M1's rotate class into y (m1_rr -> op_y / op_yb: +1.5 / +0.22 / -0.56, four levels since v59 split M1's result); the shadow file's own flip-flops into the operands (u_rf -> op_x / op_xb, v57); the sum's own gate (fsg_y -> op_y / op_yb +0.02); hr_b -> op_y / op_yb (+0.03); op_xa -> lk_pw (+0.07 / -0.50); cntlzw's count into CR (m1_cz -> cr_q / crl2_q, 7 levels, v60); the decode's class and immediate (f2_w -> d.cls); qn / hp -> hz_q / imu_q (v62's early MRU read) |
+| with the units only: under +0.5 in v65 alone | 188 | the head's load from its hold copy (run_ah -> hr_b -0.82, h_v -0.63, ht_b -0.61, h.pc, hr_a, ht_a, h.da, h.rs, h.imm ...: 3-5 levels; +1.0 or better in 64nd); the shadow flags (ht_a / ht_s -> op_*); M1's fast class into y (m1_rf -> op_yb); the compare's page and halves (lk_ue -> m2_hwa / rl_ha, du_v -> lk_pv); the multiply's own flags (m1_pmd -> m2_o1 / m2_z1) and block (op_xm -> m1_pll +0.04) |
+
+**What the table says.**
+- **The floor is one place: the operand registers' inputs.** Of the 22 families that limit v48 and still limit a later
+  version, twelve end in op_x / op_xb / op_xa / op_y / op_yb / op_ya / op_s, from the head's register numbers (through
+  the file's read), the forward selects and M2's value. They are 3-5 LUTs with 4.2-5.5 ns of routing: the routing, not
+  the levels, is what they have in common, and in every version the worst seed's list is headed by them (v48 seed 2:
+  hr_s -> op_s, hr_a -> op_xa / op_xb; 64nd seed 2: hr_a -> op_x at -0.24, hr_b -> op_yb, hr_a -> op_xa). This is where
+  a gain would lift v48, 64nd and v65 alike.
+- The second is the compare / carry into CR and XER from the rotator's operand copy (op_yb -> crl_q / m1_crv / ca_q):
+  six levels, in all three versions, on one or two seeds each.
+- The third is WB's side of the D-cache: the store's data into the RAM (two levels, 5 ns of routing: a placement
+  path, the RAM columns against WB's registers) and WB's four words.
+- Fifty-three of v48's seventy-five limiting families are gone: the forms of v53-v62 did what they were built for.
+  They were replaced by sixty-two new ones that do not need the units to appear, and most of those also end in the
+  operand registers (m1_rr, u_rf, fsg_y, hr_b into op_y*): the forms moved the operand network's weak point from one
+  source to the next. v66 (section 147) shortened the "others" side of it by a level and measured worse alone; the
+  file's read from the head's numbers (hr_* -> the MLAB -> the choice) was not touched by it and is the part that is in
+  the floor in all three versions.
+- The units' own contribution is of a different kind: 188 families that appear only with them, led by the head's load
+  from its hold copy (run_ah -> the head's registers) at -0.5 to -0.8 on seed 2. Those paths are +1.0 or better
+  without the units, at the same levels. They are the displacement sections 146-150 measured, not depth.
+
+**What would raise every version**, in the order the table gives, none of it built:
+1. The file's read into the operand choice (hr_a / hr_b / hr_s -> op_*): the read address is the head's number, a
+   register, then the MLAB, then the coded choice. Three versions fail there on their worst seed. The zero-cycle
+   candidates on file are the read a cycle ahead (v60: broke the head's own load, withdrawn in v61) and a second copy
+   of the file's read ports beside each operand group; neither is measured in today's form.
+2. The compare's and the carry's six levels into crl_q / m1_crv / ca_q.
+3. WB's store data and four words against the D-cache's RAM columns.
+
+## 154. The first 135 MHz reading: v65's probe tree, the whole chip at 7.407 ns, nothing relaxed (2026-12-01)
+
+`wt/pZ65c135` = `wt/pZ65` with the system clock at 135 MHz and the relaxed-rest lines taken out of the SDC: every path
+at the clock. The fitter-only bar stays 6.667 ns, which is 10 % under 7.407. `MHZ=135 tools/prbm.sh TREE NAME SEED`
+(prb.sh with fit140.sh's `--mhz`). The report: `tools/chipfail.tcl` (every failing endpoint of the chip, by corner) and
+`tools/chipsum.py FIT...` -> `logs/chip135.txt`.
+
+- **The PLL.** 135 is not a whole division of the 840 MHz VCO, so the VCO is 810 MHz here (m 81 = 41 + 40, n 5; the c
+  counters as they were). 810 / 6 = 135 keeps 48 phase steps to a period (154.3 ps each), so the capture clocks' step
+  counts stand (22, 10 and 8 steps: 3,395, 1,543 and 1,235 ps) and the SDC's capture band is 14 / 8 steps of 154.3 ps
+  (2.160 / 1.235 ns). Side effects in this tree only: outclk_0 is 20.25 MHz, not 20; clk_hps is 67.5 MHz. The timing
+  report has the system clock at 7.407 ns. A real 135 MHz build would have to settle outclk_0 and the calibration's
+  constants; this is a timing measurement, not a build to load.
+- **What the chip is**: the probe's chip, as every fit of sections 127-153: Real3D and the system side of main 61d5786
+  with today's CPU out, and the prototype (v65) beside them, attached to the bench's memories, not to the bus. So the
+  CPU's figures are the prototype's own paths, and the bus's are the system's without a CPU driving it.
+
+**The CPU (prototype to prototype), every corner:**
+
+| seed | setup slow 100 / slow -40 (failing) | setup fast 100 / -40 | hold slow 100 / slow -40 / fast 100 / fast -40 | ALM |
+|---|---|---|---|---|
+| 1 | -0.007 (1) / -0.132 (2) | +3.070 / +3.803 | +0.325 / +0.273 / +0.177 / +0.159 | 5,209 |
+| 2 | +0.059 (0) / +0.051 (0) | +3.013 / +3.740 | +0.328 / +0.270 / +0.177 / +0.131 | 5,192 |
+| 3 | -0.142 (11) / -0.081 (5) | +3.019 / +3.780 | +0.363 / +0.311 / +0.179 / +0.153 | 5,211 |
+
+**The whole chip, worst setup / hold a clock** (ns; TNS in brackets for the system clock):
+
+| clock | seed 1 | seed 2 | seed 3 |
+|---|---|---|---|
+| system (135), setup slow 100 | -1.791 (-611) | -2.075 (-851) | -1.938 (-624) |
+| system, setup slow -40 | -1.834 (-584) | -2.325 (-766) | -1.873 (-522) |
+| system, hold (worst corner) | +0.059 | +0.083 | +0.072 |
+| the scaler's clock (the second PLL; ascal), setup slow 100 / -40 | -0.001 / -0.227 | -0.013 / -0.275 | -0.095 / -0.341 |
+| capture 1 / capture 2, setup slow (worst) | +0.753 / +0.541 | +0.749 / +0.554 | +0.766 / +0.531 |
+| capture 1 / capture 2, hold (worst corner) | +1.070 / +0.870 | +1.105 / +0.866 | +1.059 / +0.875 |
+| clk_hps (67.5), setup slow / hold worst | +1.388 / +0.081 | +1.514 / +0.080 | +1.460 / +0.119 |
+| h2f_user0, FPGA_CLK1_50, FPGA_CLK2_50, the SDRAM pins' and the 20 MHz outputs | all positive: setup +2.2 or better, hold +0.10 or better | | |
+
+Hold is met at every corner on every clock on all three seeds. Fast-corner setup is positive everywhere.
+
+**Failing setup endpoints by block** (count, and the block's worst, slow 100 / slow -40):
+
+| block | seed 1 | seed 2 | seed 3 |
+|---|---|---|---|
+| all | 1,774 / 1,643 | 2,270 / 2,061 | 1,794 / 1,620 |
+| u_rast | 547 (-1.791) / 623 (-1.834) | 731 (-1.862) / 711 (-1.762) | 703 (-1.938) / 725 (-1.767) |
+| u_geo | 585 (-1.399) / 531 (-1.541) | 573 (-1.846) / 525 (-1.747) | 421 (-1.501) / 403 (-1.605) |
+| u_tg | under the top 14 | 209 (-0.603) / 117 (-0.423) | 118 (-1.093) / 49 (-1.044) |
+| u_r3mem | 102 (-1.188) / 107 (-1.236) | 113 (-0.514) / 115 (-0.422) | 80 (-0.405) / 54 (-0.271) |
+| u_r3tex | 50 (-1.081) / 46 (-1.124) | 102 (-1.343) / 102 (-1.107) | 41 (-0.466) / 44 (-0.752) |
+| u_r3cmd | 59 (-0.653) / 56 (-0.340) | 66 (-0.968) / 64 (-0.814) | 66 (-0.741) / 63 (-0.749) |
+| u_scsi | 118 (-0.303) / under the top 14 | 123 (-0.740) / 97 (-1.049) | 78 (-0.739) / 23 (-0.701) |
+| u_ddr3 | 68 (-1.526) / 47 (-1.505) | 74 (-2.075) / 59 (-2.325) | 64 (-1.895) / 50 (-1.873) |
+| u_sdram (and u_sdr2) | 48 (-0.932) / 35 (-0.639) | 62 (-0.890) / 46 (-0.808) | 35 (-0.690) / 30 (-0.579) |
+| the output register block (u_dreg) | 38 (-1.456) / 35 (-1.291) | 82 (-1.303) / 60 (-1.274) | 70 (-1.446) / 45 (-1.489) |
+| u_xmem | 29 (-0.888) / 13 (-1.054) | 24 (-0.938) / under | 24 (-0.622) / 26 (-0.757) |
+| u_inputs | 14 (-0.691) / 17 (-1.110) | 21 (-1.570) / 22 (-1.701) | 20 (-0.810) / 20 (-1.054) |
+| u_bus | 34 (-0.545) / 11 (-0.640) | 17 (-0.791) / 22 (-0.794) | under / under |
+| u_sec, u_darb, u_jtag, sysmem | 20 / 20; 12; -; - | -; 19; 19; - | -; -; -; 15 / 13 |
+| the scaler (ascal) | - / 40 (-0.227) | - / 42 (-0.275) | - / 40 (-0.341) |
+| **u_cfp (the prototype)** | 1 / 2 (-0.132) | **0 / 0** | 11 (-0.142) / 5 |
+
+("under the top 14": the tool lists the fourteen largest blocks a corner; the full lists are `fits/probeC135_s*/chipfail.txt`.)
+
+- **At 135 the integer half is within 0.15 ns of closed in the full chip with nothing relaxed**: +0.05 on one seed,
+  -0.13 and -0.14 on the others (1 to 11 endpoints), hold +0.13 or better. At 140 under the relaxed method the same
+  RTL reads -0.10 / -0.83 / -0.56. The 0.265 ns of period is there, and the seeds' spread is smaller here: -0.14 to
+  +0.06 against -0.83 to -0.10. That is three fits, and they are the first with Real3D at its true constraint beside
+  the CPU since section 126.
+- **The rest of the chip is what fails at 135**: about 1,800-2,300 endpoints at slow 100, 1.8 to 2.3 ns short. The
+  rasteriser and the geometry engine are two thirds of them (u_rast 550-730 endpoints at -1.8 to -1.9; u_geo 420-590
+  at -1.4 to -1.8), then the tile generator, Real3D's memory, texture and command blocks, the SCSI, the DDR3 and SDRAM
+  sides, the output register block. The system's bus has 17-34 endpoints at -0.5 to -0.8 on two seeds. The scaler's
+  clock misses by 0.2-0.3 ns at slow -40 on every seed.
+- Read with section 152: the CPU is not the block that decides whether the chip runs at 135 or 140; at either clock
+  Real3D is 1.8-2.3 ns from closing and the CPU 0.1-0.8.

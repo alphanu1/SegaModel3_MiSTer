@@ -29,6 +29,14 @@ today's.
 3. The new CPU in the full chip in place of today's; Real3D and the system side closed at 140 after it.
 4. Board test with today's system side and Real3D.
 
+## Decided 2026-12-01
+- A cycle may be added to the multiply and to the divider, to be won back later elsewhere. Nothing else gets a cycle.
+  Price (rigid, % of the busy frame, Daytona 2 / Sega Rally 2): the multiply a class later +0.037 / +0.097, the divider
+  a cycle later +0.009 / +0.075; together +0.046 / +0.172. NOTES 151.
+- The FP issue: closes at 140 with no cycle added against today's core's FP timing; the FP store slot is the planned
+  cycle gain. Before it is designed, the FP units' presence beside the integer half is measured (islands, six seeds
+  alone, then the chip on seeds 1-3). NOTES 151-152.
+
 ## What moves on without asking (decided 2026-11-30)
 - A version that passes G1-G4 moves on to the next step without waiting.
 - Small ALM increases are fine without asking, provided the projected total for the finished CPU still leaves about
@@ -63,4 +71,8 @@ today's.
 | v65, six alone seeds; MDC with assertions silenced | G1 gap closed: MDC 8 of 8 with all 83 assertions silenced (the model's compare of a multiply's or divide's result) | 142.8 / 140.0 / 135.4 / 138.0 / 136.3 / 133.2, mean 137.6 | as above | as above | both units pruned: 152.2 / 145.8 / 148.7 / 148.3 / 145.4 / 147.1 (mean 147.9; +0.27 or better at 140 on all six). Both as unattached islands: mean 138.7, every family under the bar the pipeline's: presence, not coupling. NOTES 148 |
 | v67 | not benched | seed 1: 133.2 | not fitted | - | the low product made signed so two products might share a DSP block: still three blocks. Dropped. NOTES 149 |
 | v68 | not benched (the named DSP block is outside the bench: Verilator builds v65's products) | 135.5 / 134.2 / 133.7 / 142.0 / 133.1 / 144.2, mean 137.1 | not fitted | alone 5,585 | the multiply in two DSP blocks (xl * yl and xh * yh the two halves of one `cyclonev_mac`, accepted and packed by Quartus). No gain against v65's 137.6. Not carried. NOTES 149 |
+| v48 under today's method (calibration, `wt/pZ48o`) | - (RTL unchanged) | 144.2 / 144.8 / 146.0 (the review's) | fitted at 6.667, signed off at 140: s1 +0.277 / +0.261, s2 -0.220 / -0.133, s3 +0.066 / +0.008; hold +0.120 or better. **Fails the +0.25 bar on two seeds of three** | chip 4,476-4,495 | the last version that closed in the real chip does not pass G3 as written. NOTES 152 |
+| v64 with multiply and divider pruned, in the chip (measurement, `wt/pZ64nd`) | - (not a version) | 152.2 / 145.8 / 148.7 / 148.3 / 145.4 / 147.1 | s1 +0.181 / +0.195, s2 -0.242 / -0.351, s3 +0.090 / +0.065; hold -0.075 on s2. **Fails** | chip 4,862-4,887 | the most any form on the two units could give: v48's readings, seed for seed. NOTES 150, 152 |
+| v66-v70 (forms on the two units, zero cycles) | none benched | v69 mean 132.7 (blocks' input registers loaded at issue: 5 MHz worse); v70 mean 137.1 (no LUT in front of the blocks: no gain) | not fitted | - | not carried. NOTES 149-150 |
+| v65 at 135 MHz, the whole chip, nothing relaxed (measurement, `wt/pZ65c135`; the VCO at 810 MHz) | - (RTL unchanged) | - | the prototype's own paths at 7.407 ns: s1 -0.007 / -0.132 (1 / 2 failing), s2 +0.059 / +0.051 (0), s3 -0.142 / -0.081 (11 / 5); hold +0.131 or better at every corner. The chip: system clock -1.79 / -2.08 / -1.94 at slow 100 (1,774 / 2,270 / 1,794 failing endpoints: u_rast 547-731, u_geo 421-585, then u_tg, u_r3mem, u_r3tex, u_r3cmd, u_scsi, u_ddr3, u_sdram, u_dreg; u_bus 17-34); the scaler's clock -0.23 to -0.34 at slow -40; hold met on every clock | chip 5,192-5,211 | the first 135 reading. The CPU is within 0.15 ns of closed; Real3D is 1.8-2.3 ns short. NOTES 154 |
 

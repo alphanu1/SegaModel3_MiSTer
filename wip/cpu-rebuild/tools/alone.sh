@@ -8,6 +8,8 @@ V=$1; S=$2; D=$B/cpu-rebuild/fits/a${V}${TAG}_s$S; [ -e $D ] && { echo "$D exist
 printf 'create_clock -name clk -period 6.250 [get_ports clk]\nderive_clock_uncertainty\n' > p.sdc
 # XSDC: more constraint lines for a measurement (appended to p.sdc); TAG: a suffix for the folder
 [ -n "$XSDC" ] && printf '%s\n' "$XSDC" >> p.sdc
+# XSDCF: an SDC file appended to p.sdc; XFILES: more source files, read before the prototype (packages first)
+[ -n "$XSDCF" ] && cat "$XSDCF" >> p.sdc
 cat > p.qsf <<EOQ
 set_global_assignment -name FAMILY "Cyclone V"
 set_global_assignment -name DEVICE 5CSEBA6U23I7
@@ -24,10 +26,13 @@ set_global_assignment -name TIMEQUEST_MULTICORNER_ANALYSIS ON
 set_global_assignment -name NUM_PARALLEL_PROCESSORS 4
 set_global_assignment -name SEED $S
 set_instance_assignment -name VIRTUAL_PIN ON -to *
+$(for f in $XFILES; do echo "set_global_assignment -name SYSTEMVERILOG_FILE $f"; done)
 set_global_assignment -name SYSTEMVERILOG_FILE $B/cpu-rebuild/proto/ipipe$V/ipipe.sv
 set_global_assignment -name SYSTEMVERILOG_FILE $B/cpu-rebuild/tree/rtl/cpu/ppc_regfile.sv
 set_parameter -name ROTF 0
 EOQ
+# XQSF: more qsf lines (location assignments for a measurement)
+[ -n "$XQSF" ] && printf '%s\n' "$XQSF" >> p.qsf
 echo 'PROJECT_REVISION = "p"' > p.qpf
 n() { ps -eo pid,ppid,stat,comm | awk '$3 !~ /Z/ {c[$1]=$4; p[$1]=$2} END {k=0; for (i in c) if (c[i] ~ /^quartus_(fit|map|sta|asm|sh)$/ && c[p[i]] !~ /^quartus_/) k++; print k}'; }
 exec 9>$B/quartus.lock; while :; do flock 9; [ $(n) -lt 3 ] && break; flock -u 9; sleep 20; done
