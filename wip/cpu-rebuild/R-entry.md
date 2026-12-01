@@ -709,3 +709,9 @@ accesses under the page taken on trust; the board.
   ns on at least one of seeds 1-3, all three reported; the full chip at 135 reported when cheap. The 140 bar is
   retired. Order: the single FP unit's +3.96 % / +3.73 % taken back at zero cycles against today's FP timing; v65
   with the FP islands at 135; then the FP issue (with the FP store slot), group D, group F, each closing at 135.
+- (2026-12-01) three holes against today's core, found by the speed study (`sm3-builds/speed-study/STUDY.md`) and not
+  charged in any ledger of mine: the prototype's I-cache is the 603e's 16 KiB where main builds 32 KiB (ISB = 1, R121):
+  +11 to +16 % / +1.4 % of the busy frame; bclr / bcctr are never predicted: +3.0 % / +1.9 %; a load one to three places
+  behind a store to its bytes takes the store log's two-cycle hold: +0.87 % / +0.95 %. v65 as it stands is therefore
+  +17.5 to +22.5 % / +8.2 % over today's core in cycles, not +2.6 % / +3.9 %. To be closed in that order, each
+  zero-cycle against today's core and measured at 135 under the gate (NOTES 168).

@@ -7,34 +7,28 @@ R172-R175, R188, R192-R196, R200, R201, R202, R204 (drafts); review140's notes, 
 
 ## Handover (kept current; last updated 2026-11-29 19:50: v49 probed (102: fails, over budget); v50 built (103))
 
-**Running state (2026-12-01, 17:00; read sections 152-166):** nothing is running. The requirements: 140 in the chip, G3
-as of 2026-12-01 (rest relaxed, CPU paths at 140, setup >= 0 at both slow corners and hold >= +0.05 ns on at least one
-of seeds 1-3; all seeds reported); no added cycle except, if a measurement asks for it, one on the multiply and one on
-the divider (decided; not used: 158); nothing removed; the ALM line. **Base: v65** (`proto/ipipe65`, passes G1; six
-chip seeds -0.10 / -0.83 / -0.56 / -0.20 / -0.31 / -0.56 at the worst slow corner: none closes, 0.10 short on the best;
-tree `wt/pZ65`, databases `fits/probeZ65_s1..6`).
-- Measured and not carried: v66-v70, v71m (the cycle form), v72 (the operand "others" in three levels), the operand
-  registers cut to five, pins of the multiply's blocks (147-150, 157-159, 162). The two units cost by presence: 0.10 ns
-  on every hop of the prototype (160).
-- The floor since v48 is the operand registers' inputs (153); a hop there costs what a hop costs anywhere, about 1 ns
-  (160); the selects a cycle ahead trade one failing family for another unless the decode fits a LUT with inputs to
-  spare: that input count on a kept database is the one open reading (160).
-- The FP units as islands (162): the eight-stage single unit is `area-cpu/snap/sfn/ppc_fpu_sfn.sv` (Q0 1, PL 1), not
-  `wt/dmc`'s six-stage one; presence costs the pipeline 0.4 ns alone and 0.27-0.46 in the chip; pinning the blocks
-  beside the multiply does not help; the single unit's last stage does not close in the chip.
-- The first 135 MHz full-chip reading (154): the CPU within 0.15 ns, Real3D 1.8-2.3 ns short.
-- 163: the selects a cycle ahead do not fit (fs_p[4]'s LUT is full): dropped. The integer half needs about +0.9 ns in
-  hand on its best seed before the FP side goes in (v65: -0.10). 164: `proto/fpisl/ppc_fpu_sfn2.sv`, the single FP unit
-  with its last stage held in shape (miter-proved, zero cycles, +76 ALM): closes alone on three seeds, and with it the
-  FP islands are within 0.2 ns of 140 in the chip (tree `wt/pZ65fr`).
-- 165: a re-staged pipeline priced on the traces (`tools/price65.py`, `model/price65.txt`): +9.6 % / +13.3 % of the busy
-  frame over v65 for every stage at two LUTs, +0.5 to +0.7 ns bought (est.), 600-900 ALM over the line: it does not pay.
-- 166: the re-stage's ledger against today's core at 140 does not balance: 6.2-7.1 % / 13.5-14.4 % short with every priced
-  gain; without the re-stage the same gains leave v65's design ahead on Daytona 2 and level on Sega Rally 2.
-- Instruments: `PATHS=1 tools/alone.sh VER SEED` (`TAG=`, `XSDC=`, `XSDCF=`, `XFILES=`, `XQSF=`; never edit it while
-  instances wait), `tools/asum.py`, `tools/fpsplit.py`, `tools/fpchip.py`, `tools/floor.py`, `tools/row.py`,
-  `tools/g3.sh`, `tools/chipfail.tcl` + `tools/chipsum.py`, `MHZ=135 tools/prbm.sh`, `tools/pfitx.sh` for a unit alone.
-  Watch a batch with a monitor on the processes and the result lines.
+**Running state (2026-12-01, 18:05; read sections 167-170 first, then 152-166):** nothing is running. **The goal
+(decided 2026-12-01 evening): a closed 135 MHz core, one system clock (7.407 ns), on the current design, base v65.**
+G3: in the chip, rest relaxed, CPU paths at 135, setup >= 0 at both slow corners and hold >= +0.05 ns on at least one
+of seeds 1-3; all three reported; the full chip at 135 when cheap. The 140 bar is retired; the re-stage is dropped
+(165-166). No added cycle against today's core; nothing removed; the ALM line.
+- **v65 (`proto/ipipe65`) passes G3 at 135 on seed 2** (+0.069 / +0.231, hold +0.106; `wt/pZ65c`, `fits/probeG135_s1..3`).
+  With the FP units as islands beside it (`wt/pZ65frc2`, `fits/probeG135m_s*`) the integer half's own worst is -0.21
+  on its best seed (170).
+- **135 MHz trees**: the PLL's VCO at 810 MHz (`rtl/pll/pll_0002.v` of `wt/pZ65c135`), `SYS_HZ = 135_000_000`, the
+  capture band 2.160 / 1.235 in the SDC; launch `MHZ=135 KEEPDB=1 systemd-run --user --scope -q -p MemoryMax=7G
+  tools/prbm.sh TREE NAME SEED 20`. **The bar (6.667 ns) must be read by quartus_map as well as quartus_fit at 135**
+  (the last lines of `wt/pZ65frc2/Model3.sdc`): without it the synthesis lets the predecode go to 11 LUTs.
+- The order (167, 168): (1) the single FP unit: seven stages close at 135 (`proto/fpisl/ppc_fpu_sfn2.sv`, Q0 = 0:
+  +2.43 % / +2.14 %); its early forward is not built (+0.84 % / +0.61 % with it; zero not reachable from what is
+  measured: 169); (2) done: 170; then, before the FP issue: **H1, the I-cache at 32 KiB as main's ISB = 1** (v65's is
+  16 KiB: +11 to +16 % / +1.4 %; report it with its gate row), H2 a return stack, H3 the store log's merge in one
+  cycle (168; `sm3-builds/speed-study/STUDY.md`); then the FP issue (with the FP store slot), group D, group F, each
+  closing at 135.
+- Measured and not carried on the integer half: v66-v70, v71m, v72, 65g4, pins (147-162). Instruments: `tools/alone.sh`
+  (`PATHS=1`, `TAG=`, `XSDC=`, `XSDCF=`, `XFILES=`, `XQSF=`; never edit it while instances wait), `tools/asum.py`,
+  `tools/fpsplit.py`, `tools/fpchip.py`, `tools/floor.py`, `tools/row.py`, `tools/g3.sh`, `tools/chipfail.tcl` +
+  `tools/chipsum.py`, `tools/pfitx.sh`, `tools/price65.py`. Watch a batch with a monitor on the processes.
 
 **State on 2026-12-01 (read sections 140-141 first):** base is v62 (`proto/ipipe62`); v64's forms are not carried. The floorplan measurement (probeZ62f, RAM sites pinned) did not move G3 and I stopped by the plan's rule. The per-hop analysis (`tools/hops.tcl`, `hopsum.py`, `dist.py`, `loc.tcl`, `locsum.py`, `ramloc.tcl`; kept databases probeZ62t s1, probeZ62f s1-3, probeP48r s1, probeZ62r s2) says the limit is hop count: about three LUT levels a path at 140 in this fabric. Next step, not started: count every family of four or more levels under +0.75 ns on the kept databases, with the ALM its three-level form costs, before any RTL. Nothing is running. Section 142: the tally is done (108 families under +0.25 at 140 on v62's normal fits; lists in logs/famcount_*.txt, tool tools/famcount.py); the per-family forms, their ALM and the cycle question are NOT done, and nothing was built.
 
@@ -7152,3 +7146,133 @@ Where the fits on file already stand against 135 (v65's own paths; the differenc
 the full chip at 135 with nothing relaxed read -0.13 / +0.05 / -0.14 at the worst slow corner (section 154); the
 relaxed-rest fits at 140 read -0.10 / -0.83 / -0.56 / -0.20 / -0.31 / -0.56, which at 135 would be +0.16 on seed 1 if the
 fit were the same. The fits at 135 themselves are step 2.
+
+## 168. Three holes against today's core that the ledgers did not charge (speed-study/STUDY.md; 2026-12-01)
+
+`sm3-builds/speed-study/STUDY.md` (a desk study on the same two traces; read, not changed) found three places where
+v65 as it stands is slower than today's core. None is in section 5's ledger or section 166's: both took the
+prototype's front end and store log as equal to today's. They are gaps against today's core, so they fall under "no
+cycle added against today's core" and are to be closed.
+
+| hole | what v65 has | what today's core has | Daytona 2 | Sega Rally 2 | basis (the study's) |
+|---|---|---|---|---|---|
+| H1 the I-cache's size | 16 KiB: `idm [0:1023]` a way, `itm [0:127]` (the 603e's own) | 32 KiB (m3_system.sv ISB = 1, R121) | **+11 to +16 %** | **+1.4 %** | counted: a cache model on the retired pcs, 47,583 against 16,315 misses / 11,815 against 8,562; the low end R121's shadow cache |
+| H2 returns | bclr / bcctr never predicted (`f2_pred` excludes blr): every taken return redirects from EX | the LR look-ahead and BTB register entries: 14,242 / 3,464 hard of 53,366 / 26,670 taken | **+3.0 %** (+3.8 rigid) | **+1.9 %** (+2.2 rigid) | counted, calibrated 0.79 / 0.86 |
+| H3 a load one to three places behind a store to its bytes | the store log's two-cycle hold | nothing (the load leaves EX the clock after the store) | **+0.87 %** | **+0.95 %** | counted (a floor): 31,332 / 25,833 pairs |
+
+The fixes the study sizes (its estimates): H1, ISB's geometry carried over: about +16 M10K (today's core already spends
+them), +10-20 ALM, low timing risk (one more index bit, off the operand side; icbi writes two sets). H2, a return
+stack of 8 (or 4), its target checked in EX: +80-120 ALM in an MLAB, medium risk on F2's redirect register. H3, the
+store log's merge in one cycle: -0.44 % / -0.48 % (half the hole), +30-60 ALM, low risk; in none: the whole hole,
++100-150 ALM, high risk (it is M2's load word into the operands).
+
+**The ledger corrected** (% of the busy frame against today's core at the same clock; section 166's rows with the
+three holes charged; the 135 MHz clock itself is 3.7 % of period on top of every row):
+
+| | Daytona 2 | Sega Rally 2 |
+|---|---|---|
+| v65's result classes | +2.61 | +3.93 |
+| H1 + H2 + H3 as v65 stands | +14.9 to +19.9 | +4.25 |
+| **v65 as it stands, before any gain** | **+17.5 to +22.5** | **+8.2** |
+| with H1 and H2 closed and H3's merge in one cycle (leaves +0.43 / +0.47) | +3.0 | +4.4 |
+| ... less section 166's priced gains (-5.1 to -6.0 / -2.9 to -3.8) | -2.1 to -3.0 | +0.6 to +1.5 |
+| ... and at 135 against today's core at 140 (x 140 / 135) | +0.6 to +1.5 % slower | +4.3 to +5.3 % slower |
+
+- Section 166's "v65's design with the priced gains is 2.5-3.4 % faster on Daytona 2 and level on Sega Rally 2" was
+  wrong by the three holes: it holds only once they are closed, and then by 0.4-0.5 % less (H3's half).
+- The order from here (decided): after the single FP unit's step, **H1 first** (cheap and the largest), reported with
+  its gate row before anything else goes on; then H2 and H3; each zero-cycle against today's core and each measured at
+  135 under the gate.
+
+## 169. The single FP unit at 135: which latency closes; and the first 135 gate fits (2026-12-01)
+
+**The single unit alone at 135 MHz** (tools/pfitx.sh, every input and output behind a register; setup slow 100 / slow
+-40; `proto/fits/sfn2_135_s*`, `sfn2ls7_135_s*`, `sfma_135_s*`):
+
+| unit | seed 1 | seed 2 | seed 3 | ALMs | its cycle cost against today's FP timing (RTL runs on the replay bench, area-cpu / R204) |
+|---|---|---|---|---|---|
+| eight stages (ppc_fpu_sfn2, Q0 = 1), no early forward | +1.289 / +1.166 | +1.254 / +0.952 | +0.575 / +0.226 | 1,123-1,126 | +3.96 % / +3.73 % |
+| **seven stages (ppc_fpu_sfn2, Q0 = 0), no early forward** | **+0.749 / +0.623** | **+0.692 / +0.313** | **+0.479 / +0.125** | 1,127 | +2.43 % / +2.14 % |
+| six stages (today's ppc_fpu_sfma; the harness has no early forward) | -0.590 / -0.724 | -0.755 / -1.089 | -0.976 / -0.737 | 1,191-1,202 | 0 with its early forward (it is today's unit); +0.84 % / +0.61 % without |
+
+- **At 135 the seven-stage form closes alone on all three seeds** (R202 had it missing 140). That takes back 1.5 % of the
+  eight-stage unit's cost with no new logic: the input register stage (Q0) is not needed at this clock.
+- Today's six-stage unit does not close at 135: it fails on three of its stages, not one (the multiply from R1,
+  -0.59; S4's select and counts, -0.98; S5, -0.59), by 0.6 to 1.1 ns. Bringing it to 135 is a rework of the unit, not a
+  form on one stage.
+- **What "zero cycles against today's FP timing" would need.** Today's timing is six stages with the early forward: a
+  dependent issues five cycles after its producer. The early forward overlaps one stage only (the consumer's first
+  stage runs beside the producer's rounding and takes the significand as that stage ends); it cannot overlap two,
+  because two stages before the end the result is not normalised. So:
+  - seven stages with an early forward: a dependent at six. By the runs on file that is the six-stage unit without
+    its forward: **+0.84 % / +0.61 %**. Not zero.
+  - zero needs a six-stage unit that closes at 135 (the rework above) with its forward, or a forward into the seven-stage
+    unit's second stage, which nothing on file shows is possible.
+  I have not built the early forward on ppc_fpu_sfn2; it is the unit's S1 run for both rounding carries and a select
+  in front of its operands (ppc_fpu_sfma has the form under EF), and its proof is the FPU bench with the miter and
+  the replay run. As it stands the honest figure for step 1 is: +2.43 % / +2.14 % now (seven stages), +0.84 % / +0.61 %
+  with the forward built, zero not reachable from what is measured.
+
+**The first gate fits at 135, with the FP islands** (`wt/pZ65frc`: `wt/pZ65fr` with the 135 MHz PLL of section 154,
+the rest relaxed, the 6.667 bar in the fitter; `fits/probeG135f_s1..3`):
+
+| | seed 1 | seed 2 | seed 3 |
+|---|---|---|---|
+| the prototype with the islands, setup slow 100 / -40 | -1.205 / -1.428 | -1.049 / -1.046 | -0.934 / -0.806 |
+| the integer pipeline's own worst (slow 100) | -1.205: f2_w -> d.cls, **11 LUTs** | -1.049: f2_w -> d.g_add, 11 LUTs | -0.934: fs_x -> op_xb, 2 LUTs with 6.0 ns of routing |
+| the FP islands' own worst | +0.495 | -0.418 (the single unit's S5) | (not the worst) |
+| hold, worst corner | +0.098 | +0.087 | +0.013 |
+
+- **These are worse than the same design at 140 (-0.51 / -0.82 / -0.84), and the reason is the synthesis, not the
+  placement**: the predecode (f2_w -> d.cls / d.il2 / d.sprd / d.spw / d.g_add) is eleven LUTs deep in this build, five
+  in the 140 builds and in section 154's 135 build of v65 without the islands. The timing-driven synthesis reads the
+  clock; at 7.407 ns with 3,400 ALM more in the hierarchy it let the decode go deep. The fitter-only bar comes too
+  late for that. A fit at 135 is not the 140 fit with 0.265 ns added.
+- The remedy under test: the bar while synthesis runs as well (`wt/pZ65frc2`: the same two set_max_delay lines when
+  the executable is quartus_map), seeds 1-3 (`fits/probeG135m_s*`), beside v65 without the islands at 135 with the
+  rest relaxed (`wt/pZ65c`, `fits/probeG135_s*`). Section 170 when they are read.
+
+## 170. The gate at 135: v65 passes on seed 2; with the FP islands the integer half is 0.21 short on its best seed (2026-12-01)
+
+All in the chip, rest relaxed, the CPU's paths signed off at 135 MHz (7.407 ns), the fitter's bar 6.667 ns; the PLL as
+section 154 (the VCO at 810 MHz).
+
+**v65 without the FP side** (`wt/pZ65c`; `fits/probeG135_s1..3`; the bar in the fitter only):
+
+| seed | setup slow 100 / -40 (failing) | 100th / 300th worst | hold slow 100 / slow -40 / fast 100 / fast -40 | ALM |
+|---|---|---|---|---|
+| 1 | -0.360 (3) / -0.394 (3) | +0.449 / +0.631 | +0.311 / +0.250 / +0.177 / +0.127 | 5,231 |
+| **2** | **+0.069 (0) / +0.231 (0)** | +0.725 / +0.876 | +0.299 / +0.278 / +0.137 / **+0.106** | 5,201 |
+| 3 | -0.348 (16) / -0.313 (17) | +0.376 / +0.765 | +0.336 / +0.291 / +0.178 / +0.129 | 5,246 |
+
+**v65 passes G3 as decided on 2026-12-01 (evening): seed 2 closes at 135 with +0.07 / +0.23 and hold +0.106.** Seeds 1
+and 3 miss by 0.35-0.39 (op_xb -> crl_q, six LUTs; exc_q -> imu_q). With section 154's full-chip reading (nothing
+relaxed: -0.13 / +0.05 / -0.14) that is two fits of six at 135 that close for the integer half as it stands, both
+on seed 2.
+
+**v65 with the FP units as islands** (the double unit's 12-clock form, the reshaped eight-stage single unit;
+`fits/probeG135f_s*` with the bar in the fitter only, `fits/probeG135m_s*` with it in synthesis too; slow 100 unless
+said):
+
+| | seed 1 | seed 2 | seed 3 |
+|---|---|---|---|
+| bar in the fitter only: the whole, slow 100 / -40 | -1.205 / -1.428 | -1.049 / -1.046 | -0.934 / -0.806 |
+| ... the integer pipeline's own worst | -1.205 (the predecode, 11 LUTs) | -1.049 (the predecode, 11 LUTs) | -0.934 |
+| **bar in synthesis too: the whole, slow 100 / -40** | -0.380 / -0.609 | -0.461 / -0.357 | -0.708 / -0.501 |
+| **... the integer pipeline's own worst** | **-0.207** (run_q4 -> wb_dq4) | -0.461 (m2_v -> rp_on_q) | -0.708 (ex_v -> ex_crf_q) |
+| ... its paths under 0 / under +0.5 | 7 / 103 | 13 / 102 | 26 / 313 |
+| ... the FP islands' own worst | -0.380 (the single unit's last stage into the flags) | +0.245 | -0.241 (the single unit's S4) |
+| hold, worst corner (bar in synthesis too) | +0.131 | +0.126 | +0.106 |
+
+- **The margin asked for: with the FP side present and attached to nothing, the integer half at 135 is -0.21 on its
+  best seed (-0.46, -0.71 on the others).** Against +0.07 without it on the best seed (not the same seed) that is
+  about 0.3 ns of presence cost at 135, as at 140 (0.27 in the mean, 0.46 on the best seed).
+- **The synthesis has to be held to the bar at 135.** With the bar in the fitter only, the timing-driven synthesis
+  left the predecode eleven LUTs deep and the fits were 0.5 to 0.8 ns worse. With the same two set_max_delay lines
+  also read by quartus_map the predecode is 7-8 LUTs (+0.57) and the readings above. From here the probe SDC applies
+  the bar for both executables; the same will be needed in the real core's SDC at 135. (v65 without the islands,
+  bar in the fitter only, has the predecode at 7 LUTs: the depth came with the larger hierarchy.)
+- So at 135 the gate is met by the integer half alone, and not yet with the FP units beside it: 0.2 ns to find on
+  the best seed before the FP issue's own logic is attached, which by section 163's slopes (0.14 to 0.40 ns a
+  1,000 ALM of attached logic, about 1,900 ALM with groups D and F) asks for 0.3 to 0.75 more. **In hand needed at
+  135 on the best seed before the FP side: about +0.6 to +1.0; v65 has +0.07.**
