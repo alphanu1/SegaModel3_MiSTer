@@ -7,6 +7,24 @@ R172-R175, R188, R192-R196, R200, R201, R202, R204 (drafts); review140's notes, 
 
 ## Handover (kept current; last updated 2026-11-29 19:50: v49 probed (102: fails, over budget); v50 built (103))
 
+**Running state (2026-12-01, 07:00; read sections 143-147, 147's end first):** nothing is running. The requirements
+are fixed (140 in the chip under G3, no added cycle, nothing removed, the ALM line). **Base: v65** (`proto/ipipe65`,
+passes G1, fails G3: -0.10 / -0.83 / -0.56 on seeds 1-3; tree `wt/pZ65`, databases `fits/probeZ65_s1..3` kept).
+- 143-145: the fitter-only bar (kept in the probe SDC at 6.667 ns; correct, no gain by itself), the placement pinned,
+  six settings, the best fit's RAM sites: none moves the gate out of the seeds' spread (-0.10 to -0.95).
+- 146: alone, v64 without the multiply and the divider reads 146-152 MHz (+0.29 to +0.57 at 140 on three seeds);
+  with them 132-139. The loss came in at v49-v54.
+- 147: v65 gives the two units operand registers of their own (139.4 mean alone against 134.8; nothing in the chip).
+  v66 (the operands' "others" in three levels) is worse and not carried. Detaching one side of a unit at a time
+  shows nothing; both as islands 141.4.
+- The instrument: `tools/alone.sh VER SEED` (8 minutes; `KEEPDB=1` keeps the database for `tools/aworst.tcl`), three
+  jobs at a time; one fit's standard deviation is about 4 MHz, so judge a form on six seeds' mean and take it to the
+  chip only at +5 MHz. In the chip: `KEEPDB=1 systemd-run --user --scope -q -p MemoryMax=7G tools/prb.sh TREE NAME
+  SEED 20` (21 minutes), `tools/row.py FIT...`, `tools/g3.sh FIT`.
+- Next (147's list): 65x and 64nd with databases kept, six seeds, path lists side by side; then the form that
+  follows from where the cost is. Measurement variants (`proto/ipipe64n / 64d / 64nd / 65n / 65d / 65mi / 65mo / 65di /
+  65do / 65x`) are not versions and were never benched.
+
 **State on 2026-12-01 (read sections 140-141 first):** base is v62 (`proto/ipipe62`); v64's forms are not carried. The floorplan measurement (probeZ62f, RAM sites pinned) did not move G3 and I stopped by the plan's rule. The per-hop analysis (`tools/hops.tcl`, `hopsum.py`, `dist.py`, `loc.tcl`, `locsum.py`, `ramloc.tcl`; kept databases probeZ62t s1, probeZ62f s1-3, probeP48r s1, probeZ62r s2) says the limit is hop count: about three LUT levels a path at 140 in this fabric. Next step, not started: count every family of four or more levels under +0.75 ns on the kept databases, with the ALM its three-level form costs, before any RTL. Nothing is running. Section 142: the tally is done (108 families under +0.25 at 140 on v62's normal fits; lists in logs/famcount_*.txt, tool tools/famcount.py); the per-family forms, their ALM and the cycle question are NOT done, and nothing was built.
 
 Everything is under `sm3-builds/cpu-rebuild/`. Nothing on the board, nothing committed, the main checkout untouched.
@@ -5728,3 +5746,309 @@ that meets them. What each one would buy if it gave:
 - the ALM line: forms cost area, and area costs slack by the line above; I do not think it buys the clock;
 - the size: the only direction the measurements all agree on is that slack follows ALM. A CPU of v37's size had the
   margin. What a 603e integer half of 4,000 ALM would have to leave out or share is not something I have studied.
+
+## 143. The fitter-only bar: built, checked, and not a lever by itself (2026-12-01)
+
+The rebuild goes on with the requirements fixed: G3 at 140 in the chip, no added cycle, nothing removed, the ALM line.
+The first lever to try was to give the fitter a tighter bar than the clock on the CPU's paths while the sign-off stays
+at 140. Section 139 had one pair in its favour: v62 seed 1 fitted at 6.25 and read at 140 gave -0.212 / -0.171, fitted
+at 140 it gave -0.572 / -0.231.
+
+**The construct** (the probe tree's Model3.sdc, last lines; `wt/pZ62o67`, `wt/pZ64o67`, `wt/pZ64o62`):
+
+    if {[string equal $m3_exe "quartus_fit"]} {
+        set m3_allk [get_keepers *]
+        set_max_delay -from $m3_cpuk -to $m3_allk 6.667
+        set_max_delay -from $m3_allk -to $m3_cpuk 6.667
+    }
+
+`m3_exe` is `$::quartus(nameofexecutable)`, as the SDC's hold lines already use it. Checked two ways:
+- a `post_message` after the block prints the executable and whether the bar is on. In every flow.log it is ON under
+  `quartus_fit` (8 reads) and off under `quartus_sta` (2 reads); under `quartus_map` it is off.
+- `tools/probe2.tcl` prints the worst path's launch-to-latch relationship: 7.142 ns at both slow corners in every
+  reading below. The sign-off is at the clock.
+set_max_delay is setup only; hold is not touched. When the FP side goes in, the double unit's multi-clock paths must
+be left out of the two lines (max_delay ranks above multicycle, section 136).
+
+New tools: `tools/probe2.tcl` (the gate's reading from a kept database: both slow corners listed, endpoints negative
+and under +0.25, the relationship), `tools/g3.sh FIT [SDC [TAG]]` (runs it; with SDC, the fit's own Model3.sdc is
+swapped for the run and put back, checked by md5), `tools/fam2.py LIMIT lists...` (families under a limit over both
+corners).
+
+**Readings** (rest relaxed, signed off at 140; setup slow 100 / slow -40 with failing endpoints, worst hold over the
+four corners; every number from the fit's probe.txt or g3 file):
+
+| RTL | fitted to | seed 1 | seed 2 | seed 3 |
+|---|---|---|---|---|
+| v62 | 7.142 (the clock) | -0.572 (3) / -0.231 (2), hold +0.044 | - | - |
+| v62 | 6.667 | -0.741 (42) / -0.804 (26), hold +0.027 | -0.332 (13) / -0.237 (8), hold +0.103 | - |
+| v62 | 6.250 (probeZ62r, re-read at 140 by TimeQuest) | -0.213 (8) / -0.172 (6), hold +0.124 | -0.346 (41) / -0.527 (14), hold +0.071 | -0.483 (25) / -0.350 (17), hold +0.127 |
+| v64 | 7.142 | -0.944 (98) / -0.849 (58), hold +0.139 | -0.669 (5) / -0.520 (9), hold +0.130 | -0.549 (40) / -0.736 (36), hold +0.115 |
+| v64 | 6.667 | **-0.097 (1) / -0.038 (6)**, hold +0.128 | -0.952 (169) / -0.609 (126), hold +0.100 | -0.471 (31) / -0.313 (21), hold +0.147 |
+| v64 | 6.250 | -0.328 (15) / -0.194 (9), hold +0.142 | - | - |
+
+The prototype is 5,167-5,210 ALM in these fits; the chip 32,800 ALM, LABs 4,045 of 4,191.
+
+- The +0.893 shortcut I used in section 132 to read the 6.25 fits at 140 agrees with TimeQuest to 0.001 ns.
+- **The bar does not decide the result; the draw does.** v62: -0.80, -0.33 at 6.667 against -0.57 at the clock and
+  -0.21 to -0.53 at 6.25. v64: -0.10, -0.95, -0.47 at 6.667 against -0.94, -0.67, -0.74 at the clock. Sixteen
+  readings of v61 / v62 / v64 (section 127's three included) lie between -0.10 and -0.95 at the worst slow corner,
+  mean about -0.5, and the same RTL at the same bar moves by 0.85 ns between seeds. The pair that started this was
+  one draw against another. v64's three at 6.667 average 0.27 ns better than its three at the clock, which is
+  inside that spread; I do not count it as a gain.
+- So the first lever, as a way to move the gate by itself, fails. The construct is kept: it is correct, it costs
+  nothing, and 6.667 is used in what follows so that fits stay comparable.
+- What the batch does show is one placement much better than the rest: **probeZ64o67 seed 1, -0.097 / -0.038, seven
+  failing endpoints, 17 families under +0.25 over both slow corners, the worst 0.35 ns short** (`fam2.py 0.25` on its
+  g3 lists: exc_q -> imu_q, op_ya -> lk_pw, the BTB -> pc_q, op_xb -> crl_q, f2_w -> d.sprn, fr_q -> il_pg, the I RAM
+  -> f2_k, wb_v -> h_pq, op_xb -> lk_pv, f2_dv -> fr_rdy_q, wb_y -> pf_v / pf_pr, exc_tgt_q -> pc_q, op_yb -> crl_q,
+  fr_q -> pc_q, ht_a -> op_xb, exc_q -> the I RAM). The design can be placed that well; the fitter finds such a
+  placement one time in several.
+- v64 against v62 as a base: nothing separates them in these readings. v64 has the better best case and its two forms
+  measured as designed on like-for-like fits (section 139), so v64 is the base from here.
+
+**The method changes here** (PLAN.md's rule; two versions and now this batch without moving G3). Sections 139-142
+found that each seed fails on different families and that forms on three families move which fail, not whether. The
+cause is on the table above: the placement changes by more between seeds than any form is worth, so no form can be
+judged and no list of families stays still. The change: **make the placement a property of the build.** Take the
+best placement found, write the CPU's registers and RAMs into the project as location assignments, and fit every
+seed on it. Then the seeds differ only in the rest of the chip and in routing, the family list stays still from
+version to version, and the forms can be designed against it and measured. Section 144.
+
+## 144. The placement written into the project: tried three ways, worse every time; and what recurs across seeds (2026-12-01)
+
+**Wrong turn, recorded.** Section 143 ended on "make the placement a property of the build": the CPU's registers and
+RAMs of the best fit (probeZ64o67 seed 1) as location assignments, so that every seed fits on it. This Quartus has no
+LogicLock (section 108) and refuses LAB back-annotation for this family (`quartus_cdb --back_annotate=lab`: "demotion
+type lab ... is illegal"), so `tools/mklock.py` writes the assignments from `loc.txt` / `ramloc.txt`: the 5,680
+flip-flops that carry an RTL name (the fitter's own duplicates and retimed registers left out) and the 79 M10K.
+
+| tree | assignments | seed | result |
+|---|---|---|---|
+| pZ64L | flip-flops to their LAB, RAMs to their site | 1, 2, 3 | no fit: "failed to find a legal sublocation" for 20 cells given one LAB (error 170071); before that, 60 flip-flops that sat in MLAB sites refused by name (171011), taken out |
+| pZ64Lf | every flip-flop to its own site, RAMs | 2 | -1.386 / -1.347, 436 / 305 failing |
+| pZ64Lf | the same | 3 | -1.710 / -1.780, 588 / 346 failing |
+| pZ64Ls | every third flip-flop to its site, RAMs | 2 | -1.429 / -1.404, 644 / 455 failing |
+
+The free fit the sites came from read -0.097 / -0.038. With the registers pinned and the LUTs free the fitter does not
+find the LUT placement again, and it is 1.3-1.7 ns worse than leaving everything free: the same lesson as the RAM
+sites of section 141, at larger scale. Pinning the LUTs too would need their synthesis names, which do not survive an
+RTL change, and the fitter's own duplicates have no name before the fit. I dropped the method. The failed LAB-level
+folders and tree are deleted; pZ64Lf / pZ64Ls keep their reports, not their databases.
+
+**What recurs.** Over v64's seven free fits (probeZ64 s1-3 at the clock, probeZ64o67 s1-3, probeZ64o62 s1; slow 100,
+`logs/famcount_v64_7.txt`): 898 families listed, **216 under +0.25 in at least one fit, 16 under +0.25 in three or more
+of the seven**, and none in all seven:
+
+| family | fits under +0.25 (of 7) | negative in | worst | median over the 7 | levels |
+|---|---|---|---|---|---|
+| hr_a -> op_xb | 4 | 3 | -0.20 | +0.07 | 4 |
+| f2_w -> d.imm | 4 | 1 | -0.01 | +0.09 | 6 |
+| ht_a -> op_xb | 5 | 2 | -0.49 | +0.10 | 4 |
+| f2_w -> d.sprn | 4 | 1 | -0.63 | +0.20 | 7 |
+| op_xb -> ca_q | 4 | 3 | -0.34 | +0.21 | 7 |
+| hr_b -> op_yb | 4 | 1 | -0.30 | +0.22 | 4 |
+| the I RAM -> f2_k | 4 | 1 | -0.40 | +0.24 | 4 |
+| op_xa -> lk_pw | 3 | 3 | -0.21 | +0.30 | 4 |
+| fs_y -> op_yb | 3 | 2 | -0.51 | +0.34 | 3 |
+| op_yb -> crl_q | 3 | 1 | -0.00 | +0.39 | 7 |
+| ht_b -> op_yb | 3 | 2 | -0.46 | +0.39 | 4 |
+| hr_b -> op_y | 3 | 1 | -0.04 | +0.42 | 4 |
+| m1_kg -> m2_res | 3 | 1 | -0.04 | +0.53 | 5 |
+| wb.sz -> wb_dq4 | 3 | 2 | -0.55 | +0.65 | 4 |
+| h.ylr -> op_yb | 3 | 2 | -0.48 | +0.70 | 3 |
+| f2_h7 -> fl_dly | 3 | 2 | -0.53 | +1.20 | 6 |
+
+- Two hundred of the 216 are under the bar in one or two fits and comfortable in the others. A fit's failing list is
+  mostly which part of the design that placement gave up, not which part is deep. That is why forms on a fit's list
+  did not converge (v58-v64), and it is the same fact as section 143's spread seen per family.
+- The whole placement moves, not only its worst path: the slack of the 300th-worst endpoint is +0.20 to +0.72 over
+  thirteen fits of v61 / v62 / v64 and the 1,000th-worst +0.66 to +1.10. The best fit is best at every rank. From here
+  I read a fit by its worst slack, its 100th and its 300th, and judge a change on three seeds, not one.
+- The 16 are a real list (the operand choice from the head's numbers and shadow flags, the decode's immediate and SPR
+  number, the carry and the compare into CR, the I RAM into the predecode, the MRU read): they are the ones forms can
+  be judged on. They are not the gate: clearing all 16 leaves the other two hundred.
+
+So two things are needed, and the second is the larger: forms on the 16, and a placement that is better as a whole,
+about 0.75 ns at the typical seed. For the second I am measuring the fitter's own settings first, because they cost no
+ALM and no cycle: placement effort 4 (`wt/pZ64k1`), mux restructuring and area-driven physical synthesis off
+(`wt/pZ64k2`), physical synthesis effort extra with the router's timing optimization at maximum (`wt/pZ64k3`), each on
+seeds 1-3 with the 6.667 bar, against probeZ64o67's three.
+
+## 145. The fitter's and the synthesis' settings, the RAM sites alone, and the shape: nothing outside the spread (2026-12-01)
+
+All on v64 with the 6.667 bar, rest relaxed, signed off at 140; the reference is probeZ64o67 s1-3. `tools/row.py FIT ...`
+prints a fit's line (worst setup at the two slow corners with failing endpoints, the 100th- and 300th-worst endpoint at
+slow 100, worst hold, the prototype's ALM).
+
+| tree | what is set | seed | setup slow 100 / -40 (failing) | 100th / 300th worst | prototype ALM |
+|---|---|---|---|---|---|
+| pZ64o67 (reference) | - | 1 | -0.097 (1) / -0.038 (6) | +0.543 / +0.715 | 5,186 |
+| | | 2 | -0.952 (169) / -0.609 (126) | -0.183 / +0.202 | 5,167 |
+| | | 3 | -0.471 (31) / -0.313 (21) | +0.227 / +0.476 | 5,194 |
+| pZ64k1 | PLACEMENT_EFFORT_MULTIPLIER 4.0 | 1, 2, 3 | identical to the reference, digit for digit | | |
+| pZ64k3 | PHYSICAL_SYNTHESIS_EFFORT EXTRA, ROUTER_TIMING_OPTIMIZATION_LEVEL MAXIMUM | 2 | identical to the reference | | |
+| pZ64k6 | PHYSICAL_SYNTHESIS_COMBO_LOGIC_FOR_AREA OFF | 2 | identical to the reference | | |
+| pZ64k2 | MUX_RESTRUCTURE OFF (whole chip) and the line above | 2 | -0.267 (31) / -0.158 (6) | +0.227 / +0.461 | 5,397; the chip 35,457 (+2,650) |
+| | | 3 | -0.660 (107) / -0.669 (48) | -0.029 / +0.305 | 5,383 |
+| pZ64k5 | MUX_RESTRUCTURE OFF on the prototype alone | 2 | -0.980 (155) / -1.143 (127) | -0.148 / +0.221 | 5,389 |
+| pZ64k4 | MAX_FANOUT 20 on the prototype | 2 | -0.647 (22) / -0.513 (17) | +0.237 / +0.421 | 5,459 (+292) |
+| pZ64m | the 79 M10K at probeZ64o67 s1's sites, nothing else | 2 | -0.506 (86) / -0.656 (50) | +0.045 / +0.315 | 5,212 |
+| | | 3 | -0.715 (28) / -0.556 (32) | +0.229 / +0.526 | 5,192 |
+
+Hold +0.100 or better in every one.
+
+- Three settings do nothing at all in this flow (k1, k3, k6): the fit is the same to the last digit. The project already
+  runs the high-performance mode with physical synthesis on; these knobs are either inside it or not read by it.
+- Mux restructuring off costs about 220 ALM in the prototype and gives one better and two worse readings. Not a lever.
+- The fan-out limit costs 292 ALM, most of the spare, for one reading inside the spread. Not taken further.
+- **The shape.** The prototype's flip-flops by position (`loc.txt`; 5-95 % span): probeZ64o67 s1 X 2-31, Y 35-55, a block
+  of 30 x 21 LABs at the chip's left middle, its RAMs in columns 5, 14 and 26. Seed 2: X 21-68, Y 2-14, a strip of
+  48 x 13 along the bottom edge. Seed 3: 34 x 19. probeZ64o62 s1: 42 x 15. probeZ62t s1: 39 x 16. The squarer, the better,
+  over these five. Section 140 said this and section 141 withdrew it on a fit with RAM sites of my own design.
+- **But the RAM sites of the good fit do not bring its result with them.** pZ64m does land as the block (seed 2: X 2-33,
+  Y 35-56) and reads -0.51 / -0.66 and -0.72 / -0.56 on seeds 2 and 3, against -0.95 and -0.47 free: one better, one
+  worse, the 300th-worst endpoint +0.32 and +0.53 against the source fit's +0.72. The shape is a part of the spread and
+  the rest is inside the block. Dropped.
+
+So after sections 143-145 the count is: a tighter bar for the fitter, the placement pinned three ways, six settings,
+the RAM sites of the best fit. Twenty-nine in-chip fits of v64 and v62 since this morning, none at or above zero, the
+best -0.097, and no lever that moves the readings out of their own spread. Everything so far that needs no RTL is
+spent.
+
+What the gate table has said since section 131 without my drawing the consequence: the limit is not the chip. Alone
+on an empty device at 6.25 ns, v48 reads 144.2-146.0 MHz and v62 131.8-140.7; read at 140 that is +0.2 to +0.3 for
+v48 and -0.45 to +0.04 for v62, the same figures as in the chip. Between v48 and v62 the CPU itself lost about 10 MHz
+and nobody measured where: G2 was "not measured" for every version from v49 to v60. That measurement is next
+(section 146): the versions alone, three seeds each (`tools/alone.sh VER SEED`, about eight minutes a fit).
+
+## 146. Where the 10 MHz went: the versions and four stubs alone (2026-12-01)
+
+`tools/alone.sh VER SEED`: the G2 record's flow (cpu-review's script: every port a virtual pin, ROTF 0, the clock at
+6.25 ns, the project's fitter settings), three Quartus jobs at a time, into `fits/aVER_sSEED`; one line a fit in
+`logs/alone_*.txt`. Worst slow corner, MHz, seeds 1 / 2 / 3; "at 140" is the slack + 0.893.
+
+| RTL | seeds 1 / 2 / 3 (MHz) | mean | at 140 (ns) | ALMs alone |
+|---|---|---|---|---|
+| v48 (the review's fits) | 144.2 / 144.8 / 146.0 | 145.0 | +0.21 to +0.29 | 4,996-5,006 |
+| v50 | 87.9 / 91.6 / 88.4 | - | (v49's multiply with the DSPs' inputs unregistered: not a point on the line) | 5,405-5,418 |
+| v54 | 135.4 / 134.1 / 128.8 | 132.8 | -0.62 to -0.25 | 5,338-5,356 |
+| v58 | 135.7 / 135.8 / 137.6 | 136.4 | -0.23 to -0.13 | 5,441-5,461 |
+| v61 (section 131) | 130.4 / 129.2 / 131.4 | 130.3 | | |
+| v62 (section 132) | 131.8 / 133.2 / 140.7 | 135.2 | | 5,577-5,606 |
+| v64 | 139.1 / 133.0 / 132.2 | 134.8 | -0.42 to -0.04 | 5,562-5,582 |
+| v64, the products zeroed (`ipipe64n`) | 134.0 / 150.2 / 142.2 | 142.1 | -0.32 to +0.49 | 5,440-5,464 |
+| v64, the divider's outputs tied off (`ipipe64d`) | 128.7 / 123.8 / 130.2 | 127.6 | -0.93 to -0.54 | 5,331-5,363 |
+| **v64, both (`ipipe64nd`)** | **152.2 / 145.8 / 148.7** | **148.9** | **+0.29 to +0.57** | 5,295-5,310 |
+
+The stubs are measurements, not versions: never benched, and Quartus prunes what hangs on the constants.
+
+- The CPU lost its speed between v48 and v54, when the multiply, the divide and group C went in, and v55-v64 moved it
+  by less than the seeds do. Thirteen versions of forms were inside the noise of the thing they were meant to cure.
+- **Without the multiply and the divider, today's file is faster than v48 was** (148.9 against 145.0 mean) and reads
+  +0.29 / +0.57 / +0.42 at 140 on the three seeds, alone. Group C, the forms since v54 and the 300 ALM beside them are
+  not what is in the way.
+- Neither alone accounts for it: the multiply out gives two good seeds of three, the divider out gives none. The two
+  units share one thing, EX's second operand copy (op_xb / op_yb: the rotator's, the compare's, the lookup's micro-TLB
+  compare's, the CA's, cntlzw's), and each pulls it to its own place (the DSP column; the divider's 64 operand
+  flip-flops and its subtract chain).
+- Section 136 measured the multiply's pull in the chip on one seed (probeZ62n) and found nothing. One seed could not
+  have shown this either way; the spread alone is 16 MHz between seeds of 64n.
+- Both units stay (every function is needed) and stay at their latency. What can change at no cycle is how they hang
+  on EX. Section 147.
+
+`tools/aworst.tcl` lists an alone fit's paths under +0.6 ns at 140 from a database kept with `KEEPDB=1`.
+
+## 147. v65 (the multiply and the divider on operand registers of their own), v66 (not carried), and the detach fits (2026-12-01)
+
+**v65** (`proto/ipipe65`, on v64; bench tb59 / tb59k, `tools/full65.sh`, `lat59.sh 65`).
+- The form: a fourth operand register group, op_xm / op_ym, loaded at issue from a kept choice LUT of its own (nx_xm /
+  nx_ym: the same coded four-way choice as nx_xb), as the three other groups are. The DSPs' LUTs (k_xl, k_yl, k_xh,
+  k_yh) and the divider's operand load take it; op_xb / op_yb keep the rotator, the compare, the micro-TLB compare,
+  CA and cntlzw.
+- The cycle it lives in: RR, the issue cycle. It shares that cycle with the three other choices; every source gains
+  one load a bit (rf_a / rf_b, the sum, EX's logic result, the "others"). The multiply's own cycle (EX: op_xm -> the
+  LUT -> the DSP -> its output register) and the divider's load are as before, from registers that now have no other
+  reader. No cycle added; a multiply's and a divide's latency are v64's.
+- Expected: section 146's 14 MHz is the two units together; this takes one of the things they share. I expected a part
+  of it, not all.
+- G1: tb59 52/52, tb59k 52/52, wrong BTB 12, real 12, hashes 12, tb59k real 16, D- and I-eviction 16 each: all pass.
+  Cycle counts equal to v64's on every one of the 188 runs (compared run by run), the latency loops equal. Planted
+  MDC (y's low bit inverted on the new copy): 16 of 16, caught first by the new assertion (op_xm / op_ym against
+  op_xb / op_yb every cycle). YGR and HTB carried: 10 and 16 of 16. Not done: MDC with the assertions silenced (what
+  the model alone sees of it).
+- G2 (record): 142.8 / 140.0 / 135.4 MHz, mean 139.4 (v64: 139.1 / 133.0 / 132.2, mean 134.8). ALMs alone 5,564-5,609
+  (v64 5,562-5,582).
+- G4: map 5,476 ALM, 7,382 ALUTs, 6,172 registers (+93 on v64's 5,383; fitted in the chip +25). Projection about
+  11,788 of 13,328: about 1,540 free, about 340 spare.
+- G3 (`wt/pZ65` = `wt/pZ64o67` with v65; 6.667 bar, signed off at 140):
+
+| fit | setup slow 100 / -40 (failing) | 100th / 300th worst | hold | prototype ALM |
+|---|---|---|---|---|
+| probeZ65 s1 | -0.103 (8) / -0.020 (1) | +0.191 / +0.536 | +0.111 | 5,191 |
+| probeZ65 s2 | -0.825 (118) / -0.821 (64) | -0.041 / +0.257 | +0.118 | 5,221 |
+| probeZ65 s3 | -0.558 (22) / -0.327 (12) | +0.310 / +0.489 | +0.123 | 5,196 |
+
+  **Fails**, and is v64's three readings again (-0.097 / -0.952 / -0.471). The 4.6 MHz alone is under two standard
+  errors of a three-seed mean and does not show in the chip. v65 is kept as the base: it passes G1, costs 25 ALM in the
+  chip, and removes one thing the two units share.
+
+**v66** (`proto/ipipe66`, on v65): the operands' "others" by rule, three LUTs from every register (four kept groups a
+port: M2's value taken apart with M1's fast class; M1's rotate class with WB's register; the shadows 0 / 1 and 2 / 3
+each with the select's gate and the head's number inside the LUT; then the OR, then the coded choice). It was aimed
+at the families that recur (hr_* / ht_* / the shadow flip-flops / m1_rr -> op_*, four LUTs in v65). It elaborates and
+its assertions against v65's form are in the file with two planted faults (WBG, SHG). Alone: 136.9 / 127.8 / 131.4,
+mean 132.0, ALMs 5,620-5,638 (+40). **Worse than v65 by 7 MHz in the mean; not benched, not carried.** A level less on
+the recurring families did not buy anything that three seeds can see, and it cost area.
+
+**Which side of the two units costs** (measurement variants of v65, alone, never benched; `logs/alone_detach.txt`,
+`logs/alone_bisect3.txt`, `logs/alone_65x.txt`). Each keeps the unit in the netlist; a detached side goes to or comes
+from dummy registers on extra ports.
+
+| variant | seeds 1 / 2 / 3 (MHz) | mean |
+|---|---|---|
+| v65 | 142.8 / 140.0 / 135.4 | 139.4 |
+| 65n: the products zeroed (the DSPs and the sum pruned) | 144.7 / 139.5 / 149.7 | 144.6 |
+| 65d: the divider's outputs tied off (pruned) | 130.1 / 139.4 / 136.0 | 135.2 |
+| 65mi: the DSPs fed from dummies | 129.2 / 133.6 / 136.0 | 132.9 |
+| 65mo: the product not taken into M2 (to a dummy) | 137.5 / 137.9 / 132.3 | 135.9 |
+| 65di: the divider's operands from dummies | 138.2 / 142.9 / 127.8 | 136.3 |
+| 65do: the divider's outputs to a dummy, constants to the pipeline | 136.4 / 134.8 / 136.1 | 135.8 |
+| 65x: both units islands (all four sides detached, start / load from dummies) | 141.4 / 137.2 / 145.6 | 141.4 |
+| v64 with both pruned (section 146) | 152.2 / 145.8 / 148.7 | 148.9 |
+
+- No single side is it: each one-side variant is at or under v65. Three seeds resolve about 5 MHz between two means
+  (one fit's standard deviation is about 4), so the only differences I can call real in this table are "both pruned"
+  against everything else, and perhaps the products zeroed.
+- The islands (65x) read 141.4: with both units present and touching nothing, half of the 14 MHz is still missing.
+  I did not keep those databases, so I cannot yet say whether 65x's worst paths are inside the islands (the
+  divider's own five-level paths, the dummy into the DSP) or in the pipeline. That is the next reading to take, with
+  `KEEPDB=1` and `tools/aworst.tcl`: if the pipeline's paths in 65x are as good as in 64nd, the cost is the couplings
+  together and a form exists; if they are not, it is the units' presence in the placement.
+- In v65's kept database (a65 s3, 135.4) the paths under +0.25 at 140 are not the units' own: they are the operand
+  choice again (hr_b / ht_b -> op_yb / op_ya / op_ym / op_y, run_ah -> hr_b / ht_b, flq -> imu_q, wb.sz -> wb_dq4). The
+  units make the pipeline's old families worse; their own paths pass.
+
+**Where this leaves the gate.** v65 fails G3 by 0.35 to 1.08 ns. What is established today, in the order found:
+1. The fitter's bar, the placement written into the project, the fitter's and the synthesis' settings and the RAM
+   sites do not move it (sections 143-145).
+2. The spread between seeds (0.85 ns in the chip, 16 MHz alone) is larger than any form built since v54, and only 16
+   of 216 families recur across fits (144). A form can be judged only on a three-seed mean, alone, and then only if it
+   is worth 5 MHz.
+3. The CPU with the multiply and the divide as they are hooked up reads 132-143 MHz alone; without them 146-152,
+   which at 140 is +0.29 to +0.57 on three seeds (146). That is the first measurement since v48 that puts the
+   integer half above the bar, and it names what stands between.
+4. Operand registers of their own (v65) give back about a third at most. The rest is not one coupling (above).
+
+**Next, in order.** (a) 65x and 64nd again with databases kept and six seeds each, and the path lists side by side:
+is the remaining cost in the islands or in the pipeline? (b) If in the pipeline through the couplings: the product
+into an M2 register of its own that only the readers of a multiply's result take, and the divider's "still running"
+into the hold as a registered copy beside the hold's own terms; each alone on six seeds before any bench. (c) If it
+is the units' presence: the multiply's and the divider's own area and shape (the 64-bit three-term sum in M1 is about
+100 ALM beside M2's register; the divider's two 32-bit registers and subtract chain sit beside EX), made smaller at
+the same latency. (d) v65 in the chip again only when a form shows 5 MHz alone.
+
+Not built and not started, written here because the rule is to price what needs a cycle: the multiply a class later
+(the DSPs' own input registers loaded from EX's operand registers, the product a cycle later, the result from WB) is
+on file at +0.037 % / +0.097 % of the busy frame (section 101). Whether it would give the 14 MHz back is not
+measured; 65n says the multiply is the larger half. It is an added cycle and stays out.
