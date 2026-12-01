@@ -7,6 +7,8 @@ R172-R175, R188, R192-R196, R200, R201, R202, R204 (drafts); review140's notes, 
 
 ## Handover (kept current; last updated 2026-11-29 19:50: v49 probed (102: fails, over budget); v50 built (103))
 
+**State on 2026-12-01 (read sections 140-141 first):** base is v62 (`proto/ipipe62`); v64's forms are not carried. The floorplan measurement (probeZ62f, RAM sites pinned) did not move G3 and I stopped by the plan's rule. The per-hop analysis (`tools/hops.tcl`, `hopsum.py`, `dist.py`, `loc.tcl`, `locsum.py`, `ramloc.tcl`; kept databases probeZ62t s1, probeZ62f s1-3, probeP48r s1, probeZ62r s2) says the limit is hop count: about three LUT levels a path at 140 in this fabric. Next step, not started: count every family of four or more levels under +0.75 ns on the kept databases, with the ALM its three-level form costs, before any RTL. Nothing is running.
+
 Everything is under `sm3-builds/cpu-rebuild/`. Nothing on the board, nothing committed, the main checkout untouched.
 Sections are numbered in the order written; the latest are 83-103. The draft study entry is `R-entry.md` (R208).
 
@@ -5523,3 +5525,149 @@ The finding: under the gate's own method, each seed fails on different families,
 those three and others appeared in their place. This is section 116's and the review's "wide and flat" tail, now
 measured at 140 like for like. v64 moved G3 on seeds 2 and 3 against v62's earlier readings (from 6.25 fits:
 -0.53 / -0.48) but not on seed 1, where the like-for-like v62 fit is better. No v65 without a decision.
+
+## 140. Diagnosis before any RTL: the CPU is a strip fifty columns long (2026-12-01)
+
+I took the rebuild back today. PLAN.md's two-versions rule has fired (v63m, v64), so the method changes before any
+form is written. The question: why does the integer half at about 5,400 ALM read 130-137 MHz in the chip when v48 at
+4,450 read about 142, and what closes 140 with +0.25 ns?
+
+**What the kept fits say (no new fit).** `tools/loc.tcl` / `ramloc.tcl` read every register's and block RAM's site
+from a kept database; `tools/locsum.py` groups them by stage. The scratch scripts for the path statistics are
+described here, not kept.
+
+1. The paths are not deep; they are long. In probeP48r s1 (v48) and probeZ62r s1 / s2 (v62), all fitted at 6.25 ns
+   with the rest relaxed, the worst 1,500 paths average 3.2-3.4 levels and **3.8 ns of routing**, 0.86-0.92 ns a hop.
+   Two-level paths carry 4.2-5.1 ns of routing (run_e -> the D RAM's data-in: 2 levels, 5.11 ns; wb_v -> sl_d: 2
+   levels, 4.84). A hop between neighbouring LABs is a third of that. v48 and v62 are alike in this: v48 had the
+   same disease with less logic to stretch.
+2. Where the registers sit (median X, 5-95 % span; Y):
+
+   | group | v48 (probeP48r s1) | v62 (probeZ62r s2) |
+   |---|---|---|
+   | all | X 48 (26-73), Y 8 (1-14) | X 55 (27-76), Y 8 (2-15) |
+   | front end | X 67 (47-75) | X 71 (59-77) |
+   | queue head | X 62 (55-68) | X 64 (57-71) |
+   | EX | X 56 (37-66) | X 61 (47-67) |
+   | operand registers | X 40 (31-45) | X 47 (43-52) |
+   | M1 | X 40 (30-63) | X 50 (40-63) |
+   | M2 | X 33 (25-61) | X 42 (27-64) |
+   | WB | X 30 (24-57) | X 31 (24-64) |
+   | hold copies | X 37 | X 39 |
+
+   **The CPU is a strip about 50 LAB columns long and 14 rows high along the chip's bottom edge**, the pipeline laid
+   out along it from the front end at X 70 to WB at X 30. The queue head (X 62-64) is twenty columns from the
+   operand registers it feeds (X 40-47): that is hr_a -> op_x's 4.3 ns. The hold at X 37-39 reaches RAMs at X 26 and
+   X 69. 5,400 ALM is about 540 LABs: as a block it would be 23 x 23.
+3. Why a strip: the block RAMs. The device has nine M10K columns (X 5, 14, 26, 38, 41, 49, 58, 69, 76), one site a
+   row. The prototype has 79 M10K, and the fitter spreads them over six to eight columns inside a band of 13-20
+   rows, in every fit, alone as well as in the chip:
+
+   | fit | M10K columns used (count) | rows |
+   |---|---|---|
+   | probeP48r s1 | 14 (3), 26 (12), 38 (13), 41 (12), 49 (9), 58 (7), 69 (12), 76 (10) | 1-13 |
+   | probeZ62r s1 | 5 (7), 14 (17), 26 (18), 38 (17), 41 (15), 49 (5) | 60-79 |
+   | probeZ62r s2 | 26 (9), 38 (14), 41 (12), 49 (12), 58 (6), 69 (13), 76 (13) | 2-16 |
+   | probeZ62r s3 | 14 (7), 26 (11), 38 (11), 41 (11), 49 (2), 58 (12), 69 (15), 76 (10) | 1-16 |
+   | v62 alone (ip62_0_160) | 5 (7), 14 (18), 26 (13), 38 (6), 41 (12), 49 (12), 58 (11) | 18-38 |
+
+   In probeZ62t s1 the D-cache's sixteen data RAMs are in columns 41, 49 and 58, its tags and dirty bits in 58, the
+   I-cache in 69 and 76, the TLBs in 58, 69 and 76. The logic follows its RAMs, so the strip is the RAMs' strip.
+4. **Twenty-three of the 79 are the bench's**, not the CPU's: the backing memories `dbm` (16 M10K) and `bm` (7), which
+   stand for the bus. In probeZ62t s1 `dbm` sits in columns 38 / 41 / 49, rows 1-6: in the middle of the CPU's
+   D side, taking the sites nearest the pipeline. The real CPU has 56. Every probe since v19 has measured the CPU
+   with a third more RAM than it has, placed where the fitter liked.
+5. This explains what sections 107-139 kept meeting: failing families that are short in levels and long in routing;
+   new families on every seed (the strip's shape and the RAMs' columns change with the seed: rows 60-79 on one
+   seed, 1-16 on the next); no single cycle worth more than 1.4 MHz (section 134: the tail is everything that
+   crosses the strip); the footprint test finding nothing (63 ALM does not shorten a 50-column strip); the take-back
+   of keeps doing nothing (section 138). And v48 against v62: the same strip with 1,000 ALM more logic along it.
+   Section 107 had it in one line ("the pipeline spreads over about 35 columns") and drew no consequence; I did
+   not either in my review.
+
+**What would close 140.** Not a different pipeline split and not more forms: the cure is the shape. LogicLock is not
+in this licence, but a plain location assignment on a RAM is, and the RAMs are what make the shape.
+- Pin the CPU's 56 M10K to adjacent columns in pipeline order, in a band of about 22 rows: the D data in column
+  38, the D tags, dirty bits and both TLBs in 41 (three columns away), the I-cache, BTB and direction table in 49.
+  The logic between and beside them is then a block of about 30 x 22 LABs instead of 50 x 14, and the longest
+  crossing falls from about 50 columns to about 30, with the D RAMs between M1 / M2 / WB and the I RAMs at the
+  front end.
+- Put the bench's 23 at the two ends (column 26 for `dbm`, 58 for `bm`), where the bus would be.
+- Zero cycles, zero ALM, no RTL. It carries over to the real chip unchanged: there the CPU's RAM sites are a
+  property of the build, written in Model3.qsf beside the pins.
+- Estimate, to be replaced by the fit: routing a hop from about 0.9 ns toward the 0.6-0.7 ns of a compact block
+  (v9 alone, section 133: 0.7-1.1 ns less at the same levels), so 0.5-1.0 ns on the three- and four-level families.
+  The gate needs about 0.5-0.8 ns (v62 at 140: -0.21 to -0.57, the pass is +0.25).
+
+**Plan.**
+1. Measurement first: v62's RTL as it is (the best measured base; v64's forms did not help and are not carried),
+   probe tree `wt/pZ62f` = `wt/pZ62t` with 79 `set_location_assignment` lines and nothing else changed, fitted like
+   probeZ62t (rest relaxed, CPU paths at 140), seeds 1-3: `fits/probeZ62f_s1..3`. Read: the gate row, the strip's
+   span again by `locsum.py`, routing a hop.
+2. If the shape answers (setup moves by 0.3 ns or more on all seeds): a second floorplan or two to find the best
+   order (the I side in 41 and the tags in 38; the band's height), three fits each, then the forms that are still
+   short on the good shape, each designed on paper with its cycle first. Base v62.
+3. If it does not: the strip is a consequence, not the cause, and the next measurement is the bench's memories
+   out of the probe (the bus as registers) before any other idea. I stop and report in that case.
+4. No RTL before step 1's fits are read. Nothing here adds a cycle or an ALM.
+
+## 141. The floorplan fit did not move G3, and section 140's diagnosis was mostly wrong (2026-12-01)
+
+Gate row (measurement only, v62's RTL, `wt/pZ62f` = `wt/pZ62t` + 79 RAM site assignments, rest relaxed, CPU at 140,
+databases kept):
+
+| fit | setup slow 100 / -40 (ns) | failing endpoints s100 / s-40 | hold, worst corner | against v62 unpinned |
+|---|---|---|---|---|
+| probeZ62f s1 | -0.879 / -0.748 | 181 / 90 | +0.090 | probeZ62t s1: -0.572 / -0.231, 3 / 2 |
+| probeZ62f s2 | -0.468 / -0.544 | 88 / 36 | +0.258 or better at slow | probeZ62r read at 140: -0.53 |
+| probeZ62f s3 | -0.557 / -0.374 | 23 / 13 | +0.097 | probeZ62r read at 140: -0.48 |
+
+- The assignments were honoured (columns 26, 38, 41, 49, 58, rows 3-24). The logic did not become a block: on seed 1
+  the registers span X 25-65 (unpinned: 41-83), the operand registers went to X 29 beside the bench's `dbm` I had
+  put in column 26, and the queue head stayed at X 62. Routing a hop 0.93-0.96 ns against 0.90. **No gain; seed 1
+  worse.** By my own plan (section 140, step 3) I stop here and report.
+- Putting the bench's memories at the two ends was my mistake inside the experiment: they pulled the two halves
+  of the pipeline apart. But the next finding says a better floorplan would not have been worth much either.
+
+**What the routing delay is made of** (`tools/hops.tcl` -> `hops.txt`, `tools/hopsum.py`, `tools/dist.py`;
+probeZ62t s1, the 400 worst paths at slow 100 C, point by point; `logs/hopsum_Z62t_s1.txt`):
+
+| a hop that travels | hops | mean delay | share of all routing delay |
+|---|---|---|---|
+| 0-2 LABs | 742 | 0.33 ns | 16.4 % |
+| 2-5 LABs | 436 | 0.94 ns | 27.4 % |
+| 5-10 LABs | 362 | 1.36 ns | 33.0 % |
+| 10-20 LABs | 146 | 1.81 ns | 17.7 % |
+| 20-35 LABs | 47 | 1.75 ns | 5.5 % |
+
+- A path travels 17.4 LABs on average for 3.74 ns of routing (12.5 LABs end to end). **Hops of 10 LABs or more are
+  11 % of the hops and 23 % of the delay. Three quarters of the routing delay is in hops of under 10 LABs**, and a
+  hop that merely leaves its LAB's neighbourhood (2-5 LABs) already costs 0.94 ns.
+- `dist.py` says the same from the other side: paths whose two ends are 0-6 LABs apart carry 3.35 ns of routing;
+  30 LABs or more apart, 4.30 ns. Fifty columns of strip are worth about 1 ns on the few paths that cross it, not
+  on the mass.
+- So section 140's "the cure is the shape" was wrong for the mass of paths. The strip is real, and it is what the
+  very worst path of a seed usually is (probeZ62t s1's three failing endpoints are wb_v -> st_go -> the store data's
+  LUT -> a D RAM's data-in: two levels, with hops of 29 and 15 LABs because that LUT sits between RAMs in three
+  columns). But behind those few sits the mass at 0 to +0.5 ns, and that is hop count.
+- The arithmetic of this fabric at 140, from the table: a LUT level is about 0.45 ns of cell and, for a 32-bit
+  datapath whose banks are each two to four LABs, about 0.9-1.3 ns to reach it. A register-to-register path has
+  about 6.4 ns after set-up, skew and uncertainty. **That is three LUT levels with ordinary hops, four only when
+  the hops stay local.** v9 was two levels nearly everywhere. v62's worst 1,500 paths average 3.1-3.4 levels with
+  the deep families at 4-6 (the hit into the hold, the operand choice with the shadow and the immediate, the
+  compare into CR, the address into the page compare).
+- This reads sections 107-139 differently again: "placement, not depth" (107) was right that the levels had not
+  grown much since v48, and wrong to conclude depth was not the limit: v48 was already at the limit (it closed with
+  +0.0 to +0.28), and every group added one more input to selects that were at three levels.
+
+**Where that leaves the question.** Closing 140 with +0.25 on this pipeline with zero cycles means every
+register-to-register path at three LUT levels or fewer with its banks adjacent, and the handful of RAM-crossing paths
+at two. I have not counted how many families that is on v62 or what it costs in ALM; that count is the next piece
+of work (from `hops.txt` on the three kept probeZ62f / probeZ62t databases: every family with four or more levels
+under +0.75 ns, its cycle, its inputs, the form that brings it to three). It is not a different method from
+v58-v64's, which is why I stop and report rather than start it: those versions did exactly this family by family
+and did not converge. What would be different is doing it by rule over the whole list at once, and knowing the
+count and the ALM before the first form is written.
+
+Wrong turns, recorded: section 140's diagnosis written and sent before the test that would have refuted it (the
+per-hop table took one TimeQuest run on a kept database); the bench's memories placed at the ends.
