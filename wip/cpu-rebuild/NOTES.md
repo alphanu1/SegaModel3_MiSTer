@@ -7629,3 +7629,55 @@ generator had put the islands in the wrong module of the file.
   forward: the same distance for a dependent, but every other reader of a single result a cycle earlier than here. A
   run needs this unit in the core with the core's own FP issue (its forward is switched off where SFN is set:
   `FEFE = ... && !SFN` in ppc_core.sv) on the replay bench. Until then it is a model figure, and an optimistic one.
+
+## 179. The single FP unit's options side by side: in-chip slack at 135 and cycle cost (desk, 2026-12-01)
+
+Only island fits on file are used for the in-chip column (the unit beside the integer prototype in the whole chip,
+rest relaxed, the unit fitted at the 7.407 ns clock; slow 100, the unit's own worst path, from each fit's
+`probe_worst.txt`). Where an option has not been run as an island at 135, the cell says so.
+
+| option | in the chip at 135, the unit's own worst, seeds 1 / 2 / 3 | alone at 135, seeds 1 / 2 / 3 (slow 100 / -40) | cycle cost against today's FP timing, Daytona 2 / Sega Rally 2 | ALMs alone |
+|---|---|---|---|---|
+| the reshaped eight stages (`ppc_fpu_sfn2`, Q0 = 1), no forward | beside v65: -0.380 / **+0.245** / -0.241 (the bar in synthesis too, `fits/probeG135m_s*`); **+0.495** / -0.418 / -0.102 (the bar in the fitter only, `probeG135f_s*`). Closes on one seed of three in each set | +1.289 / +1.166, +1.254 / +0.952, +0.575 / +0.226 | +3.96 % / +3.73 % (RTL runs on the replay bench, on file) | 1,123-1,126 |
+| seven stages (`ppc_fpu_sfn2`, Q0 = 0), no forward | **not run as an island at 135** | +0.749 / +0.623, +0.692 / +0.313, +0.479 / +0.125 | +2.43 % / +2.14 % (RTL runs, on file) | 1,127 |
+| seven stages with the forward as built (`ppc_fpu_sfn3`, fourth form) | beside v80: -1.135 / -1.147 / -1.189 (`fits/probeG80g_s*`). Closes on none | -0.222 / -0.578, -0.107 / -0.354, +0.124 / -0.177 (third form: -0.070 / -0.470, +0.698 / +0.644, -0.123 / -0.088) | +0.84 % / +0.61 % as a model figure only (the run on file is today's six-stage unit without its forward; here every other reader of a single result is a cycle later, so the true cost is above this and below the row above) | 1,515-1,522 (third form 1,597-1,601) |
+| ... with S6 keeping both outcomes of the rounding add (the rework of section 178) | **not built, not run** | not run | as the row above | my estimate +60 to +100 on the row above |
+
+- **What can be said from the fits.** The eight-stage unit is the only one measured in the chip that closes at all, on
+  one seed in three, with its misses 0.1 to 0.4 ns. The seven-stage unit without the forward has a third less in
+  hand alone than the eight-stage one (worst seed +0.125 against +0.226), so in the chip it would be expected no
+  better than the eight-stage row; that is an expectation, and it is three fits to replace it with a reading.
+- **For the rework I give no slack.** The forward's own sinks are 1.15 short now. Taking S7's result out from in front
+  of them would bring those sinks toward the level of the rest of the unit, and in the island the rest of this unit
+  is itself 0.3 to 0.9 short (the amount's top bits, R6's fields for the consumer, S2, S4). So the most the rework
+  could reach is that level, which does not close. Closing would need those too.
+- **Cycle cost against in-chip slack, as measured:** 3.96 % / 3.73 % buys a unit that closes on one seed of three;
+  0.84 % / 0.61 % (model) is a unit 1.1 ns short. The step between them, seven stages without the forward at
+  2.43 % / 2.14 %, is the one row with no chip reading.
+- Not in the table because it was not asked for and has no 135 island fit: today's six-stage unit (alone at 135:
+  -0.59 to -1.09 on three stages, section 169).
+
+## 180. v82 in the whole chip at 135, nothing relaxed (2026-12-01)
+
+`wt/pZ82c135` = v82's gate tree with the relaxed-rest lines taken out: every path at the 7.407 ns clock; the CPU's bar
+of 6.667 ns in the fitter and in synthesis, as its gate tree. `fits/probeC82_s1..3`; `tools/chipfail.tcl`,
+`tools/chipsum.py` -> `logs/chip135_v82.txt`. Section 154 is the same reading of v65 (its bar in the fitter only).
+
+| | seed 1 | seed 2 | seed 3 | v65 (154) |
+|---|---|---|---|---|
+| the CPU's own paths, setup slow 100 / -40 | -0.161 / -0.193 (9 / 7 paths) | -0.295 / -0.319 (1 / 4) | -0.398 / -0.089 (2 / 1) | -0.007 / -0.132, +0.059 / +0.051, -0.142 / -0.081 |
+| the CPU's own hold, worst corner | +0.163 | +0.141 | +0.103 | |
+| the system clock, the whole chip, setup slow 100 / -40 | -1.600 / -1.730 | -2.183 / -2.294 | -1.775 / -1.811 | 1.8 to 2.3 short |
+| ... total negative slack, slow 100 | -583 ns | -622 ns | -848 ns | |
+| ... failing endpoints, slow 100 / -40 | 1,901 / 1,681 | 1,722 / 1,662 | 2,198 / 2,044 | |
+| the divided clock | -0.058 / -0.292 | -0.006 / -0.289 | -0.079 / -0.314 | |
+| hold, the whole chip | clean, +0.001 at slow -40 | clean, +0.076 or better | **four endpoints in the external memory's block, -0.035 / -0.055** | |
+
+- **The CPU is 0.16 to 0.40 short with the chip around it unrelaxed**, on one to nine paths a seed. With the rest
+  relaxed it passed on seed 1 (+0.114 / +0.206): the same seed is -0.161 / -0.193 here. The rest of the chip at the
+  clock takes about a quarter of a nanosecond from the CPU, as it did from v65 (+0.069 relaxed, -0.007 to -0.142 here).
+- **The chip's miss at 135 is the Real3D, as before**: the geometry unit 500 to 760 endpoints at -1.6 to -1.8, the
+  rasteriser 550 to 610 at -1.3 to -1.5, then texture, command and memory units, the tile generator, and the DDR3 and
+  SDRAM blocks at -1.1 to -1.6. Nothing of that is the CPU's and none of it moved with v82.
+- Hold is clean on two seeds; seed 3 has four endpoints in the external memory block a few hundredths negative.
+  Not a build.
