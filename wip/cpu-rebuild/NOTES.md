@@ -7,7 +7,7 @@ R172-R175, R188, R192-R196, R200, R201, R202, R204 (drafts); review140's notes, 
 
 ## Handover (kept current; last updated 2026-11-29 19:50: v49 probed (102: fails, over budget); v50 built (103))
 
-**State on 2026-12-01 (read sections 140-141 first):** base is v62 (`proto/ipipe62`); v64's forms are not carried. The floorplan measurement (probeZ62f, RAM sites pinned) did not move G3 and I stopped by the plan's rule. The per-hop analysis (`tools/hops.tcl`, `hopsum.py`, `dist.py`, `loc.tcl`, `locsum.py`, `ramloc.tcl`; kept databases probeZ62t s1, probeZ62f s1-3, probeP48r s1, probeZ62r s2) says the limit is hop count: about three LUT levels a path at 140 in this fabric. Next step, not started: count every family of four or more levels under +0.75 ns on the kept databases, with the ALM its three-level form costs, before any RTL. Nothing is running.
+**State on 2026-12-01 (read sections 140-141 first):** base is v62 (`proto/ipipe62`); v64's forms are not carried. The floorplan measurement (probeZ62f, RAM sites pinned) did not move G3 and I stopped by the plan's rule. The per-hop analysis (`tools/hops.tcl`, `hopsum.py`, `dist.py`, `loc.tcl`, `locsum.py`, `ramloc.tcl`; kept databases probeZ62t s1, probeZ62f s1-3, probeP48r s1, probeZ62r s2) says the limit is hop count: about three LUT levels a path at 140 in this fabric. Next step, not started: count every family of four or more levels under +0.75 ns on the kept databases, with the ALM its three-level form costs, before any RTL. Nothing is running. Section 142: the tally is done (108 families under +0.25 at 140 on v62's normal fits; lists in logs/famcount_*.txt, tool tools/famcount.py); the per-family forms, their ALM and the cycle question are NOT done, and nothing was built.
 
 Everything is under `sm3-builds/cpu-rebuild/`. Nothing on the board, nothing committed, the main checkout untouched.
 Sections are numbered in the order written; the latest are 83-103. The draft study entry is `R-entry.md` (R208).
@@ -5671,3 +5671,60 @@ count and the ALM before the first form is written.
 
 Wrong turns, recorded: section 140's diagnosis written and sent before the test that would have refuted it (the
 per-hop table took one TimeQuest run on a kept database); the bench's memories placed at the ends.
+
+## 142. The count: how many families the rule covers (tally done; the forms are not) (2026-12-01)
+
+`tools/famcount.py OUT fits...` tallies, from each fit's `probe_worst.txt` (slow 100 C, every prototype path under
++1.5 ns), every register-to-register family (source -> destination, indices stripped) that has four or more levels,
+or is under +0.75 ns, or touches a block RAM with three or more levels. Slow -40 C is not in those files, so the
+tally is slow 100 only. The lists: `logs/famcount_v62_140.txt` (the eight fits made at 140: probeZ61r s1-3, probeZ62n
+s1, probeZ62t s1, probeZ62f s1-3), `logs/famcount_v62_140_nof.txt` (the same without probeZ62f, whose floorplan I
+distorted), `logs/famcount_v48_625.txt` and `logs/famcount_v62r_625.txt` (probeP48r s1 and probeZ62r s1, both fitted at
+6.25 ns, for v48 against v62 like for like). probeZ62r and probeZ64 are left out of the 140 tally: the first was
+fitted at 6.25, the second is not v62's RTL.
+
+| tally | families | 4+ levels | under +0.75 | under +0.25 | negative somewhere | under +0.25 in 3+ fits | RAM, 3+ levels |
+|---|---|---|---|---|---|---|---|
+| v61 / v62 at 140, eight fits | 966 | 750 | 638 | 215 | 101 | 108 | 48 |
+| the same without probeZ62f | 713 | 590 | 406 | 108 | 33 | 44 | 31 |
+| v48 at 6.25, one fit | 440 | 240 | 383 | 160 | 88 | - | 6 |
+| v62 at 6.25, one fit | 448 | 265 | 399 | 211 | 133 | - | 16 |
+
+- The eight-fit tally has 349 distinct destination registers; 273 of them have a family of four or more levels and
+  115 a family under +0.25. Most often: the operand registers (op_y 17, op_yb 14, op_ya 13 families of 4+ levels),
+  m2_res 15, the state register sh_q 13, cr_q 11, exc_tgt_q 10, wb_res 9, crl_q / pc_q / h_pq / rpl_ea_q / flq 8.
+- **The rule as I wrote it in section 141 ("three levels or fewer") is too blunt to be a work list.** v48, which
+  closed in the real chip, has 240 families of four or more levels on its one fit; v62 has 265. Four-level paths
+  whose hops stay local pass. Read like for like at 6.25, the difference between v48 and v62 is not the number of
+  deep families (240 against 265) but how many of them are negative (88 against 133) and by how much (-0.80
+  against -1.10).
+- The list that matters for G3 is the families under +0.25 at 140: **108 on v62's normal fits (44 of them in three
+  or more fits), 215 with the distorted floorplan's included.** Behind them sit about 300 more between +0.25 and
+  +0.75, which is where each new seed's failing families come from.
+
+**Not done, and I will not pretend otherwise:** the three-level or two-level form for each of those families, the
+cycle it lives in and what shares it, its ALM, and whether any needs a cycle. That is the design work the count
+was meant to carry, and it is 108 forms at the least. I have the list and not the forms, so I have no ALM total and
+no answer to "does anything need a cycle". Nothing was built.
+
+What the tally already says about the answer, as estimates:
+- v64's two forms (the load word into y, the hit into the hold) are on the list and count as designed. They took
+  two families out and three seeds found others: with about 300 families inside half a nanosecond of the bar, a
+  version that fixes ten of them moves which ten fail, not whether ten fail.
+- 108 forms at v58-v64's rate of about +15 to +50 ALM a form where a form exists is 1,600-5,000 ALM. The line has
+  about 400 spare. Even at a third of that rate the list does not fit inside the ALM line.
+- The history of the probe's worst setup against the prototype's size in the chip is close to a straight line: v23
+  2,814 ALM +0.4 to +0.5; v37 4,024 +0.20 to +0.46; v48 4,450 +0.00 to +0.13; v62 about 5,200 -0.21 to -0.57. That is
+  about 0.35-0.4 ns lost per 1,000 ALM, across every form tried. +0.25 at v62's size is about 0.6-0.8 ns from where
+  it is; groups D and F (about 950 ALM) would take another 0.3-0.4.
+
+So my reading, to be decided and not built on: the four requirements together (140 with +0.25, no added cycle,
+today's behaviour, the ALM line) are not met by more forms on this pipeline, and I do not have a zero-cycle design
+that meets them. What each one would buy if it gave:
+- the clock: v62 as it stands closes at about 130 MHz at the worst corner in the chip, against today's core's
+  96-100 closed;
+- a cycle: section 134 priced single cycles at no more than 1.4 MHz each, because the tail is everywhere; only a
+  general re-stage would move it, and that is a new pipeline with the classes' cost again;
+- the ALM line: forms cost area, and area costs slack by the line above; I do not think it buys the clock;
+- the size: the only direction the measurements all agree on is that slack follows ALM. A CPU of v37's size had the
+  margin. What a 603e integer half of 4,000 ALM would have to leave out or share is not something I have studied.
