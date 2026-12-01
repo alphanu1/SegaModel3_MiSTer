@@ -7,26 +7,24 @@ R172-R175, R188, R192-R196, R200, R201, R202, R204 (drafts); review140's notes, 
 
 ## Handover (kept current; last updated 2026-11-29 19:50: v49 probed (102: fails, over budget); v50 built (103))
 
-**Running state (2026-12-01, 11:00; read sections 146-149, 149's end first):** nothing is running. The requirements
-are fixed (140 in the chip under G3, no added cycle, nothing removed, the ALM line). **Base: v65** (`proto/ipipe65`:
-passes G1 with its planted fault also caught by the model alone; fails G3 at -0.10 / -0.83 / -0.56 on seeds 1-3; tree
-`wt/pZ65`, databases `fits/probeZ65_s1..3`).
-- 143-145: the fitter-only bar (kept in the probe SDC at 6.667 ns; correct, no gain), the placement pinned, six
-  settings, the best fit's RAM sites: none moves the gate out of the seeds' spread.
-- 146-148: alone on six seeds, v65 reads 137.6 MHz and the same pipeline with the multiply and the divider pruned
-  147.9 (+0.27 or better at 140 on all six). With both units in the netlist and attached to nothing the pipeline still
-  reads 138.7: it is their presence, not a coupling. As islands: the multiply costs about 8, the divider about 4; of the
-  multiply, three DSP blocks joined cost 10 and two joined cost nothing.
-- 149: the real multiply in two blocks (v68, a named `cyclonev_mac`) reads 137.1: no gain. The islands' answer did not
-  carry to the attached unit. v66, v67, v68 are not carried.
-- The instrument: `PATHS=1 tools/alone.sh VER SEED` (8 minutes; three at a time; `TAG=` and `XSDC=` for variants),
-  `tools/asum.py VER...` (six seeds, mean, sd, families under the bar split into the unit's own and the pipeline's).
-  One fit's sd is 3-5 MHz: six seeds, and the chip only at +5 MHz. A batch's end: watch the process, do not wait for a
-  notice (one was lost and the queue stood idle for an hour).
-- Next (149's list): take the attached multiply apart in place (only the high product pruned; middle and high
-  pruned), then the divider (result's way cut; operands' way cut); a form only for the part those name.
-- Measurement variants (`proto/ipipe64n / 64d / 64nd / 65n / 65d / 65mi / 65mo / 65di / 65do / 65x / 65xm / 65xd / 65xmf /
-  65xmc / 65xa / 65xp / 65xl / 65xc / 65xq / 65xw / 65na`) are not versions and were never benched.
+**Running state (2026-12-01, 13:30; read sections 152-158, then 156):** the requirements: 140 in the chip, G3 as of
+2026-12-01 (rest relaxed, CPU paths at 140, setup >= 0 at both slow corners and hold >= +0.05 ns on at least one of
+seeds 1-3; all three reported); no added cycle except, if a measurement asks for it, one on the multiply and one on
+the divider (decided; not used: section 158); nothing removed; the ALM line. **Base: v65** (`proto/ipipe65`, passes G1;
+chip -0.103 / -0.825 / -0.558 at the worst slow corner, 0.10 ns from the gate on its best seed; tree `wt/pZ65`).
+- Settled today: the fitter's bar, pinned placements, settings (143-145); the two units cost by presence, not coupling
+  (146-150, 157-158; forms v66-v70 and the cycle form v71m not carried); v48 and the pruned variant pass the new gate,
+  v65 does not (152, 155); the floor since v48 is the operand registers' inputs (153); the first 135 MHz full-chip
+  reading (154: the CPU within 0.15 ns, Real3D 1.8-2.3 ns short).
+- **In hand: v72** (`proto/ipipe72` = `tools/mk72.py` on v65; section 156: the operands' "others" by rule, three LUTs
+  from every source with no more LUTs than v65). It elaborates; six alone seeds running (`logs/alone_v72.txt`,
+  `tools/asum.py 72`). If it gains: full G1 (tools/full65.sh as the pattern; planted WMW, OSH, YGR), then the chip
+  (`wt/pZ65` with the file replaced, `tools/prb.sh`, 6.667 bar).
+- Queued after it: the FP presence test (`proto/ipipe65fp`, section 157: check the single unit's harness first; then
+  the pinned variant with sites from v65's kept placement, six alone seeds each, the chip on seeds 1-3).
+- Instruments: `PATHS=1 tools/alone.sh VER SEED` (`TAG=`, `XSDC=`, `XSDCF=`, `XFILES=`, `XQSF=`; never edit it while
+  instances wait: copy it), `tools/asum.py`, `tools/floor.py`, `tools/row.py`, `tools/g3.sh`, `tools/chipfail.tcl` +
+  `tools/chipsum.py`, `MHZ=135 tools/prbm.sh`. Watch a batch with a monitor on the processes and the result lines.
 
 **State on 2026-12-01 (read sections 140-141 first):** base is v62 (`proto/ipipe62`); v64's forms are not carried. The floorplan measurement (probeZ62f, RAM sites pinned) did not move G3 and I stopped by the plan's rule. The per-hop analysis (`tools/hops.tcl`, `hopsum.py`, `dist.py`, `loc.tcl`, `locsum.py`, `ramloc.tcl`; kept databases probeZ62t s1, probeZ62f s1-3, probeP48r s1, probeZ62r s2) says the limit is hop count: about three LUT levels a path at 140 in this fabric. Next step, not started: count every family of four or more levels under +0.75 ns on the kept databases, with the ALM its three-level form costs, before any RTL. Nothing is running. Section 142: the tally is done (108 families under +0.25 at 140 on v62's normal fits; lists in logs/famcount_*.txt, tool tools/famcount.py); the per-family forms, their ALM and the cycle question are NOT done, and nothing was built.
 
@@ -6457,3 +6455,165 @@ Hold is met at every corner on every clock on all three seeds. Fast-corner setup
   clock misses by 0.2-0.3 ns at slow -40 on every seed.
 - Read with section 152: the CPU is not the block that decides whether the chip runs at 135 or 140; at either clock
   Real3D is 1.8-2.3 ns from closing and the CPU 0.1-0.8.
+
+## 155. Two decisions: the gate, and the operand registers' inputs as the next thrust (2026-12-01)
+
+(2026-12-01) decided:
+1. **G3 is now**: in the chip, rest relaxed, CPU paths at 140, setup at least 0 at both slow corners and hold at least
+   +0.05 ns, **on at least one of seeds 1-3**. All three seeds are reported every time. The bar of 2026-11-30 (+0.25 on
+   all three) is retired and stays in PLAN.md's table as retired, for section 152's reason: no version, v48 included,
+   ever met it.
+2. **The operand registers' inputs are the next main thrust** (section 153's floor): the register file's read from the
+   head's numbers, the forward selects and M2's value into op_x / op_xb / op_xa / op_y / op_yb / op_ya / op_s. They limit
+   every version since v48, so a gain there helps everything after. Zero cycles. Designed as a whole for the
+   operand-input network, on paper first (the cycle, what shares it, levels, routing), then six alone seeds, then the
+   chip. Order: v71's and the pinned multiply's measurements first; the operand work on v71 if it is carried, else on
+   v65; the FP presence test (pinned and unpinned) after.
+
+Where the fits on file stand under the new gate (worst of the two slow corners by seed, hold the worst corner):
+
+| | seed 1 | seed 2 | seed 3 | hold | new G3 |
+|---|---|---|---|---|---|
+| v48 | +0.261 | -0.220 | +0.008 | +0.120 | **passes** (seeds 1 and 3) |
+| v64 without its multiply and divider (a measurement) | +0.181 | -0.351 | +0.065 | +0.142 / -0.075 / +0.065 | passes (seeds 1 and 3) |
+| v64, 6.667 bar | -0.097 | -0.952 | -0.471 | +0.100 | fails by 0.10 on its best seed |
+| v65 | -0.103 | -0.825 | -0.558 | +0.111 | fails by 0.10 on its best seed |
+
+So the integer half as it stands is 0.10 ns from the gate on its best seed, and the two units are worth about 0.3 on
+that seed (v65 against the pruned variant).
+
+## 156. The operand registers' inputs as a whole: the network as it is, and the form (paper, 2026-12-01)
+
+**The cycle.** RR, the issue cycle. At its end the seven operand groups load (op_x, op_xb, op_xa, op_xm; op_y, op_yb,
+op_ya, op_ym; op_s), each from a coded four-way choice of its own (nx_*: the file's word, EX's sum, EX's logic result,
+the "others"), the code a kept LUT of registers (en_*). What shares the cycle: EX's own loop (the operand registers
+through the adder or the logic level into nx_*), the register file's read at the head's numbers, the head's own load
+(issue_dk -> the load code -> the head), the forward selects' next values.
+
+**Every source's way to an operand register, in v65** (levels are LUTs before the register; the routing is from
+`fits/probeZ65_s2/paths.txt`, v65's worst chip seed, slow 100, worst path of each family):
+
+| source | through | levels | routing / cells (ns) | slack |
+|---|---|---|---|---|
+| the head's number (hr_a / hr_b / hr_s) to a **shadow** | the file's 4:1 of the shadow words -> ot_*w -> ot_* -> nx_* | 4 | 4.5-4.7 / 2.0-2.3 | -0.20, -0.09, +0.26 |
+| the shadow flag (ht_a) | fsh -> ot_xw -> ot_x -> nx | 4 | 4.5 / 2.0 | -0.28 |
+| a shadow word itself | the 4:1 -> ot_xw -> ot_x -> nx | 4 | 3.7 / 2.6 | +0.10 |
+| M1's rotate class (m1_rr), into y | m1_res -> oa_y -> ot_y -> nx | 4 | 3.6 / 2.1 | +0.78 here; -0.56 on seed 3 |
+| the forward selects (fs_x / fs_y [3]: WB) | ot_*w -> ot_* -> nx | 3 | 4.4-4.8 / 1.8-2.2 | +0.28, -0.12 |
+| M2's value (m2_res), into y | oa_y -> ot_y -> nx | 3 | 4.3 / 2.2 | +0.37 |
+| WB's register | ot_xw -> ot_x -> nx | 3 | 4.3 / 1.7 | +0.42 |
+| the head's number to the **MLAB** word | the kept address LUT -> the MLAB -> nx | 3 | (not among the worst on this seed) | |
+| EX's sum (the loop) | the adder's chain -> nx | 2 | 3.1 / 2.7 | +0.67 |
+
+- The family the three versions share at the floor, "hr_* -> op_*", is on this seed the **shadow's** path every time,
+  not the MLAB's: four LUTs, the head's number choosing among the four TGPR shadow words inside the file, then two
+  more AND-OR levels, then the choice. The MLAB's own read has only three and is not on the list.
+- The four-level ways are the shadow's three and M1's rotate class into y. Everything else is three or two.
+- The routing is 4.3-4.8 ns on all of them: the selects (fs_*, ht_*, hr_*) sit 10-17 LAB columns from the operand
+  registers' LUTs on this seed, and a three-level path has no room for a hop of 1.9-2.6 ns.
+
+**What v66 did and why it is not the form.** v66 brought every source to three levels by giving each port four kept
+groups (ga, gb, gc, gd) and their OR: five LUTs a bit a port where v65 has three and two shared. It read 7 MHz worse
+alone on three seeds. More LUTs around the operand registers cost more than the level bought.
+
+**The form (v72): three levels from every source with no more LUTs than v65.** A bit of a port's "others" in two
+LUTs and the shadow's 4:1, which v65 has too:
+
+    W_p[i]  = fs_p[3] & wb_res[i]  |  fs_p[2] & m2_res[i]  |  fs_p[2] & m2_word[i] & m2_wm[i]        (6 inputs: registers)
+    sh_p[i] = the 4:1 of the shadow words by hr_p[1:0]                                                  (6 inputs: registers; as now)
+    ot_x[i] = W_x[i]  |  fsh_x & sh_x[i]  |  fs_x[1] & m1_res[i]                                        (5 inputs)
+    ot_s[i] = the same
+    ot_y[i] = W_y[i]  |  fsh_y & sh_y[i]  |  fs_y[1] & m1_res[i]  |  ob_y[i]                            (6 inputs; bits 0-4 also the amount: two LUTs there)
+
+fsh_p = fs_p[4] & ht_p and m1_res = m1_rr | m1_rf | m1_cz are one shared LUT each, as now; ob_y (the immediate, LR,
+CTR) is as now.
+
+| source | v65 | v72 |
+|---|---|---|
+| the head's number / a shadow word, to a shadow | 4 | **3** (the 4:1 -> ot -> nx) |
+| the shadow flag | 4 | **3** (fsh -> ot -> nx) |
+| M1's rotate class into y | 4 | **3** (m1_res -> ot_y -> nx) |
+| M1's result into x, s | 3 | 3 |
+| WB's register, its select | 3 | 3 (W -> ot -> nx) |
+| M2's value, the load word | 3 | 3 (W -> ot -> nx: M2's value is taken apart in W for every port, as v64 did for y) |
+| M2's select into x, s | 2 | 3 (it joins in W; a register with 32 loads a port, 2.3 ns of slack to give at +0.37) |
+| the file's MLAB word, the sum, EX's logic result | 3 / 2 / 2 | unchanged (they do not pass the "others") |
+
+LUTs a bit: x and s three (the 4:1, W, ot: v65 has the 4:1, ot_xw, ot_x: three); y four and the amount's five (v65:
+the 4:1, oa_y, ot_yw, ob_y, ot_y: five). Fewer than v65 by one a bit of y: about -16 ALM. No register added, no cycle,
+the same values (asserted against v65's AND-OR, as v64 / v66 did; planted faults: WB's term out of W; the shadow's
+select bits exchanged; YGR carried as the load word's gate out of W_y).
+
+Expected: the three four-level families lose a LUT and a hop (about 0.9-1.3 ns on those paths: hr_* / ht_* -> op_* from
+-0.28 / -0.20 to about +0.7 on this seed); the three-level ones do not move. That is the shadow's and the rotate
+class's share of the floor. What it does not touch, and what is next on the same network if this measures: the
+selects' distance from the operand LUTs (fs_y[3] -> ot_yw has one hop of 2.6 ns), which is a matter of where fs_* and
+the head sit, and the head's own load (run_ah -> hr_b, four levels with a 2.0 ns first hop).
+
+The base: v71 if the cycle form is carried, else v65. Six alone seeds first.
+
+## 157. Interim readings from the queue: the multiply's blocks pinned at the edge; the FP islands unpinned, alone (2026-12-01)
+
+**The multiply's three blocks pinned** (v65 with Mult0 / Add64 / Mult3 at DSP_X86_Y22 / 24 / 26, the edge column; `TAG=pe`,
+`XQSF=`; the fit's report has them there): 139.8 / 135.8 / 139.4 / 136.0 / 141.3 / 137.6, **mean 138.3**, sd 2.2 (v65
+137.6, sd 3.4). The unit's own families under +0.25 at 140: one (op_ym -> m1_pmd -0.01); the pipeline's 28 (v65: 51).
+No gain in the mean; the spread is smaller and fewer pipeline families are near the bar. Pinning the blocks where the
+pipeline can lie on one side of them does not give back the units' cost.
+
+**The FP units as unpinned islands beside v65, alone** (`proto/ipipe65fp`: the double unit's 12-clock form in
+`proto/dfit/dfmc_top.sv` with `proto/fpisl/mc12_isl.sdc`, the 8-stage single unit in `proto/fpisl/sfm_top.sv`; inputs
+from a free-running shift register through the harnesses' own registers, outputs folded to one bit; 9,015-9,023 ALMs
+alone against v65's 5,570-5,610, 8 DSP blocks against 3):
+
+| seed | the whole, worst corner (MHz) | the islands' own worst at 140 (ns) | the pipeline's worst at 140 (ns) | pipeline paths under +0.6 |
+|---|---|---|---|---|
+| 1 | 112.3 | -1.56 (the single unit: r4 -> r5) | -0.26 (op_xb -> lk_any) | 122 |
+| 2 | 108.0 | -1.92 (the single unit: r4 -> r5) | -1.13 (f2_w -> d.cls) | 299 |
+| 3 | 107.1 | -2.17 (the single unit: r3 -> r4) | -0.64 (hz_q -> ht_a) | 268 |
+| 4 | 113.2 | -1.69 (the single unit: r3 -> r4) | -0.92 (fsg_y -> op_yb) | 308 |
+| 5 | 116.7 | -1.22 (the single unit: r3 -> r4) | -1.24 (op_yb -> crl_q) | 600 |
+| 6 | 118.4 | -1.14 (the single unit: r3 -> r4) | -0.85 (wb_v -> h_pq) | 221 |
+
+- With the FP units beside it and attached to nothing, the integer pipeline's own worst path alone goes from v65's
+  -0.36 to +0.14 at 140 (six seeds) to **-0.26 to -1.24**: about 0.6 ns in the mean. That is the presence cost the FP
+  issue's design starts from, and it is three times the multiply's and divider's.
+- It is not a clean reading yet, for one reason I can name: **the single unit does not meet 140 in this harness by
+  itself** (r3 -> r4's leading-zero count and r4 -> r5, -1.1 to -2.2 ns at 140 on every seed), so the fitter is working
+  on the island's own failures while it places the pipeline. Before the pinned variant and the chip fits, the single
+  unit's harness has to be checked against how the core drives it (the stage parameters SQ1-SQ5 it is built with in
+  `wt/dmc`, and whether the 8-stage form is the one in this file with its defaults), or the island's own paths have
+  to be taken out of the fitter's sight with a false path as a control.
+- Two patterns of the double unit's multi-clock lines do not match under the island (`r_op[*]`, `*Mult*`), as section
+  36 already had for the unit alone; the rest match.
+- Not yet run: the pinned variant and the chip on seeds 1-3. They stay queued behind the operand work, as ordered.
+
+## 158. The cycle's measurement form: nothing gained alone; v71 is not built (2026-12-01)
+
+`proto/ipipe71m` (section 151: on v65; EX carries the operands into each DSP block's own input registers, M1 is the
+multiply inside the block, M2 is the sum and the word into WB's register's choice, M2's register without the product;
+the divider's quotient from its register), six alone seeds at 6.25 ns. The fit's DSP report has every block's input
+and output registers "yes". The first launch never ran: I edited `tools/alone.sh` while its six instances waited at
+the gate, and each failed on the half-read script; relaunched, no fit lost. (A wrong turn of handling: a script with
+instances waiting is changed by a copy.)
+
+| | seeds 1-6 (MHz) | mean | sd | under +0.25 at 140: the unit's own / the pipeline's families |
+|---|---|---|---|---|
+| v65 | 142.8 / 140.0 / 135.4 / 138.0 / 136.3 / 133.2 | 137.6 | 3.4 | 7 / 51 |
+| **v71m, a cycle more** | 135.5 / 138.1 / 132.9 / 136.5 / 132.3 / 144.3 | **136.6** | 4.4 | **0** / 43 |
+| both units pruned | 152.2 / 145.8 / 148.7 / 148.3 / 145.4 / 147.1 | 147.9 | 2.5 | 0 / 0 |
+
+- The cycle does what it was drawn to do for the unit: none of the multiply's own paths is under +0.25 any more (v65:
+  seven families, op_xm -> m1_phh at -0.10). **It gives the pipeline nothing**: the mean is v65's, the pipeline's
+  families under the bar are the same ones (op_xb -> crl_q, fs_x -> op_xb / op_x, the file and the shadow flags into the
+  operands, hz_q -> ht_*). Under the rule set for it (5 MHz alone before the proof and the chip) **v71 is not built and
+  no cycle is added**: the decision allows a cycle; the measurement does not ask for one.
+- This agrees with everything since section 148: the two units cost the pipeline by being there, and neither their
+  couplings (65mi / mo / di / do, v65, v68, v69, v70), nor where their blocks sit (65pe), nor an extra cycle inside them
+  (71m) changes that. What changed it was taking them out (64nd).
+- The frame cost on file (+0.046 % / +0.172 % for a cycle each) is therefore not spent.
+
+**Where the units' cost can still be looked for**, as measurements, none started: (a) the fit's own behaviour with a
+second "centre" in the netlist: 64nd with an unrelated island of the multiply's size and no DSP (65xa was that for the
+sum alone: free), against the same with the divider's 64 flip-flops and chain: is it a matter of ALM beside EX or of
+what the logic is? (b) the pruned variant's placement against v65's from kept databases: which stage moves, and how
+far, when the units are there (the head's load from run_ah was the family that showed it in the chip, section 153).

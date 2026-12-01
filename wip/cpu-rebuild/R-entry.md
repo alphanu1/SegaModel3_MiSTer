@@ -679,3 +679,16 @@ accesses under the page taken on trust; the board.
   +0.097 against the form built, still -0.029 / -0.513 against today's core; the divider a cycle later +0.009 / +0.075
   (666 / 4,080 divides), two cycles +0.019 / +0.150; a divide then stands at +0.007 / +0.020 against today's core with
   one cycle more. Together, one cycle each: **+0.046 / +0.172**. NOTES 151.
+- (2026-12-01) calibration: v48, the last version that closed in the real chip, under today's method (rest relaxed, the
+  fitter's 6.667 ns bar, signed off at 140) reads +0.277 / +0.261, -0.220 / -0.133, +0.066 / +0.008 on seeds 1-3; v64
+  without its multiply and divider reads the same seed for seed within 0.13 ns. The +0.25-on-three-seeds bar was never
+  met by any version (NOTES 152).
+- (2026-12-01) decided: **G3 is setup >= 0 at both slow corners and hold >= +0.05 ns on at least one of seeds 1-3**
+  (rest relaxed, CPU paths at 140), all three seeds reported; the +0.25-on-all-three bar is retired. Under it v48
+  passes and v65 is 0.10 ns short on its best seed.
+- (2026-12-01) decided: **the operand registers' inputs are the next main thrust** (the register file's read from the
+  head's numbers, the forward selects and M2's value into the seven operand register groups): they are the floor in
+  v48, in v64 without the units and in v65 alike (NOTES 153). Zero cycles; on paper first, six alone seeds, the chip.
+- (2026-12-01) the first 135 MHz reading, the whole chip with nothing relaxed (v65's probe tree, the VCO at 810 MHz):
+  the prototype's own paths -0.13 / +0.05 / -0.14 at the worst slow corner, hold met; the chip's system clock -1.8 to
+  -2.3 ns on 1,800-2,300 endpoints, two thirds of them the rasteriser and the geometry engine (NOTES 154).
