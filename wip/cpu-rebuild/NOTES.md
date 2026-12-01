@@ -5381,3 +5381,145 @@ What to set it against, seed 1:
 - Without the multiply, v62 still misses G3's margin on this seed by 0.44 / 0.53 ns, on the shadow flag, the
   operand choice and the hit into the hold. So the multiply's slower class would not close G3 on its own. That class
   is a cycle form and my decision, with section 101's price (+0.037 % / +0.097 % of the busy frame).
+
+## 137. v64's design note: the three families short in probeZ62n
+
+(2026-11-30) decided: v64 on v62 (not v63m: its MLAB moves gave nothing measurable and cost M1's compare 0.6 ns). The
+target is G3: rest relaxed, CPU paths at 140, setup at least +0.25 ns at both slow corners and hold at least +0.05 ns,
+on seeds 1-3. If a family has no zero-cycle form, I stop on it and report its cost.
+
+The paths, cell by cell, in probeZ62n s1 at 140 (`tools/pzpath13.tcl`, `fits/probeZ62n_s1/pzpath13.txt`):
+
+| family | worst slow 100 / -40 | cells |
+|---|---|---|
+| the shadow: u_rf's sh -> op_x / op_xb / op_ya | -0.188 / -0.275 | sh[k] -> the 4:1 by hr_a[1:0] (u_rf Mux14) -> ot_xw -> ot_x -> nx_xb -> op |
+| hr_a -> op_x / op_xb | -0.098 / -0.191 | hr_a -> the same 4:1 -> ot_xw -> ot_x -> nx_xb -> op: the shadow's path again |
+| ht_a -> op_xb | -0.020 / +0.071 | ht_a -> fsh_x -> ot_xw -> ot_x -> nx_xb: the shadow's gate |
+| m2_word / m2_wm -> op_y / op_yb | +0.196 / +0.209; m2_wm +0.070 / +0.267 | m2_word -> m2_val -> a shared AND-OR (comb~202) -> ot_y -> nx_yb -> op |
+| m2_chk -> run_ah | +0.050 / +0.363 | m2_chk -> m2_qu -> m2_bad -> a shared LUT of the state's next value (sh_n~1) -> rn_h -> run_ah's D |
+| m2_pv / m2_hw -> run_e / run_ah | +0.160 / +0.378; +0.106 / +0.300 | m2_pv -> hit == 0 -> m2_miss -> m2_bl -> m2_bad -> sh_n~1 -> rn_e -> run_e's D (seven cells) |
+
+**1. The shadow (sh, hr_a and ht_a into the operand choice): no zero-cycle form built; stopped.**
+- Cycle: RR, the issue cycle. The head's numbers (hr_*) and shadow flags (ht_*) are registers loaded by the issue
+  decision a cycle ahead, and the forward selects (fs_*) are made a cycle ahead by fsel. The cycle is shared with the
+  MLAB reads at hr_*, the other forward sources (M2's value, M1's and WB's results) and EX's sum and logic result.
+- Levels now: four (the 4:1 by hr_a, ot_xw, ot_x, nx). The family needs about one level less.
+- Tried first, in RTL before this note was written (a slip in order, recorded here): **the bank swap**. The file's
+  rows 0-3 always hold the bank MSR[TGPR] names. When TGPR changes (only at a flush's entry), a four-cycle sequence
+  exchanges them with the four flip-flops, using port s and the write port. No shadow then reaches the operand
+  choice, and ot_xw goes. The bench stopped it: the first issue after a TGPR change comes three cycles into the
+  four-cycle swap (tb59 seeds 1-2, every run). A correct swap needs an interlock, which holds a read of r0-r3 or port
+  s until the swap ends. That is an added cycle: up to two per TGPR change, and two changes per TLB miss (entry, rfi).
+  On Daytona 2's figure of about 3,800 TLB misses a frame, the estimate is at most about 15,000 cycles, under 0.21 %
+  of the busy frame. The register file can only exchange one row a cycle: one write port per MLAB copy.
+- Zero-cycle on paper, not built: **the shadow's word read a cycle ahead**. Each port gets rt_* <= sh[hn_r*[1:0]]
+  at the head's next number, with WB's write of that shadow at the same edge taken over, so ot_xw takes a register.
+  That removes the 4:1 and its hr_a fan-in, one level. The cost:
+  - about 100-150 ALM (estimate): three ports x 32 bits of a 4:1 and the bypass;
+  - two levels more on the issue decision -> the head's numbers path. That has +0.5 to +1.2 ns at 140 in the
+    relaxed fits now, and it is the path v60's early read broke (5-7 levels, -26 ns summed).
+  I stopped here instead of building it: it is the riskiest place in the pipeline, and the swap needs a cycle.
+  my decision, with these numbers.
+- Also considered: one-hot shadow selects as registers (fsh && hr_a == k). They need the next values of fs_*, ht_*
+  and hr_*, which load under different conditions, so they come to the same two levels on the issue path.
+
+**2. M2's load word into y's choice: built.**
+- Cycle: RR, as above. y's "others" are M2's value, M1's result, WB's result and the shadow (ot_yw), the immediate,
+  LR, CTR and the rotate's amount.
+- Form: M2's value is taken apart (m2_res, and m2_word under its per-bit gate m2_wm) into the first of two kept
+  six-input groups: oa_y = fl & m2_res | fl & m2_word & m2_wm | fs1 & m1_res, and ob_y = the immediate, LR and CTR.
+  Then ot_y = oa_y | ob_y | ot_yw (| the amount, bits 0-4).
+- Levels: m2_word -> oa_y -> ot_y -> nx_yb is three (four before). x's and s's choices keep m2_val; they are three
+  levels already.
+- Expected: about +0.3 ns on m2_word / m2_wm -> op_y*, which gives +0.37 to +0.57 at 140 on seed 1.
+- Checked by an assertion against the AND-OR. Planted YGR (the load word's gate left out).
+
+**3. The hit into the hold: built (zero-cycle).**
+- Cycle: M2. The page-valid, the compare's halves, the predicted way's halves, the uop's flags and M2's qualifiers are
+  registers. The cycle is shared with the state's next value (sh_n), which still takes m2_bad and m2_miss.
+- Form: hit == 0 is !pv or no way with both halves. Two kept LUTs give hn01 / hn23; the uop's own terms are one kept
+  LUT each (ux = ist | stl | (!ldp & nw); lx = ldp & !(oka & okb)). m2_bl = ux | !pv | lx | (!ldp & hn01 & hn23) is
+  one LUT of six.
+- Each hold copy's D is one kept LUT with the reset inside: rst | (rn_p & !(qu & bl)) | rn_q. Here rn_p = S_RUN, no
+  eviction, no divide wait; rn_q = the slow part when not in S_RUN. Both come from registers, off the lookup's path.
+- Levels: m2_hw -> hn01 -> m2_bl -> run_*'s D is three (seven cells before). m2_chk -> m2_qu -> run_*'s D is two.
+- Expected: +0.5 ns or more on the family.
+- Checked by an assertion of m2_bl against its terms and one of each copy's D against the hold's next value.
+  Planted HTB (the page-valid left out); RNC and HBK kept in the new form (the eviction left out of one copy).
+
+## 138. v64's take-back of keeps and copies, measured
+
+`tools/keepchk.tcl` reads, from the kept databases, the worst setup slack through each kept net and from / to each
+dont_merge copy. It covers both slow corners on seven relaxed fits: probeZ62n s1 and probeZ61r s1-3 (at 140), and
+probeZ62r s1-3 (at 6.25, read at 140 by +0.893). I took back each keep or copy whose worst over the 14 readings is
+above +0.5 ns at 140:
+
+| keep / copy | worst at 140 | taken back |
+|---|---|---|
+| bt_g | +1.061 | keep removed |
+| ca_alt | +1.993 | keep removed |
+| ca_fw | +0.995 | keep removed |
+| crl_we | +1.509 | keep removed |
+| x_ovg | +0.779 | keep removed |
+| cw_gok | +0.528 (8 readings, v62's fits) | keep removed |
+| ex_clzq | +1.319 | dont_merge removed |
+
+Kept, with what they measure:
+- issue_dk +0.10, ra_k -0.07, rb_k +0.05, rs_k +0.59. The address keeps stop Quartus taking the head into the MLABs'
+  address registers, so they stay whatever their slack.
+- The copies: hr_a -0.23, hr_b +0.05, hr_s +0.27, run_a -0.22, run_c +0.27, run_d +0.09, run_e -0.24, run_ah -0.45,
+  op_xb / op_yb / op_xa / op_ya -0.32 / -0.48 / -0.15 / -0.53, ex_kq +0.09, m2_wm +0.07, tgw_q +0.49.
+- run_b +0.92, run_q4 +0.62, run_m4 +0.87 and run_wr +0.73 are over +0.5 themselves. But taking one back moves its
+  loads onto run_a / run_d / run_e, which are at -0.24 to +0.09, so I left them.
+- About half the keeps gave no reading, because their nets are renamed in the netlist (ft_inc / fr_inc / pc_inc on
+  carry chains, bt_g0-2, pc_ok, hl0-3, wb_rdk, x_pre, k_xl-k_yh, crv_o, m2_oth, dq4_*, wb_sl). They are left
+  as they are. wb_rdk is a hold fix and stays in any case.
+
+ALM: v62 with only these take-backs maps to 5,401 ALM, 7,304 ALUTs and 6,146 registers, against v62's 5,388 / 7,305 /
+6,151. That is no measurable change: the map's estimate moves by more than that between two compiles of the same idea.
+The keeps that remain are on paths at or under +0.5 ns. The review's estimate of 60-120 ALM is not there in these
+seven.
+
+## 139. v64 benched, mapped and fitted at 140 (three seeds), and v62 at 140 like for like (seed 1)
+
+G1:
+- tb59 52/52, tb59k 52/52, BTB 12, real 12, hin 12, tb59k real 16, D- and I-eviction 16 each.
+- Every run's cycles are equal to v62's, and the latency loops are equal.
+- Planted faults: YGR 10/16, HTB 16/16, RNC 12/16, HBK 12/16 (RNC and HBK in the new form), all caught first by an
+  assertion. With the assertions silenced the model catches YGR 6/8 and HTB 6/8.
+- The take-backs change no logic and have no planted fault.
+
+G4: map 5,383 ALM, 7,245 ALUTs, 6,146 registers (v62 5,388 / 7,305 / 6,151). The projection is about 11,695 of 13,328:
+about 1,633 free, about 433 spare.
+
+G3, the relaxed rest with CPU paths fitted and read at 140, probeZ62n's SDC (`wt/pZ64`, `wt/pZ62t`; KEEPDB):
+
+| fit | slow 100 setup / failing | slow -40 setup / failing | hold, worst | under +0.25 at slow 100: endpoints, families, ns short |
+|---|---|---|---|---|
+| v62 s1 (probeZ62t) | -0.572 / 3 | -0.231 / 2 | +0.044 (fast -40) | 47, 6, -3.5 |
+| v64 s1 | -0.944 / 98 | -0.849 / 58 | +0.139 | 180, 69, -52.3 |
+| v64 s2 | -0.669 / 5 | -0.520 / 9 | +0.130 | 39, 18, -6.1 |
+| v64 s3 | -0.549 / 40 | -0.736 / 36 | +0.115 | 132, 54, -25.7 |
+
+- v64 fails G3 on every seed, short of +0.25 by 0.77-1.19 ns.
+- v62 at 140 on seed 1 also fails, by 0.82 ns, on one family: wb_v -> the D-cache's data RAM input, two levels with
+  5.6 ns of routing. Its hold at fast -40 is +0.044, under the +0.05 bar.
+- The targeted families did move, seed 1, v62 -> v64 like for like:
+  - M2's word -> y: +0.58 -> +1.00.
+  - The hit into the hold: +1.02 -> off the list.
+  - The shadow (not built): +0.57 -> +0.22.
+- The worst in v64 are families no version has targeted, or that earlier forms made, and they differ by seed:
+  - s1: ix_busy -> fr_go -> im_ra -> the I-side MRU MLAB -> imu_q (-0.94: v62's early MRU read); ix_busy -> il_pg;
+    f2_h7 -> f2_fill -> fl_dly; fs_y -> oa_y -> ot_y (-0.51: the new group's select); hp -> hz_q;
+    wb_ea -> fb_sel; h.ylr -> op_y.
+  - s2: wb_v -> pf_v / pf_pr / pf_pa (the prefill); f2_w -> d.g_add; op_xa -> lk_pw.
+  - s3: wb.sz -> wb_dq4; m2_v -> h_pq; hr_a -> op_x (the shadow); the I-RAM -> f2_k; bm_r -> fw_d; op_xb -> ca_q;
+    h.imm -> op_y.
+- probeZ62n (v62 with the products zeroed, seed 1) against probeZ62t (v62, seed 1), the same SDC and method: zeroing
+  the multiply gave 17 families under +0.25 against 6, and a worst of -0.19 against -0.57. So on one seed the
+  multiply's pull does not show; the placement does.
+
+The finding: under the gate's own method, each seed fails on different families, and forms on three families moved
+those three and others appeared in their place. This is section 116's and the review's "wide and flat" tail, now
+measured at 140 like for like. v64 moved G3 on seeds 2 and 3 against v62's earlier readings (from 6.25 fits:
+-0.53 / -0.48) but not on seed 1, where the like-for-like v62 fit is better. No v65 without a decision.

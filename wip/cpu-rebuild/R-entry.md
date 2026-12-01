@@ -647,3 +647,19 @@ accesses under the page taken on trust; the board.
     from its 6.25 fit was -0.212 / -0.171, so under the relaxed method the multiply's pull is about 0.1 ns or less.
     probeZ53n's large effect came from the plain method. Without the multiply, v62 still misses the +0.25 margin by
     0.44 / 0.53 ns, on the shadow flag, the operand choice and the hit into the hold.
+- (2026-12-01) v64 on v62, with the target G3 at 140 and +0.25 ns. Of the three families short in probeZ62n, two were
+  built with zero cycles:
+  - M2's load word into y's choice: four levels to three.
+  - The hit into the hold's copies: seven cells to three.
+  The third, the TGPR shadow, was stopped. A bank swap at each TGPR change needs an interlock, because the first issue
+  comes three cycles into a four-cycle swap: at most about 0.2 % of the frame (estimate). The zero-cycle alternative
+  (the shadow read a cycle ahead) puts two levels on the issue -> head path, the one v60 broke, so it is held for a
+  decision. Keeps with more than +0.5 ns at 140 on seven relaxed fits were taken back; the ALM change is not
+  measurable.
+  - G1 passes, with cycles equal to v62.
+  - G3 at 140: -0.94 / -0.67 / -0.55 ns at slow 100 and -0.85 / -0.52 / -0.74 at slow -40, short of +0.25 on every
+    seed.
+  - v62 at 140 with the same SDC, seed 1: -0.57 / -0.23 on one family (wb_v -> the D-cache's data RAM input).
+  The targeted families moved (M2 word -> y +0.58 -> +1.00; the hit into the hold off the list), and new ones appeared
+  on every seed: the I-side MRU early read, the prefill, WB's four words, the decode. This is the tail that moves
+  with placement, now measured like for like at 140.
