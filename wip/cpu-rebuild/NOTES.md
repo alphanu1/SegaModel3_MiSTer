@@ -7,7 +7,7 @@ R172-R175, R188, R192-R196, R200, R201, R202, R204 (drafts); review140's notes, 
 
 ## Handover (kept current; last updated 2026-11-29 19:50: v49 probed (102: fails, over budget); v50 built (103))
 
-**Running state (2026-12-01, 15:35; read sections 152-162):** nothing is running. The requirements: 140 in the chip, G3
+**Running state (2026-12-01, 16:10; read sections 152-164):** nothing is running. The requirements: 140 in the chip, G3
 as of 2026-12-01 (rest relaxed, CPU paths at 140, setup >= 0 at both slow corners and hold >= +0.05 ns on at least one
 of seeds 1-3; all seeds reported); no added cycle except, if a measurement asks for it, one on the multiply and one on
 the divider (decided; not used: 158); nothing removed; the ALM line. **Base: v65** (`proto/ipipe65`, passes G1; six
@@ -23,6 +23,10 @@ tree `wt/pZ65`, databases `fits/probeZ65_s1..6`).
   `wt/dmc`'s six-stage one; presence costs the pipeline 0.4 ns alone and 0.27-0.46 in the chip; pinning the blocks
   beside the multiply does not help; the single unit's last stage does not close in the chip.
 - The first 135 MHz full-chip reading (154): the CPU within 0.15 ns, Real3D 1.8-2.3 ns short.
+- 163: the selects a cycle ahead do not fit (fs_p[4]'s LUT is full): dropped. The integer half needs about +0.9 ns in
+  hand on its best seed before the FP side goes in (v65: -0.10). 164: `proto/fpisl/ppc_fpu_sfn2.sv`, the single FP unit
+  with its last stage held in shape (miter-proved, zero cycles, +76 ALM): closes alone on three seeds, and with it the
+  FP islands are within 0.2 ns of 140 in the chip (tree `wt/pZ65fr`).
 - Instruments: `PATHS=1 tools/alone.sh VER SEED` (`TAG=`, `XSDC=`, `XSDCF=`, `XFILES=`, `XQSF=`; never edit it while
   instances wait), `tools/asum.py`, `tools/fpsplit.py`, `tools/fpchip.py`, `tools/floor.py`, `tools/row.py`,
   `tools/g3.sh`, `tools/chipfail.tcl` + `tools/chipsum.py`, `MHZ=135 tools/prbm.sh`, `tools/pfitx.sh` for a unit alone.
@@ -6824,3 +6828,105 @@ Hold +0.082 or better in all six.
   seed before the FP units go in beside it**, and it has -0.10. The FP units' own last stage needs work of its own.
   Where the blocks are pinned is not a lever; keeping the FP logic away from the integer pipeline's operand side is
   what the free fit does and what a design should not undo by hanging the FP operands' selects on EX's.
+
+## 163. The selects a cycle ahead: the LUT is full, dropped; what the integer half needs in hand (desk, 2026-12-01)
+
+**The input count.** From v65's kept post-fit netlist (`fits/a65_s3_kept/simulation/modelsim/p.vo`, written by
+quartus_eda): the LUT at the D input of each forward-select register and the inputs it uses.
+
+| register | inputs used of the LUT at its D |
+|---|---|
+| fs_x[0..3], fs_y[0..3], fs_s[0..3] (EX's result, M1, M2, WB) | 5 each |
+| fs_x[4], fs_y[4] (the register file is the source) | **6** |
+| fs_s[4] | **7** |
+
+- The selects for WB, M2, M1 and EX are one-hot registers already; the "others" need no decode for them, which is why
+  v72 could make its group from registers. What "a cycle ahead" would add is the shadow's part alone: for each port,
+  "the file is the source, and the head's register is a TGPR shadow, and it is shadow k", four bits, and "the file's
+  MLAB word" as the fifth. Every one of them starts from fs_p[4]'s logic and needs the new head's shadow flag and two
+  number bits beside it: three inputs more.
+- **fs_p[4]'s LUT is full** (six inputs for x and y, seven for s). The decode does not fit; it is a LUT more and a hop
+  on the path into the selects, which section 160 priced: 1.4 ns on paths that have +0.01 to +1.04, under zero on all
+  nine kept fits. The head's own side is no better: the shadow flag and the number are loaded through the head's coded
+  choice (run_ah -> issue_dk -> the code -> hn_r* -> hr_*, at -0.82 to +1.39).
+- **Dropped.** With v66 and v72 that closes the zero-cycle forms on the operand "others": fewer levels in the cycle
+  itself do not help (the hop is the cost), and the decode cannot be moved ahead without a level on a family that has
+  no level to give.
+
+**What the integer half needs in hand on its best seed for the finished CPU to reach the gate** (setup >= 0 on at
+least one of seeds 1-3, at 140, rest relaxed). A desk sum of measured items; the last line is an estimate by a slope.
+
+| item | what is measured | cost on the best seed |
+|---|---|---|
+| the FP units' presence (the double unit's 12-clock form, the eight-stage single unit; 3,350 ALM, five DSP blocks), attached to nothing | chip, v65's best seed: -0.103 -> -0.560 (unpinned; section 162). Mean of three seeds 0.27; alone, six seeds, 0.43 in the mean | **0.45 ns** |
+| the FP issue, the FP register file's count, FPSCR and the load / store path (about 1,330 ALM by section 84's estimate), groups D (187) and F (358): about 1,900 ALM that are attached to RR / EX / WB | not built. By what attached logic has cost: the multiply and the divider, 330 ALM with three DSP blocks, cost 0.28 on the best seed (+0.181 -> -0.103) and 0.47 in the mean; the history of sections 23-62 is 0.35-0.40 ns a 1,000 ALM (section 142); the FP islands unattached 0.14 a 1,000 | 1,900 ALM at 0.14 to 0.40 a 1,000: **0.27 to 0.75 ns** |
+| the gate itself | >= 0 | 0 |
+| **in hand needed on the best seed, before the FP side goes in** | | **about +0.9 ns (+0.7 to +1.2)** |
+| v65 today, best of six seeds | -0.103 | **short by about 1.0 ns (0.8 to 1.3)** |
+
+- For scale: v48, the smallest complete-pipeline version on file, has +0.26 on its best seed; the pruned variant +0.18.
+  Nothing this pipeline has been at any size is at +0.9.
+- Not in the sum, because they are the FP side's own closure and not the integer half's margin: the single unit's
+  last stage (section 164), the double unit's own paths in the chip (-0.6 to -1.0 at the islands' worst where it was
+  the double unit), and whatever the FP issue's own selects cost once drawn. They have to close too.
+- What would lower the number: an FP side that the fitter can keep away from the integer operand network (the free
+  fits do that; the cost above is what remains even then), and fewer ALM in groups D / F and the issue than the
+  estimates.
+
+## 164. The single FP unit's last stage held in its drawn shape (sfn2): closes alone on three seeds and as an island (2026-12-01)
+
+**What was wrong.** S7 of R202's ppc_fpu_sfn is written so that the rounding carry (c1) chooses between two finished
+results at the end. In the chip fits it was not built that way: the worst path of probeZ65fq seed 1 runs r6_q.z -> c1 in
+four LUTs -> the overflow flag -> the class -> the result's priority -> o_res, **ten LUTs** (`fits/probeZ65fq_s1/paths.txt`).
+Synthesis had folded the carry into the overflow and class logic of both sides and through the result's priority
+choice. The stage is not too deep as designed; it was restructured.
+
+**The form** (`proto/fpisl/ppc_fpu_sfn2.sv`, module ppc_fpu_sfn2: R202's file with S7's end changed; nothing else):
+- the cycle: S7, R6's registers into the output register (in the harness its own output register; in the core the
+  double unit's output register). It shares the cycle with the rounding add (z & keep + one under inc7), the exponent
+  candidates' choice and the special / zero / overflow priority of each side: those are as they were.
+- "every kept bit is one" as a kept tree of three levels ending in the carry: ok7 in threes (eight LUTs), in fours
+  (two), then c1 = inc7 & both & !d25.
+- each side k finished and kept: its result (rk), its FPRF (fk, from its class and its own sign bit), its overflow flag,
+  FR and FI (with the invalid override inside).
+- then one 2:1 by c1 for the result, FPRF, OX, FR and FI.
+- levels: R6 -> the tree -> c1 -> the 2:1: four LUTs on the carry's side; the add's side as before with the 2:1 last.
+- no register added, no cycle; +76 ALM alone (1,124 against 1,048: the two sides' flags are no longer shared).
+
+**The proof** (`proto/fpisl/tb_sfn2`: a miter, ppc_fpu_sfn as delivered and ppc_fpu_sfn2 on the same inputs, valid, tag,
+result and every flag compared every clock; operands drawn as single values of every kind: normal, the denormal range,
+near overflow, near the tiny boundary, zero, infinity, NaN, all-zeros / all-ones fractions, near-cancelling against the
+last operand; every op code, every rounding mode, the enables a quarter of the time): four seeds x 3,000,000 clocks,
+10,500,716 results compared, **0 mismatches**. Planted (SFN2_BREAK: the lowest three kept bits left out of the carry's
+tree): stopped at once by the unit's own check of c1 against the add's top bit. The unit's FPU-bench verdict (MPFR)
+carries by the miter, as R202's did.
+
+**Alone at 140** (`proto/fits/sfn2_140_s1..3`, tools/pfitx.sh; setup slow 100 / slow -40):
+
+| | seed 1 | seed 2 | seed 3 |
+|---|---|---|---|
+| ppc_fpu_sfn (delivered) | +0.828 / +0.521 | -0.002 / -0.563 | +0.909 / +0.656 |
+| **ppc_fpu_sfn2** | +0.739 / +0.662 | **+0.641 / +0.497** | +0.460 / +0.476 |
+
+All three seeds close with +0.46 or better; the seed that missed by 0.56 has +0.50.
+
+**As an island in the chip** (`wt/pZ65fr` = `wt/pZ65fq` with sfn2; unpinned; seeds 1-3; slow 100; `tools/fpchip.py`):
+
+| | seed 1 | seed 2 | seed 3 |
+|---|---|---|---|
+| the single unit's last stage (R6 -> out), delivered | -1.57 (10 LUTs) | -0.81 (9) | -0.74 (9) |
+| **the same, sfn2** | **-0.15 (7)** | **+0.58 (6)** | **+0.47 (7)** |
+| the islands' own worst, delivered | -1.570 | -0.813 | -0.739 |
+| the islands' own worst, sfn2 | -0.183 (the single unit's S6) | +0.102 | -0.005 (the folded output bit) |
+| the double unit's own worst, sfn2's fits | -0.10 | +0.51 | -0.01 |
+| the integer pipeline's own worst, delivered / sfn2 | -0.560 / -0.510 | -0.679 / -0.821 | -1.053 / -0.836 |
+| the whole prototype, slow 100 / -40, sfn2 | -0.510 / -0.522 | -0.821 / -0.650 | -0.836 / -0.902 |
+
+Hold +0.120 or better.
+
+- The last stage gains 1.2 to 1.4 ns in the chip and is no longer the FP side's worst path: with it, **the two FP
+  units as islands are within 0.2 ns of 140 in the chip on all three seeds and close on one** (+0.10). What is left
+  on the single unit is S6 (R5 -> R6, six LUTs: the tiny test into the rounding place's masks, -0.18 on one seed).
+- The integer pipeline beside them is unchanged, as it should be: -0.51 / -0.82 / -0.84.
+- sfn2 is the single unit to take into the FP issue. It costs 76 ALM against the delivered unit; the FP group's line
+  (6,054, section 84) has the single unit at 820 against today's 1,205, so the group stays under.
