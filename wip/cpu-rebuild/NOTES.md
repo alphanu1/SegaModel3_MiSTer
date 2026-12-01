@@ -6652,3 +6652,77 @@ assertions against v65's AND-OR and three planted faults, WMW, OSH and YGR, are 
      the others' AND-ORs beside them): the measurement would be the routing a hop for these nets against the chip's
      average on a kept database, and one alone fit with the operand groups cut from seven to four (op_xa / op_ya / op_xm
      / op_ym served by their neighbours) to see what the copies themselves cost in congestion.
+
+## 160. Desk work beside the fits: the routing a hop by network; the selects a cycle ahead, priced (2026-12-01)
+
+**The routing a hop** (routing divided by levels + 1, every prototype path under +1.5 ns at slow 100 C, three chip seeds
+pooled a version; from the kept fits' `probe_worst.txt`). The lists hold only paths near the clock, so these are the
+hops of paths that matter, not the chip's average over everything.
+
+| network | v48: paths, levels, ns a hop | 64nd | v65 |
+|---|---|---|---|
+| the others / the file into the operand registers | 577, 3.25, **0.95** | 563, 3.36, **0.92** | 756, 3.37, **0.97** |
+| EX's loop into the operand registers | 11, 2.55, 1.07 | 55, 2.91, 0.98 | 38, 2.53, 1.08 |
+| from the operand registers (compare, rotate, lookup, M1) | 220, 3.25, 1.01 | 276, 2.92, 1.06 | 606, 1.92, 1.19 |
+| the head and the issue tracking | 440, 3.79, 0.80 | 452, 3.52, 0.78 | 734, 3.34, 0.92 |
+| the front end | 517, 4.44, 0.69 | 217, 5.12, 0.61 | 514, 4.70, 0.71 |
+| to or from a block RAM | 732, 2.24, 1.23 | 962, 2.32, 1.16 | 1,188, 2.23, 1.20 |
+| everything else in the prototype | 3,442, 3.27, 0.96 | 2,743, 3.24, 0.97 | 5,710, 2.98, 1.10 |
+| **all** | 5,939, 3.28, **0.96** | 5,268, 3.17, **0.97** | 9,546, 2.97, **1.07** |
+
+- **A hop into the operand registers costs what a hop costs anywhere in the prototype**: 0.92-0.97 ns against 0.96-1.07
+  overall. The operand network is not a congested corner; section 159's second question ("why a hop there costs a
+  nanosecond") has the answer "because every hop of a near-critical path in this design does". The front end's deep
+  paths have short hops (0.6-0.7: decode logic packed together); the RAM paths the longest (1.2).
+- With the units (v65) the whole prototype's hop goes from 0.96-0.97 to 1.07 and the count of paths under +1.5 from
+  5,300-5,900 to 9,500. That is the presence cost of sections 146-150 in one figure: **0.10 ns more on every hop**, not
+  a few bad paths.
+- A path in this design has about 6.4 ns after the register's and the clock's share (section 141). At 0.96 ns a hop
+  and 0.45 ns a LUT that is three LUTs with four hops at +0.2, and two at +1.6; at 1.07 a hop three LUTs are at -0.2.
+  That is the whole of the difference between v48 passing and v65 not.
+- The six alone seeds with the operand groups cut from nine registers to five (x, xb, y, yb, s; `proto/ipipe65g4`) are
+  queued behind the chip's seeds 4-6; by the table I expect nothing from them.
+
+**The selects decoded a cycle ahead, priced** (section 159's first item; no RTL). The form: the "others" of each
+port as one LUT of registers, by a one-hot word made where fs_* are made (about nine bits a port for five now: WB, M2's
+register, M2's load word, M1's value, the four shadows, y's immediate / LR / CTR). It needs, in the issue tracking's
+cycle, the decode of the new head's two low register bits and its shadow flag joined to the select's "the file is the
+source" bit: one LUT more after fs_*'s present logic unless it fits a LUT that is there.
+
+Paths into fs_* / fsg_* today (slow 100; worst, its levels, endpoints under +0.5 / under +1.0, of about 20 listed):
+
+| fit | worst into fs_* | under +0.5 / +1.0 | worst into ht_* / hr_* (the head's load) |
+|---|---|---|---|
+| v48 s1 / s2 / s3 | +1.04 (6) / +0.01 (5) / +0.64 (6) | 0 / 0; 9 / 17; 0 / 3 | +1.39 / +0.23 / +0.38 |
+| 64nd s1 / s2 / s3 | +0.66 (5) / +0.33 (4) / +0.65 (3) | 0 / 10; 2 / 13; 0 / 9 | +0.77 / +0.54 / +0.79 |
+| v65 s1 / s2 / s3 | +0.44 (4) / +0.19 (4) / +0.20 (4) | 1 / 5; 2 / 13; 5 / 8 | +0.62 / -0.82 / -0.32 |
+
+- A LUT and its hop are 0.45 + 0.95 = 1.4 ns. **Taken from these paths it puts the worst path into the selects under
+  zero on all nine fits** (+1.04 becomes -0.36 on the best, +0.01 becomes -1.39 on the worst), with 3 to 17 select
+  endpoints a fit failing. What it gives in exchange is the same 1.4 ns on the operand paths, which are at -0.3 to
+  +0.4 on these fits.
+- So as a straight move of one level it trades a failing family for a failing family. It is only worth building if
+  the decode costs no level: that is the case exactly where fs_*'s last LUT has inputs to spare. fs_p[4]'s last LUT
+  takes the slot's "uses a register" bit, the producer's distance test and the issue code; I have not counted its
+  inputs per bit in the netlist, and that count, on a kept database, is the one thing to read before this is either
+  dropped or drawn.
+
+## 161. v65 in the chip on six seeds: none closes; the best is still seed 1 at -0.10 (2026-12-01)
+
+Under the gate of 2026-12-01 a build is taken from a seed that closes, so seeds 4-6 of `wt/pZ65` were fitted beside
+the first three (rest relaxed, 6.667 bar, signed off at 140; databases kept):
+
+| seed | setup slow 100 / -40 (failing) | 100th / 300th worst | hold slow 100 / slow -40 / fast 100 / fast -40 | ALM |
+|---|---|---|---|---|
+| 1 | -0.103 (8) / -0.020 (1) | +0.191 / +0.536 | worst +0.111 | 5,191 |
+| 2 | -0.825 (118) / -0.821 (64) | -0.041 / +0.257 | worst +0.118 | 5,221 |
+| 3 | -0.558 (22) / -0.327 (12) | +0.310 / +0.489 | worst +0.123 | 5,196 |
+| 4 | -0.195 (8) / -0.161 (8) | +0.323 / +0.555 | +0.275 / +0.254 / +0.146 / +0.091 | 5,201 |
+| 5 | -0.306 (10) / **+0.030 (0)** | +0.498 / +0.737 | +0.336 / +0.267 / +0.178 / +0.126 | 5,209 |
+| 6 | -0.528 (75) / -0.564 (31) | +0.035 / +0.381 | +0.212 / +0.105 / +0.093 / **-0.007** | 5,199 |
+
+- **No seed of six closes.** Worst slow corner by seed: -0.10, -0.83, -0.56, -0.20, -0.31, -0.56; mean -0.43, the best
+  -0.10. Seed 5 closes slow -40 (+0.03) and misses slow 100 by 0.31 on ten endpoints (qn -> il_pg, five levels with
+  5.2 ns of routing; ht_a / hr_a -> op_x; run_e -> a data RAM). Seed 6 also misses hold by 0.007 at fast -40.
+- Six seeds put v65's distance from the gate at 0.10 to 0.31 ns on its three best seeds. More seeds of the same RTL
+  are a lottery with about one seed in three within 0.2 ns; they are not a way to the gate by themselves.
