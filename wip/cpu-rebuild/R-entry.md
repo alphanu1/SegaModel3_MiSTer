@@ -692,3 +692,20 @@ accesses under the page taken on trust; the board.
 - (2026-12-01) the first 135 MHz reading, the whole chip with nothing relaxed (v65's probe tree, the VCO at 810 MHz):
   the prototype's own paths -0.13 / +0.05 / -0.14 at the worst slow corner, hold met; the chip's system clock -1.8 to
   -2.3 ns on 1,800-2,300 endpoints, two thirds of them the rasteriser and the geometry engine (NOTES 154).
+- (2026-12-01) forms on the integer half measured and not carried: the cycle form on the multiply and the divider
+  (v71m: the unit's own paths clear, the pipeline unchanged; the allowed cycle is not spent), the operands' "others" by
+  rule (v72), the operand registers cut to five, pins of the multiply's blocks; the selects a cycle ahead do not fit
+  the LUT that would take them (NOTES 158-163). v65 on six chip seeds at 140: -0.10 to -0.83, none closes (161).
+  - The FP units as islands beside v65 (the double unit's 12-clock form, R202's eight-stage single unit): presence
+    costs the integer half 0.4 ns alone and 0.27-0.46 in the chip; pinning their blocks beside the multiply does not
+    help (162). The single unit's last stage, restructured by synthesis into ten LUTs, held in its drawn shape
+    (ppc_fpu_sfn2, miter-proved, zero cycles, +76 ALM): closes alone on three seeds; the FP islands within 0.2 ns of
+    140 in the chip (164).
+  - A re-staged pipeline priced on the traces: every stage at two LUTs costs +9.6 % / +13.3 % of the busy frame over
+    v65 and buys +0.5 to +0.7 ns; its ledger against today's core at 140 is 6.2-7.1 % / 13.5-14.4 % short with every
+    priced gain, while the same gains leave v65's design ahead on Daytona 2 and level on Sega Rally 2 (165-166).
+- (2026-12-01) decided: **the re-stage is dropped; the goal is a closed 135 MHz core** (one system clock, 7.407 ns) on
+  the current design, base v65. G3: rest relaxed, CPU paths at 135, setup >= 0 at both slow corners and hold >= +0.05
+  ns on at least one of seeds 1-3, all three reported; the full chip at 135 reported when cheap. The 140 bar is
+  retired. Order: the single FP unit's +3.96 % / +3.73 % taken back at zero cycles against today's FP timing; v65
+  with the FP islands at 135; then the FP issue (with the FP store slot), group D, group F, each closing at 135.

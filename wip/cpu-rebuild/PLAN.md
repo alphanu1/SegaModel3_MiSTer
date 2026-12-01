@@ -20,7 +20,7 @@ today's.
 |---|---|---|
 | G1 bench | tb (52 runs), tbk (52), real mode 12, wrong BTB 12, D/I eviction 16 each, latency loops; planted fault per change >= 8 of 16 | all pass; cycle counts equal to the previous version except where a decision says otherwise |
 | G2 alone | the CPU fitted on its own (section 32 flow), constraint 6.25 ns, seeds 1-3 | recorded only, not a pass (2026-11-30); reference v48 alone 144.2 / 144.8 / 146.0 MHz worst corner. Old bar, carried over: >= 157 MHz at every corner on every seed |
-| G3 in chip | the probe in the chip, paths with both ends outside the CPU relaxed (probe SDC only), CPU paths fitted and read at 140 | **the pass** (2026-12-01): setup >= 0 at slow 100 and slow -40, hold >= +0.05 ns, on at least one of seeds 1-3; all three reported. Retired (2026-11-30 to 2026-12-01): setup >= +0.25 ns at both slow corners, hold >= +0.05 ns, on seeds 1-3: never met by any version, v48 included (NOTES 152). Old bars, carried over: setup and hold closed at every corner (first form); 157 MHz with the fit at 6.25 ns (sections 129-130) |
+| G3 in chip | the probe in the chip, paths with both ends outside the CPU relaxed (probe SDC only), CPU paths fitted (6.667 ns bar) and read at 135 (7.407 ns) | **the pass** (2026-12-01, evening): at 135, setup >= 0 at slow 100 and slow -40, hold >= +0.05 ns, on at least one of seeds 1-3; all three reported. Retired the same day: the same at 140 (NOTES 165-166). Retired (2026-11-30 to 2026-12-01): setup >= +0.25 ns at both slow corners, hold >= +0.05 ns, on seeds 1-3: never met by any version, v48 included (NOTES 152). Old bars, carried over: setup and hold closed at every corner (first form); 157 MHz with the fit at 6.25 ns (sections 129-130) |
 | G4 area | Quartus 17 map, ROTF 0 | each group at or under today's; the total recorded |
 
 ## Order
@@ -48,6 +48,19 @@ today's.
   Designed as a whole on paper first (the cycle, what shares it, levels, routing), then six alone seeds, then the chip.
   Order: v71's measurement first; the operand work on v71 if it is carried, else on v65; the FP presence test (pinned
   and unpinned) after it.
+
+## Decided 2026-12-01 (evening): the goal is a closed 135 MHz core
+- The re-stage is dropped (NOTES 165-166: +9.6 % / +13.3 % of the busy frame over v65 for less margin than the finished
+  CPU needs; its ledger against today's core is 6-14 % short).
+- **The goal is a closed 135 MHz core: one system clock, 7.407 ns, on the current design, base v65.**
+- **G3 from here:** in the chip, rest relaxed, CPU paths at 135, setup at least 0 at both slow corners and hold at
+  least +0.05 ns, on at least one of seeds 1-3; all three reported. The full-chip-at-135 reading (nothing relaxed) is
+  reported whenever it is cheap. **The 140 bar is retired** (every form of it), for sections 165-166's reason.
+- Order: (1) the eight-stage single FP unit's +3.96 % / +3.73 % taken back with zero cycles against today's FP
+  timing (the early forward, or the form that returns today's FP latency), proved with the RTL run; (2) v65 with the
+  FP units as islands (the reshaped single unit, sfn2) at 135 in the chip, seeds 1-3: the integer half's margin with
+  the FP side present; (3) the FP issue, group D, group F, lean and off the operand side, each closing at 135 under
+  the gate before the next goes on; the FP store slot goes in with the FP issue.
 
 ## What moves on without asking (decided 2026-11-30)
 - A version that passes G1-G4 moves on to the next step without waiting.

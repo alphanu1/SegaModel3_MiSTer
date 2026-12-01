@@ -2,7 +2,7 @@
 // Q0 = 1 and PL = 1, the core's SFQ0 / SFPL) alone as an island, every input from a register and every output into one
 module sfn2_top
   import ppc_fpu_pkg::*;
-(
+#(parameter bit Q0 = 1'b1) (      // Q0 = 0: the seven-stage form (LS 7)
   input  logic        clk, rst,
   input  logic        i_v,
   input  logic [3:0]  i_op,
@@ -17,7 +17,7 @@ module sfn2_top
   logic r_rst, r_v; logic [3:0] r_op; logic [7:0] r_ctl; logic [4:0] r_tag; logic [63:0] ra, rb, rc;
   always_ff @(posedge clk) begin r_rst <= rst; r_v <= i_v; r_op <= i_op; r_ctl <= i_ctl; r_tag <= i_tag; ra <= i_a; rb <= i_b; rc <= i_c; end
   logic ov; logic [4:0] ot; logic [63:0] ores; fpu_flags_t ofl;
-  ppc_fpu_sfn2 #(.TAGW(5), .Q0(1'b1), .PL(1)) u (
+  ppc_fpu_sfn2 #(.TAGW(5), .Q0(Q0), .PL(1)) u (
     .clk, .rst(r_rst), .in_valid(r_v), .in_op(fma_op_t'(r_op)), .in_ctl(r_ctl), .in_a(ra), .in_b(rb), .in_c(rc), .in_tag(r_tag),
     .o_valid(ov), .o_tag(ot), .o_res(ores), .o_flags(ofl));
   always_ff @(posedge clk) begin o_v <= ov; o_tag <= ot; o_res <= ores; o_fl <= 32'(ofl); end

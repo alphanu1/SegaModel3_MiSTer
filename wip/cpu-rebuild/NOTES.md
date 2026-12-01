@@ -7132,3 +7132,23 @@ Five working days if each split's proof passes first time, on the evidence of v6
 against the evidence of v51-v64 (a version a day for fourteen days without closing). Each day's six seeds say whether
 the next split is worth its day; by section 165's count the first (+3.3 % / +5.1 %) is the only one whose gain in
 slack I can argue for from the measurements, and it does not reach +0.9 by itself.
+
+## 167. Decided: the re-stage dropped; the goal is a closed 135 MHz core (2026-12-01, evening)
+
+(2026-12-01) decided:
+- The re-stage is dropped (sections 165-166).
+- **The goal is a closed 135 MHz core: one system clock, 7.407 ns, on the current design, base v65.**
+- **G3**: in the chip, rest relaxed, CPU paths at 135, setup at least 0 at both slow corners and hold at least +0.05 ns,
+  on at least one of seeds 1-3; all three reported. The full chip at 135 with nothing relaxed is reported whenever it
+  is cheap. The 140 bar is retired in every form, for sections 165-166's reason: at one 140 MHz clock the integer
+  half is 0.10 ns short on its best seed with nothing beside it and needs about 0.9 more for the FP side and groups D
+  and F, and the only route measured to that margin costs 6-14 % of the frame against today's core.
+- The order: (1) the eight-stage single FP unit's +3.96 % / +3.73 % (R204's RTL run: LS 8 with no early forward) taken
+  back with zero cycles against today's FP timing, proved with the RTL run; (2) v65 with the FP units as islands
+  (sfn2) at 135 in the chip on seeds 1-3; (3) the FP issue, then group D, then group F, lean and off the operand side,
+  each closing at 135 under the gate before the next goes on, the FP store slot with the FP issue.
+
+Where the fits on file already stand against 135 (v65's own paths; the difference of the two periods is 0.265 ns):
+the full chip at 135 with nothing relaxed read -0.13 / +0.05 / -0.14 at the worst slow corner (section 154); the
+relaxed-rest fits at 140 read -0.10 / -0.83 / -0.56 / -0.20 / -0.31 / -0.56, which at 135 would be +0.16 on seed 1 if the
+fit were the same. The fits at 135 themselves are step 2.
