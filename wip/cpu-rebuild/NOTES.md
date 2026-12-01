@@ -7,23 +7,26 @@ R172-R175, R188, R192-R196, R200, R201, R202, R204 (drafts); review140's notes, 
 
 ## Handover (kept current; last updated 2026-11-29 19:50: v49 probed (102: fails, over budget); v50 built (103))
 
-**Running state (2026-12-01, 07:00; read sections 143-147, 147's end first):** nothing is running. The requirements
-are fixed (140 in the chip under G3, no added cycle, nothing removed, the ALM line). **Base: v65** (`proto/ipipe65`,
-passes G1, fails G3: -0.10 / -0.83 / -0.56 on seeds 1-3; tree `wt/pZ65`, databases `fits/probeZ65_s1..3` kept).
-- 143-145: the fitter-only bar (kept in the probe SDC at 6.667 ns; correct, no gain by itself), the placement pinned,
-  six settings, the best fit's RAM sites: none moves the gate out of the seeds' spread (-0.10 to -0.95).
-- 146: alone, v64 without the multiply and the divider reads 146-152 MHz (+0.29 to +0.57 at 140 on three seeds);
-  with them 132-139. The loss came in at v49-v54.
-- 147: v65 gives the two units operand registers of their own (139.4 mean alone against 134.8; nothing in the chip).
-  v66 (the operands' "others" in three levels) is worse and not carried. Detaching one side of a unit at a time
-  shows nothing; both as islands 141.4.
-- The instrument: `tools/alone.sh VER SEED` (8 minutes; `KEEPDB=1` keeps the database for `tools/aworst.tcl`), three
-  jobs at a time; one fit's standard deviation is about 4 MHz, so judge a form on six seeds' mean and take it to the
-  chip only at +5 MHz. In the chip: `KEEPDB=1 systemd-run --user --scope -q -p MemoryMax=7G tools/prb.sh TREE NAME
-  SEED 20` (21 minutes), `tools/row.py FIT...`, `tools/g3.sh FIT`.
-- Next (147's list): 65x and 64nd with databases kept, six seeds, path lists side by side; then the form that
-  follows from where the cost is. Measurement variants (`proto/ipipe64n / 64d / 64nd / 65n / 65d / 65mi / 65mo / 65di /
-  65do / 65x`) are not versions and were never benched.
+**Running state (2026-12-01, 11:00; read sections 146-149, 149's end first):** nothing is running. The requirements
+are fixed (140 in the chip under G3, no added cycle, nothing removed, the ALM line). **Base: v65** (`proto/ipipe65`:
+passes G1 with its planted fault also caught by the model alone; fails G3 at -0.10 / -0.83 / -0.56 on seeds 1-3; tree
+`wt/pZ65`, databases `fits/probeZ65_s1..3`).
+- 143-145: the fitter-only bar (kept in the probe SDC at 6.667 ns; correct, no gain), the placement pinned, six
+  settings, the best fit's RAM sites: none moves the gate out of the seeds' spread.
+- 146-148: alone on six seeds, v65 reads 137.6 MHz and the same pipeline with the multiply and the divider pruned
+  147.9 (+0.27 or better at 140 on all six). With both units in the netlist and attached to nothing the pipeline still
+  reads 138.7: it is their presence, not a coupling. As islands: the multiply costs about 8, the divider about 4; of the
+  multiply, three DSP blocks joined cost 10 and two joined cost nothing.
+- 149: the real multiply in two blocks (v68, a named `cyclonev_mac`) reads 137.1: no gain. The islands' answer did not
+  carry to the attached unit. v66, v67, v68 are not carried.
+- The instrument: `PATHS=1 tools/alone.sh VER SEED` (8 minutes; three at a time; `TAG=` and `XSDC=` for variants),
+  `tools/asum.py VER...` (six seeds, mean, sd, families under the bar split into the unit's own and the pipeline's).
+  One fit's sd is 3-5 MHz: six seeds, and the chip only at +5 MHz. A batch's end: watch the process, do not wait for a
+  notice (one was lost and the queue stood idle for an hour).
+- Next (149's list): take the attached multiply apart in place (only the high product pruned; middle and high
+  pruned), then the divider (result's way cut; operands' way cut); a form only for the part those name.
+- Measurement variants (`proto/ipipe64n / 64d / 64nd / 65n / 65d / 65mi / 65mo / 65di / 65do / 65x / 65xm / 65xd / 65xmf /
+  65xmc / 65xa / 65xp / 65xl / 65xc / 65xq / 65xw / 65na`) are not versions and were never benched.
 
 **State on 2026-12-01 (read sections 140-141 first):** base is v62 (`proto/ipipe62`); v64's forms are not carried. The floorplan measurement (probeZ62f, RAM sites pinned) did not move G3 and I stopped by the plan's rule. The per-hop analysis (`tools/hops.tcl`, `hopsum.py`, `dist.py`, `loc.tcl`, `locsum.py`, `ramloc.tcl`; kept databases probeZ62t s1, probeZ62f s1-3, probeP48r s1, probeZ62r s2) says the limit is hop count: about three LUT levels a path at 140 in this fabric. Next step, not started: count every family of four or more levels under +0.75 ns on the kept databases, with the ALM its three-level form costs, before any RTL. Nothing is running. Section 142: the tally is done (108 families under +0.25 at 140 on v62's normal fits; lists in logs/famcount_*.txt, tool tools/famcount.py); the per-family forms, their ALM and the cycle question are NOT done, and nothing was built.
 
@@ -6052,3 +6055,121 @@ Not built and not started, written here because the rule is to price what needs 
 (the DSPs' own input registers loaded from EX's operand registers, the product a cycle later, the result from WB) is
 on file at +0.037 % / +0.097 % of the busy frame (section 101). Whether it would give the 14 MHz back is not
 measured; 65n says the multiply is the larger half. It is an added cycle and stays out.
+
+## 148. Six seeds: it is the units' presence, and of the multiply it is the DSPs' registers into the sum (2026-12-01)
+
+`tools/alone.sh` now takes `PATHS=1` (writes `aworst.txt` from the database before deleting it), `XSDC=...` (more SDC
+lines) and `TAG=...` (a folder suffix). `tools/asum.py VER...` prints the six seeds, the mean and standard deviation,
+and the families under +0.25 at 140 split into the unit's own and the pipeline's. Lists: `logs/alone_six*.txt`. Every
+variant below is a measurement on v65, never benched; "island" means the unit is in the netlist, fed from dummy
+registers on extra ports and read only by dummy registers.
+
+| variant, alone at 6.25 ns | seeds 1-6 (MHz, worst slow corner) | mean | sd | families under +0.25 at 140: the unit's own / the pipeline's |
+|---|---|---|---|---|
+| v65 | 142.8 / 140.0 / 135.4 / 138.0 / 136.3 / 133.2 | 137.6 | 3.4 | 7 / 51 |
+| both units pruned (64nd) | 152.2 / 145.8 / 148.7 / 148.3 / 145.4 / 147.1 | **147.9** | 2.5 | 0 / 0 (all six seeds +0.27 or better at 140) |
+| both units islands (65x) | 141.4 / 137.2 / 145.6 / 130.3 / 146.5 / 131.3 | 138.7 | 7.0 | 0 / 31 |
+| the multiply an island, the divider pruned (65xm) | 143.1 / 140.0 / 140.3 / 137.5 / 137.2 / 139.8 | 139.6 | 2.1 | 0 / 43 |
+| the divider an island, the multiply pruned (65xd) | 140.8 / 142.2 / 147.6 / 139.5 / 148.3 / 146.3 | 144.1 | 3.8 | 0 / 5 |
+| 65xm, the island's registers free-running: nothing shared but the clock (65xmf) | 140.8 / 138.9 / 132.1 / 144.0 / 134.6 / 135.6 | 137.7 | 4.4 | 0 / 47 |
+| 65xm, the island's registers on a hold copy of their own (65xmc) | 138.9 / 142.7 / 128.1 / 140.0 / 129.3 / 135.2 | 135.7 | 6.0 | 0 / 44 |
+| 65xmf with the island's sum path a false path | identical to 65xmf, digit for digit | | | |
+| the island the three DSPs alone, no sum (65xp) | 149.7 / 147.3 / 149.2 / 144.8 / 143.2 / 147.1 | **146.9** | 2.5 | 0 / 2 |
+| the island the 64-bit three-term sum alone, from fabric registers, no DSP (65xa) | 148.5 / 141.5 / 144.5 / 146.4 / 149.6 / 147.4 | **146.3** | 2.9 | 0 / 3 |
+
+- The owed bench item: v65's planted MDC with all 83 assertions silenced fails 8 of 8 (4 seeds, ROTF 0 and 1), each at
+  the reference model's compare of a multiply's or a divide's result (`proto/ipipe65na`, `logs/sim_v65na_MDC.txt`).
+- **Step 1's answer: presence, not coupling.** With both units in the netlist and touching nothing (65x) the pipeline
+  reads v65's figure, and every family under the bar is the pipeline's own. No form on the couplings is worth
+  building; the two I had listed (the product into its own M2 register, the divider's "still running" as a hold copy)
+  are dropped unbuilt.
+- **The multiply is two thirds of it, the divider one third**: 139.6 with the multiply alone present, 144.1 with the
+  divider alone, 147.9 with neither.
+- **Of the multiply it is not the DSP blocks and not the sum's area.** The DSPs alone as an island: 146.9. The sum alone
+  as an island: 146.3. Both level with neither. The two together, the DSPs' output registers feeding the three-term
+  64-bit sum, with nothing else attached and not even the hold shared: 137.7. The hold is not it (65xmf against 65xm,
+  and the hold's path into the DSPs' enables has +3.1 ns in v65's kept fit), and the fitter's effort on that path is
+  not it (the false path changes nothing).
+- So the thing that costs the pipeline about 10 MHz alone is a structure: three DSP blocks, which sit in a fixed
+  column, with a 64-bit carry chain bound to their outputs. I do not yet know why an unconnected structure of that
+  kind costs the logic beside it; I know it does, on six seeds, by four standard errors.
+
+More islands of the multiply (each on 65xmf, the free-running island; six seeds; `logs/alone_six6.txt`, `alone_six7.txt`):
+
+| the island | DSP blocks | seeds 1-6 (MHz) | mean | sd |
+|---|---|---|---|---|
+| the low word only: xl * yl and the middle sum, a 16-bit add (65xl) | 2 | 155.4 / 147.8 / 146.1 / 138.3 / 152.7 / 148.9 | **148.2** | 5.9 |
+| the whole sum as a 3:2 level and one binary adder (65xc) | 3 | 134.2 / 139.0 / 140.8 / 138.4 / 134.1 / 140.7 | 137.9 | 3.0 |
+| the whole 33 x 33 product as one registered statement, the word chosen after the register (65xq) | 3 | 148.3 / 141.1 / 132.5 / 140.8 / 136.6 / 140.3 | 139.9 | 5.3 |
+
+- The low word alone is free. The sum's shape does not matter (65xc). Letting Quartus build the whole product inside
+  EX's cycle does not matter either (65xq: it uses three blocks and its own adders, and costs the same; its own path
+  has no endpoint under +0.6 at 140, so as a form it would have met the clock and moved the sum out of M1, but it buys
+  nothing for the pipeline). The trigger is the full product: three blocks joined by a wide sum of their registered
+  outputs.
+- Where the three blocks landed (alone fits): one column, three blocks in a row, in every fit but one (X 20, 32 or 86;
+  65xmf seed 2 had two in X 54 and one in X 86 and read 138.9 all the same). The device has four DSP columns (X 20, 32,
+  54, 86).
+- The notification for 65xq's batch did not reach me and the queue stood idle for an hour (09:13-10:20). From here a
+  batch's end is watched by a monitor on the fit's own process, not waited for.
+
+## 149. Two blocks or three: the island says two are free, the real multiply in two blocks gains nothing (2026-12-01)
+
+One more island first (on 65xmf; `logs/alone_six8.txt`):
+
+| the island | DSP blocks | seeds 1-6 (MHz) | mean | sd |
+|---|---|---|---|---|
+| the middle and high products with the wide sum, the low product left out (65xw) | 2 | 139.3 / 153.0 / 138.7 / 148.8 / 144.6 / 154.6 | **146.5** | 6.7 |
+
+So over the islands: two blocks joined by a sum, wide or narrow, cost nothing (65xl 148.2, 65xw 146.5); three blocks
+not joined cost nothing (65xp 146.9); three joined cost about 10 MHz whatever joins them (65xmf 137.7, 65xc 137.9,
+65xq 139.9). That pointed at one form: the multiply in two blocks.
+
+Why it is three today: the fit's DSP report has xl * yl and xh * yh each alone in a block in "two independent 18 x 18"
+mode, the first unsigned, the second signed. In the whole chip every block in that mode holds one multiplier (twelve of
+them): this Quartus does not pair inferred multiplies.
+
+**v67** (`proto/ipipe67`, on v65): the low product's operands given two top bits from a preserved register that is
+always zero, so that both products are signed 18 x 18. The report then shows both as the same sign kind and still three
+blocks. Seed 1 alone 133.2. Not a form; dropped.
+
+**v68** (`proto/ipipe68`, on v65): the two products as the two halves of one named block, `cyclonev_mac` in
+`m18x18_full` mode with the output register on clock 0, the low product unsigned on the a half and the high product
+signed on the b half. The parameters are the ones Quartus writes for v65's own inferred atoms (read from the post-fit
+netlist of `fits/a65_s3_kept`, `quartus_eda`: mode, `ax_width` / `ay_scan_in_width`, `signed_max` / `signed_may`,
+`output_clock`), with the b half's set the same way. The enable is the registers' own (run_c outside reset). The cycle
+is unchanged: EX into M1's registers. Verilator cannot build the primitive, so the bench still builds the two products
+as v65 wrote them; the block itself is outside G1 and would be proved by the fit's report and the board.
+- Quartus accepts it. The fit's DSP report: `u_m2`, Two Independent 18x18, AX / AY and BX / BY in use, output register
+  yes; `Add64~8`, Sum of two 18x18. **Two blocks**, on all six seeds.
+- Alone, six seeds: 135.5 / 134.2 / 133.7 / 142.0 / 133.1 / 144.2, mean **137.1**, sd 4.8 (v65: 137.6, sd 3.4). ALMs
+  5,585. Families under +0.25 at 140: one of the unit's own (op_xm -> m1_pmd, -0.05 on one seed), 44 of the pipeline's.
+- **No gain.** Not benched, not fitted in the chip, not carried. v65 stays the base.
+
+**What that means for the method.** The islands measured what an unattached structure costs the logic beside it, and
+the answer was sharp and repeatable. It did not carry to the attached multiply: with two blocks the real one reads
+what the real one with three reads. So the cost of the multiply as it stands in the pipeline is not the island's
+cost, or not only. The readings that are about the real thing are still these three, alone, at 6.25 ns:
+
+| | mean MHz | at 140 |
+|---|---|---|
+| v65, both units as they are (six seeds) | 137.6 | -0.36 to +0.14 |
+| v65 with the products zeroed (three seeds, section 147) | 144.6 | -0.03 to +0.46 |
+| v64 with both pruned (six seeds) | 147.9 | +0.27 to +0.57 |
+
+Forms tried on the two units at zero cycles, all measured: operand registers of their own (v65: +4.6 on three seeds,
++2.8 once six are counted against v64's three, nothing in the chip); the operands' "others" a level shorter (v66:
+worse); a hold copy of the unit's own (65xmc, island: nothing); the whole product inside EX's cycle (65xq, island:
+nothing); the multiply in two blocks (v68: nothing).
+
+**Not built, and what I would measure next rather than build.**
+1. The connected multiply taken apart the way the islands were, but in place: v65 with only the high product pruned
+   (mullw and mulli whole, mulhw / mulhwu / mullwo's OV wrong: a measurement), and with only the middle and high
+   pruned. If the low word alone is free in place too, the cost is the high word's hookup (the 64-bit sum beside M2's
+   register, the six OV group flags, the high word into m2_y), which is a narrower target than "the multiply".
+2. The divider in place the same way: its 64 operand flip-flops and subtract chain kept, its result's way into WB's
+   register cut, and the reverse.
+3. Only after 1 and 2 name a part: a form for that part, six seeds alone, the chip at +5 MHz.
+
+The cycle form stays where section 147 left it: on file at +0.037 % / +0.097 % of the busy frame, not measured for
+timing, not built.
