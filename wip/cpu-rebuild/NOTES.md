@@ -7,24 +7,26 @@ R172-R175, R188, R192-R196, R200, R201, R202, R204 (drafts); review140's notes, 
 
 ## Handover (kept current; last updated 2026-11-29 19:50: v49 probed (102: fails, over budget); v50 built (103))
 
-**Running state (2026-12-01, 13:40; read sections 152-158, then 156):** the requirements: 140 in the chip, G3 as of
-2026-12-01 (rest relaxed, CPU paths at 140, setup >= 0 at both slow corners and hold >= +0.05 ns on at least one of
-seeds 1-3; all three reported); no added cycle except, if a measurement asks for it, one on the multiply and one on
-the divider (decided; not used: section 158); nothing removed; the ALM line. **Base: v65** (`proto/ipipe65`, passes G1;
-chip -0.103 / -0.825 / -0.558 at the worst slow corner, 0.10 ns from the gate on its best seed; tree `wt/pZ65`).
-- Settled today: the fitter's bar, pinned placements, settings (143-145); the two units cost by presence, not coupling
-  (146-150, 157-158; forms v66-v70 and the cycle form v71m not carried); v48 and the pruned variant pass the new gate,
-  v65 does not (152, 155); the floor since v48 is the operand registers' inputs (153); the first 135 MHz full-chip
-  reading (154: the CPU within 0.15 ns, Real3D 1.8-2.3 ns short).
-- v72 (`proto/ipipe72`, section 156: the operands' "others" in three LUTs by rule) measured: mean 134.6 alone
-  against v65's 137.6; not carried (section 159). Nothing is running. Next on the operand inputs, both measurements
-  first (159's end): the selects decoded a cycle ahead, priced on the issue tracking's own paths; the cost of a hop
-  around the operand registers and of the seven operand groups themselves.
-- Queued after it: the FP presence test (`proto/ipipe65fp`, section 157: check the single unit's harness first; then
-  the pinned variant with sites from v65's kept placement, six alone seeds each, the chip on seeds 1-3).
+**Running state (2026-12-01, 15:35; read sections 152-162):** nothing is running. The requirements: 140 in the chip, G3
+as of 2026-12-01 (rest relaxed, CPU paths at 140, setup >= 0 at both slow corners and hold >= +0.05 ns on at least one
+of seeds 1-3; all seeds reported); no added cycle except, if a measurement asks for it, one on the multiply and one on
+the divider (decided; not used: 158); nothing removed; the ALM line. **Base: v65** (`proto/ipipe65`, passes G1; six
+chip seeds -0.10 / -0.83 / -0.56 / -0.20 / -0.31 / -0.56 at the worst slow corner: none closes, 0.10 short on the best;
+tree `wt/pZ65`, databases `fits/probeZ65_s1..6`).
+- Measured and not carried: v66-v70, v71m (the cycle form), v72 (the operand "others" in three levels), the operand
+  registers cut to five, pins of the multiply's blocks (147-150, 157-159, 162). The two units cost by presence: 0.10 ns
+  on every hop of the prototype (160).
+- The floor since v48 is the operand registers' inputs (153); a hop there costs what a hop costs anywhere, about 1 ns
+  (160); the selects a cycle ahead trade one failing family for another unless the decode fits a LUT with inputs to
+  spare: that input count on a kept database is the one open reading (160).
+- The FP units as islands (162): the eight-stage single unit is `area-cpu/snap/sfn/ppc_fpu_sfn.sv` (Q0 1, PL 1), not
+  `wt/dmc`'s six-stage one; presence costs the pipeline 0.4 ns alone and 0.27-0.46 in the chip; pinning the blocks
+  beside the multiply does not help; the single unit's last stage does not close in the chip.
+- The first 135 MHz full-chip reading (154): the CPU within 0.15 ns, Real3D 1.8-2.3 ns short.
 - Instruments: `PATHS=1 tools/alone.sh VER SEED` (`TAG=`, `XSDC=`, `XSDCF=`, `XFILES=`, `XQSF=`; never edit it while
-  instances wait: copy it), `tools/asum.py`, `tools/floor.py`, `tools/row.py`, `tools/g3.sh`, `tools/chipfail.tcl` +
-  `tools/chipsum.py`, `MHZ=135 tools/prbm.sh`. Watch a batch with a monitor on the processes and the result lines.
+  instances wait), `tools/asum.py`, `tools/fpsplit.py`, `tools/fpchip.py`, `tools/floor.py`, `tools/row.py`,
+  `tools/g3.sh`, `tools/chipfail.tcl` + `tools/chipsum.py`, `MHZ=135 tools/prbm.sh`, `tools/pfitx.sh` for a unit alone.
+  Watch a batch with a monitor on the processes and the result lines.
 
 **State on 2026-12-01 (read sections 140-141 first):** base is v62 (`proto/ipipe62`); v64's forms are not carried. The floorplan measurement (probeZ62f, RAM sites pinned) did not move G3 and I stopped by the plan's rule. The per-hop analysis (`tools/hops.tcl`, `hopsum.py`, `dist.py`, `loc.tcl`, `locsum.py`, `ramloc.tcl`; kept databases probeZ62t s1, probeZ62f s1-3, probeP48r s1, probeZ62r s2) says the limit is hop count: about three LUT levels a path at 140 in this fabric. Next step, not started: count every family of four or more levels under +0.75 ns on the kept databases, with the ALM its three-level form costs, before any RTL. Nothing is running. Section 142: the tally is done (108 families under +0.25 at 140 on v62's normal fits; lists in logs/famcount_*.txt, tool tools/famcount.py); the per-family forms, their ALM and the cycle question are NOT done, and nothing was built.
 
@@ -6726,3 +6728,99 @@ the first three (rest relaxed, 6.667 bar, signed off at 140; databases kept):
   5.2 ns of routing; ht_a / hr_a -> op_x; run_e -> a data RAM). Seed 6 also misses hold by 0.007 at fast -40.
 - Six seeds put v65's distance from the gate at 0.10 to 0.31 ns on its three best seeds. More seeds of the same RTL
   are a lottery with about one seed in three within 0.2 ns; they are not a way to the gate by themselves.
+
+## 162. The operand groups cut to five; the FP presence test with the right single unit (2026-12-01)
+
+**The operand registers cut from nine to five** (`proto/ipipe65g4`: op_xa / op_ya and op_xm / op_ym served by op_xb /
+op_yb; a measurement, never benched; 5,559 ALMs alone): 133.0 / 136.0 / 130.8 / 140.3 / 136.0 / 134.3, **mean 135.1**, sd
+3.2 (v65 137.6). hr_a -> op_xb is under +0.25 at 140 on five seeds of six, hr_b -> op_yb on five. The copies are not the
+congestion; without them the rotator's copy carries the address's and the units' loads and its own inputs get worse.
+With section 160's table that closes "the hop around the operand registers": it is the design's ordinary hop.
+
+**The FP units: which single unit.** `wt/dmc` carries the double unit's 12-clock form and only the six-stage single
+unit (ppc_fpu_sfma, latency 6). The eight-stage single unit is R202's `ppc_fpu_sfn` (`area-cpu/snap/sfn`, byte for byte
+the unit delivered by the single-unit work there), which the core drives with SFQ0 = 1 and SFPL = 1 (LS 8); its package
+is `wt/dmc`'s without one function and its leading-zero module is the same file. Section 157's reading used the
+six-stage unit and is withdrawn as a reading of the FP side (it stands as "an island that fails by itself costs the
+pipeline 0.6 ns").
+
+The eight-stage unit alone at 140 (`proto/fpisl/sfn_top.sv`: every input from a register, every output into one;
+`proto/fits/sfn140_s1..3`, tools/pfitx.sh): setup slow 100 / slow -40 **+0.828 / +0.521**, **-0.002 / -0.563**, **+0.909 /
++0.656** on seeds 1-3. It closes 140 with half a nanosecond on two seeds of three and misses slow -40 by 0.56 on the
+third. So "closes 140 by itself" holds on a seed taken for it, not on every seed.
+
+**The islands, unpinned, alone** (`proto/ipipe65fq`: the double unit's 12-clock form and the eight-stage single unit
+beside v65, attached to nothing; `tools/fpsplit.py 65fq`; 8,921 ALMs alone, 8 DSP blocks; the alone clock is 6.25 ns, so
+the islands' own figures are read at 140 like the pipeline's):
+
+| seed | the whole (MHz) | the islands' own worst at 140 | the pipeline's own worst at 140 | pipeline paths under +0.6 |
+|---|---|---|---|---|
+| 1 | 126.7 | -0.69 (the single unit's last stage into its output register) | -0.31 (ht_a -> op_xb) | 194 |
+| 2 | 125.9 | -0.72 (the same) | -0.70 (d.rd -> hz_q) | 149 |
+| 3 | 112.1 | -1.78 (the same) | -0.46 (ht_a -> op_xb) | 283 |
+| 4 | 127.7 | -0.51 (the same) | -0.66 (hr_a -> op_xb) | 316 |
+| 5 | 122.1 | -0.98 (the same) | -0.78 (fs_y -> op_y) | 151 |
+| 6 | 123.2 | -0.97 (the double unit's decode into its first shift) | -0.28 (qn -> imu_q) | 96 |
+
+- **The pipeline's own worst path with the FP units present and unattached: -0.28 to -0.78, mean -0.53** (v65 alone:
+  -0.36 to +0.14, mean -0.10 on the same six seeds). About **0.4 ns of presence cost**, twice the multiply's and the
+  divider's together, for 3,350 ALM and five DSP blocks.
+- In this free fit the fitter put the FP blocks at the far end of the chip from the pipeline (the FP units' DSP blocks
+  in columns X 20 and X 32 at rows 65-75, the multiply's at X 32 rows 16-20), and the pipeline still pays.
+- The islands themselves miss 140 here by 0.5 to 1.8 ns at their last stages, which the single unit alone does not: a
+  6.25 ns clock on units built for 7.14, and the two units placed together.
+
+**The islands pinned, alone.** The sites: one DSP column, the multiply's three blocks and directly above them the FP
+units' five (the single unit's, then the double unit's four). Why there: the FP issue will hang off RR / EX's operand
+and forwarding side, where the multiply's operand registers already are, so the FP blocks go where their operands
+will come from, in the multiply's own column, stacked on one side of it, and the integer half has them at one edge
+and not between its stages. Alone the column is X 32 at rows 16-30 (where the free fit of 65fq seed 1 put the
+multiply, rows 16-20); in the chip X 32 at rows 47-61 (where probeZ65 seed 1, v65's best seed, put the multiply, rows
+47-51; that region is the left-middle block of section 145). The double unit's four blocks are a macro (chained): the
+first try pinned them in name order and the fitter refused ("conflicts with the constraint on the macro"); they keep
+the order the free fit gave them, Mult1, Mult3, Mult2, Mult0 upward. The fits' DSP reports have every block at its
+site. (`TAG=pq`, `XQSF=`; `tools/fpsplit.py 65fqpq`.)
+
+| seed | the whole (MHz) | the islands' own worst at 140 | the pipeline's own worst at 140 | pipeline paths under +0.6 |
+|---|---|---|---|---|
+| 1 | 118.6 | -0.80 | -0.52 (fs_x -> op_xb) | 246 |
+| 2 | 124.1 | -0.92 | -0.50 (hr_a -> op_xb) | 199 |
+| 3 | 121.9 | -1.06 | -0.33 (hr_a -> op_xb) | 137 |
+| 4 | 124.3 | -0.71 | -0.91 (fs_y -> op_yb) | 399 |
+| 5 | 122.5 | -1.02 | -0.64 (f2_w -> d.cls) | 333 |
+| 6 | 125.2 | -0.60 | -0.59 (fs_y -> op_yb) | 282 |
+
+Pinned, the pipeline's own worst is -0.33 to -0.91, mean -0.58; unpinned -0.53. No difference alone.
+
+**In the chip** (`wt/pZ65fq`, `wt/pZ65fqp`: `wt/pZ65` with the islands, the wrapper taking their folded output into its
+mixing register, the double unit's multi-clock lines in the SDC and the islands left out of the fitter-only bar,
+because a max_delay ranks above a multicycle; rest relaxed, signed off at 140; the chip 36,550-36,610 ALM, 87 %, LABs
+4,123 of 4,191, 85 DSP; `tools/fpchip.py`; slow 100):
+
+| | seed 1 | seed 2 | seed 3 |
+|---|---|---|---|
+| v65, no FP units: the pipeline's worst (failing endpoints) | -0.103 (8) | -0.825 (118) | -0.558 (22) |
+| **unpinned**: the pipeline's own worst (its paths under 0 / under +0.5) | -0.560 (26 / 280) | -0.679 (19 / 344) | -1.053 (138 / 622) |
+| unpinned: the islands' own worst | -1.570 | -0.813 | -0.739 |
+| **pinned**: the pipeline's own worst (under 0 / under +0.5) | -0.605 (108 / 549) | -0.769 (146 / 760) | -0.745 (89 / 660) |
+| pinned: the islands' own worst | -1.991 | -1.365 | -0.922 |
+| whole prototype incl. islands, slow 100 / -40, unpinned | -1.570 / -1.439 | -0.813 / -0.756 | -1.053 / -0.973 |
+| whole prototype incl. islands, slow 100 / -40, pinned | -1.991 / -1.727 | -1.365 / -1.489 | -0.922 / -1.123 |
+
+Hold +0.082 or better in all six.
+
+- **In the chip the FP units' presence takes the integer pipeline from -0.10 / -0.83 / -0.56 to -0.56 / -0.68 / -1.05**:
+  the best seed loses 0.46 ns, the mean 0.27. With them present and attached to nothing, no seed is within half a
+  nanosecond of the gate.
+- **Pinning the blocks in one column beside the multiply does not help**: the worst is about the same (-0.61 / -0.77 /
+  -0.75) and the pipeline has four to seven times as many paths under zero on two seeds (108 and 146 against 26 and
+  19). The FP logic follows its blocks to the pipeline's side and takes the room the pipeline's own logic wants; left
+  free, the fitter keeps the two apart (alone it put the FP blocks at the far end of the chip).
+- **The islands do not close in the chip themselves**: the single unit's last stage into its output register (r6 ->
+  the result, 8-10 levels) misses by 0.7 to 2.0 ns, though the unit alone has +0.5 to +0.9 on two seeds of three. In
+  the real core that register is the double unit's output register and the path ends in the FP forwarding; this is
+  the FP side's own first closure item.
+- So the measurement the FP issue's design starts from: **the integer half must have about 0.5 ns in hand on its best
+  seed before the FP units go in beside it**, and it has -0.10. The FP units' own last stage needs work of its own.
+  Where the blocks are pinned is not a lever; keeping the FP logic away from the integer pipeline's operand side is
+  what the free fit does and what a design should not undo by hanging the FP operands' selects on EX's.
