@@ -50,6 +50,14 @@ today's.
   and unpinned) after it.
 
 ## Decided 2026-12-01 (evening): the goal is a closed 135 MHz core
+
+**Decision, 2026-12-01 (late): the single FP unit.** Seven stages (the reshaped `sfn2` form, Q0 = 0) with the early
+forward. The +0.84 % / +0.61 % that stays against today's FP timing is accepted and goes on the win-back list. Order:
+after H2's gate row; H3 after it. Proof wanted: a miter against the reshaped eight-stage unit (values and flags every
+clock, every single-format kind), the latency at the stated cycles, the frame cost from an RTL run if the trace bench
+can run it (else the model figure, said so); alone at 135 on three seeds; then an island beside the latest CPU version
+in the chip at 135 on seeds 1-3, the bar in synthesis and the fitter.
+
 - The re-stage is dropped (NOTES 165-166: +9.6 % / +13.3 % of the busy frame over v65 for less margin than the finished
   CPU needs; its ledger against today's core is 6-14 % short).
 - **The goal is a closed 135 MHz core: one system clock, 7.407 ns, on the current design, base v65.**
@@ -116,4 +124,5 @@ today's.
 | v65 with the FP units as islands at 135 (measurement; sfn2; the bar in synthesis too) | - | - | the whole: s1 -0.380 / -0.609, s2 -0.461 / -0.357, s3 -0.708 / -0.501; the integer pipeline's own worst -0.207 / -0.461 / -0.708; the islands' own -0.380 / +0.245 / -0.241; hold +0.106 or better. With the bar in the fitter only: -1.205 / -1.049 / -0.934 (the predecode synthesized 11 LUTs deep) | chip 8,820-8,855 | the integer half is 0.21 short on its best seed with the FP side present. The bar must be read by quartus_map at 135. NOTES 169-170 |
 | the single FP unit alone at 135 (measurement) | - | sfn2 eight stages +1.289 / +1.166, +1.254 / +0.952, +0.575 / +0.226; sfn2 seven stages +0.749 / +0.623, +0.692 / +0.313, +0.479 / +0.125; today's six-stage unit -0.590 / -0.724, -0.755 / -1.089, -0.976 / -0.737 | - | 1,123-1,202 | seven stages close at 135: +2.43 % / +2.14 % against today's FP timing (RTL runs on file) for the eight-stage unit's +3.96 % / +3.73 %; with an early forward +0.84 % / +0.61 % (not built); zero not reachable from what is measured. NOTES 169 |
 | **v73 = v65 + H1, the I-cache at 32 KiB (256 sets, as main's ISB = 1)** | pass: tb59 52, tb59k 52, bt 12, real 12, hashes 12, tb59k real 16, D- and I-eviction 16 + 16; planted ISB / IC2 / ICB / MDC each 16 of 16; latency loops equal to v65's | 134.8 mean of six at 6.25 ns (134.0, 133.2, 132.3, 141.3, 139.5, 128.6) | rest relaxed, signed off at 135, the bar in the fitter and in synthesis: **s1 +0.029 / +0.016**, s2 -0.263 / -0.289, s3 -0.118 / -0.071; hold +0.082 or better. **Passes G3 at 135 on seed 1.** Full chip at 135 not run | 5,493 (+17); chip 5,275-5,304; M10K +16 blocks (433 against 417) | NOTES 171 |
+| v78 = v73 + H2, the return stack (8 entries, MLAB; pushed / popped from F3, target checked in EX) | pass: tb 52, tbk 52, bt 12, real 12, hashes 12, tbk real 16, D- and I-eviction 16 + 16 (bench with call / return blocks); planted RSC 13, RST 10 of 16; 34 old latency loops equal, a predicted return 3 cycles shorter | 134.8 mean of six (v74's form) | rest relaxed, 135, the bar in the fitter and synthesis: s1 -0.167 / -0.180, **s2 +0.084 / -0.059**, s3 -0.668 / -0.458; hold +0.075 or better. **Fails G3 by 0.059 on its best seed** (one path, operand side; none through the stack). v74 (from F2): -0.363, -0.517, -0.118 | 5,553 (+60); chip 5,336-5,385; M10K as v73 | NOTES 172 |
 

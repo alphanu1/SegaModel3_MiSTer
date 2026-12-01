@@ -19,6 +19,7 @@ of seeds 1-3; all three reported; the full chip at 135 when cheap. The 140 bar i
   capture band 2.160 / 1.235 in the SDC; launch `MHZ=135 KEEPDB=1 systemd-run --user --scope -q -p MemoryMax=7G
   tools/prbm.sh TREE NAME SEED 20`. **The bar (6.667 ns) must be read by quartus_map as well as quartus_fit at 135**
   (the last lines of `wt/pZ65frc2/Model3.sdc`): without it the synthesis lets the predecode go to 11 LUTs.
+- **Decided 2026-12-01 (late): the single FP unit is the seven-stage sfn2 form with the early forward; the +0.84 % / +0.61 % left against today's FP timing is accepted (win-back list). Built after H2's gate row, before H3's report.**
 - The order (167, 168): (1) the single FP unit: seven stages close at 135 (`proto/fpisl/ppc_fpu_sfn2.sv`, Q0 = 0:
   +2.43 % / +2.14 %); its early forward is not built (+0.84 % / +0.61 % with it; zero not reachable from what is
   measured: 169); (2) done: 170; then, before the FP issue: **H1, the I-cache at 32 KiB as main's ISB = 1** (v65's is
@@ -7317,3 +7318,88 @@ eighth index bit taken as main takes it (`rtl/cpu/ppc_icache.sv`, ISB = 1). No s
   +0.069 / +0.231 on seed 2, -0.36 and -0.35 on the others. The margin on the passing seed is thinner (+0.016 against
   +0.069); the other two seeds are better. The full chip at 135 with nothing relaxed was not run for v73.
 - **Next:** H2 (return stack), then H3, on v73.
+
+## 172. H2: the return stack (v74, then v78); it does not pass G3 at 135 on seeds 1-3 (2026-12-01)
+
+`proto/ipipe78/ipipe.sv` is v73 with the second hole of section 168 closed. No stage moved, nothing removed.
+
+- **What it is.** Eight entries of 30 bits in an MLAB (`rsm`), a pointer in fetch (`f_sp`). A branch with LK pushes the
+  address after it; a bclr that is always taken pops and is sent to the popped address from F2 through the redirect
+  register a predicted-taken branch already uses (two bubbles, not EX's redirect); bclrl does both in place. The
+  predecode's four direction bits carry it in the pair b and bc never use together (1100 a return, 1110 any other
+  bclr / bcctr, read only with LK). EX checks the address against LR (`ex_miss`): a wrong one is a redirect to LR, as
+  an unpredicted return's was. The BTB gets no entry for a return and loses one that turned a return. The pointer is
+  restored on a flush from a copy kept at EX (`e_sp`, an EX redirect) or at commit (`c_sp`, an exception); the
+  entries are not repaired. Conditional bclr and bcctr stay unpredicted (the study's counts: 783 / 834 taken bcctr).
+- **Two forms before this one.**
+  - v74 worked the stack from F2's word. In the chip at 135 (`fits/probeG74_s1..3`): -0.363 / -0.318 (one path: the
+    I-cache's tag compare -> f2_bad -> the pointer), -0.517 / -0.405, -0.118 / -0.069. Not carried.
+  - v76 worked it from F3's registers (the uop one stage on: `d.lk`, `d.blr && d.pred`, `d.imm`). The latency bench's
+    nested loop went from v74's 18 cycles to 22: a return in F2 right behind a call in F3 (a call the BTB turned,
+    into a routine that starts with blr) read the stack before the push. v78 takes that address from F3's own
+    register (`rs_rd`); its loops are v74's again. v76's fits were stopped unread.
+- **G1** (`logs/full78.out`, `logs/rerun78.out`; the bench now has call / return blocks and store-then-load blocks,
+  `proto/ipipe75/tb75.cpp`, `tb75k.cpp`, compiled with TB74R): tb 52 / 52, tbk 52 / 52, wrong BTB targets 12, real 12,
+  hashes 12, tbk real 16, D- and I-eviction 16 + 16. In tb's 52 runs: 159,579 returns sent to the right address,
+  85,939 to a wrong one (LR moved before the return, the far jumps through LR), 18,206 taken bclr / bcctr not
+  predicted. Planted: RSC_BREAK (the address not checked against LR) fails 13 of 16, RST_BREAK (a wrong return sent to
+  the next word) 10 of 16; ISB, IC2, MDC as before 16 of 16.
+  - A fault of my bench, not of the design: the first store-then-load block could make a word store to an odd
+    address. The model masks an unaligned address and the prototype has no misaligned split yet (group F), so two
+    runs of 52 failed on DAR. The generator was corrected and the two parts run again.
+- **Cycles** (`logs/lat75_v74.txt`, `lat75_v78.txt`: 43 loops): the 34 old loops and the store-then-load loops are
+  equal to v73's; a leaf call and return 17 -> 14 cycles, a call inside a call 25 -> 18, one routine called twice
+  26 -> 20: three cycles a predicted return. The games' figure is the study's count (-3.0 % / -1.9 %); not re-measured,
+  the prototype has no bus port for the replay bench (it fetches from a 2,048-word stand-in), and the same holds for
+  H1's figure.
+- **Area.** Map 5,553 ALM (v73 5,493: +60). No M10K (433 as v73).
+- **Alone** (v74's form, six seeds at 6.25 ns): 135.8, 142.5, 133.0, 134.2, 132.7, 130.7; mean 134.8 (v73 134.8).
+- **G3 at 135** (`wt/pZ78c`, `fits/probeG78_s1..3`; rest relaxed, the bar in the fitter and in synthesis):
+
+  | seed | slow 100 | slow -40 | failing | hold | worst path |
+  |---|---|---|---|---|---|
+  | 1 | -0.167 | -0.180 | 13 / 6 | +0.119 | ht_s -> op_s, the file -> op_y |
+  | 2 | **+0.084** | **-0.059** | 0 / 1 | +0.133 | op_xa -> lk_pw (one path) |
+  | 3 | -0.668 | -0.458 | 13 / 11 | +0.075 | run_ah -> hr_b |
+
+  **Does not pass**: 0.059 ns short on its best seed, one path at -40. None of the failing paths is the stack's; they
+  are the operand side and the hold, the families of sections 153 and 160. v73 passed with +0.016 in hand: the
+  integer half stands on the line at 135 and sixty more ALMs move the seeds.
+
+## 173. The single FP unit: seven stages with the early forward, on paper and as built (`proto/fpef`; 2026-12-01)
+
+Decided 2026-12-01 (late): the seven-stage form of the reshaped unit with an early forward; the +0.84 % / +0.61 % left
+against today's FP timing is accepted. Sections 169 and 170 have what was measured before.
+
+**Where the cycle is.** Seven stages alone at 135 (`proto/fits/sfn2ls7_135_s1..3/worst.txt`), worst slack by the register
+a path ends in: R1 +0.56 to +0.89, R2 +0.82 to +1.08, R3 +0.59 to +0.75, R4 +0.93 to +1.06, R5 +0.67 or better, S6 +0.48
+(its tiny test, seed 3), the output +0.72 to +0.80. Every stage is 6.3 to 6.9 ns of the 7.407: no stage is short, so
+nothing of S7 can be put in front of a consumer's S1 as it stands. A plain select of the output into the operands is
+S7 and S1 in one cycle: about 12 LUTs and two carry chains. Not built.
+
+**The design** (the form `ppc_fpu_sfma` has under EF, R117, moved to this unit's stages):
+- The forward overlaps one stage: the consumer's S1 runs in the cycle the producer is in S7. A dependent issues six
+  cycles behind its producer (LS - 1); any other reader takes the output register at seven.
+- What shares that cycle: S7 itself (unchanged), and S1 twice.
+  - S6 keeps in R6, for the consumer, the result's sign, its exponent field for both outcomes of S7's rounding carry
+    (kc = c1 or c2), and the two fraction facts a class needs when the exponent is all ones (bit 22, not zero). This is
+    S7's own order of cases worked a stage early: the candidates (kb + j - lz), the overflow and tiny tests and d are
+    all made from R5's registers in S6. With d >= 24 "carry 0" is exactly "not rounded up", so the zero result needs
+    no look at the increment. Levels added to S6: the 11-bit candidate add or the lz compares (they exist), then
+    three levels of select. S6 had +0.48 or better.
+  - S1 runs for carry 0 and carry 1 from R6's registers (one 2:1 an operand in front of it: the mark), and the carry
+    chooses R1 at the end. kc is three levels from R6 (the kept-ones tree and the increment). One 2:1 added to S1.
+  - The fraction's own places in R1 take S7's result as it forms: the multiplier's input registers and a NaN's payload
+    directly; the addend through the pre-shift's 4:1 (its two select bits are that version's). One level behind S7's
+    result for the addend, none for the others.
+  - frB's trailing zeros (S2's sticky) cannot wait for the rounding add and a count behind it: rounded up, the count
+    is the kept ones from the rounding place (the masked bits below it count); not rounded up, the kept bits' own
+    zeros; both are counts on R6's registers, chosen by the increment. An overflow to the largest number has none.
+- Valid for a producer issued with OE = UE = 0 (its result is then one value), as today's unit's.
+- What it does not do: forward into S2. Two stages before the end the result is not normalised.
+
+**As built**: `proto/fpef/ppc_fpu_sfn3.sv` (ppc_fpu_sfn2 with a parameter EF; Q0 = 0 and PL = 1 with it; in_sel, one
+bit an operand). EF = 0 is ppc_fpu_sfn2. Checks in the unit: R6's sign and exponent for the carry that happens against
+S7's result every clock; the fraction facts; the trailing-zero count where a sticky can read it; an S7 operand only
+with S7 full and its producer without OE / UE. Planted: EFK_BREAK (the carry's version never chosen), EFT_BREAK (the
+rounded-up count not taken).

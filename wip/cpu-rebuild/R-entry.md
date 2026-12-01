@@ -721,3 +721,13 @@ accesses under the page taken on trust; the board.
   -0.118 / -0.071 on seeds 2 and 3, hold +0.082 or better. Believed first: that the bench's golden compare would catch
   a missed second-set invalidation. It does not (0 of 16 with the assertion loosened); the assertions carry that proof.
   The games' gain is the speed study's figure, not re-measured.
+- **Decision (2026-12-01, late): the single FP unit.** The seven-stage form of the reshaped unit (`ppc_fpu_sfn2`, Q0 = 0),
+  which closes at 135 alone on three seeds, with an early forward. What stays against today's FP timing, +0.84 % /
+  +0.61 % of the busy frame, is accepted and listed as a win-back. Zero cycles was not reachable from what was measured
+  (NOTES 169): today's six-stage unit fails at 135 on three of its stages.
+- **H2 in the prototype (v78, NOTES 172).** A return stack of eight in an MLAB, pushed and popped from F3's registers,
+  the address checked against LR in EX. Whole bench passes with call / return blocks added; a predicted return is
+  three cycles shorter in the latency loops, every other loop equal. +60 ALM. At 135 under the gate it does not pass:
+  -0.167 / -0.180, +0.084 / -0.059, -0.668 / -0.458 on seeds 1-3, the failing paths the operand side's, not the
+  stack's. Wrong turns recorded: the stack worked from F2's word put the I-cache's tag compare in front of the pointer
+  (-0.363); worked from F3 without the pending push it lost four cycles on a routine that starts with blr.
