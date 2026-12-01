@@ -7,7 +7,7 @@ R172-R175, R188, R192-R196, R200, R201, R202, R204 (drafts); review140's notes, 
 
 ## Handover (kept current; last updated 2026-11-29 19:50: v49 probed (102: fails, over budget); v50 built (103))
 
-**Running state (2026-12-01, 13:30; read sections 152-158, then 156):** the requirements: 140 in the chip, G3 as of
+**Running state (2026-12-01, 13:40; read sections 152-158, then 156):** the requirements: 140 in the chip, G3 as of
 2026-12-01 (rest relaxed, CPU paths at 140, setup >= 0 at both slow corners and hold >= +0.05 ns on at least one of
 seeds 1-3; all three reported); no added cycle except, if a measurement asks for it, one on the multiply and one on
 the divider (decided; not used: section 158); nothing removed; the ALM line. **Base: v65** (`proto/ipipe65`, passes G1;
@@ -16,10 +16,10 @@ chip -0.103 / -0.825 / -0.558 at the worst slow corner, 0.10 ns from the gate on
   (146-150, 157-158; forms v66-v70 and the cycle form v71m not carried); v48 and the pruned variant pass the new gate,
   v65 does not (152, 155); the floor since v48 is the operand registers' inputs (153); the first 135 MHz full-chip
   reading (154: the CPU within 0.15 ns, Real3D 1.8-2.3 ns short).
-- **In hand: v72** (`proto/ipipe72` = `tools/mk72.py` on v65; section 156: the operands' "others" by rule, three LUTs
-  from every source with no more LUTs than v65). It elaborates; six alone seeds running (`logs/alone_v72.txt`,
-  `tools/asum.py 72`). If it gains: full G1 (tools/full65.sh as the pattern; planted WMW, OSH, YGR), then the chip
-  (`wt/pZ65` with the file replaced, `tools/prb.sh`, 6.667 bar).
+- v72 (`proto/ipipe72`, section 156: the operands' "others" in three LUTs by rule) measured: mean 134.6 alone
+  against v65's 137.6; not carried (section 159). Nothing is running. Next on the operand inputs, both measurements
+  first (159's end): the selects decoded a cycle ahead, priced on the issue tracking's own paths; the cost of a hop
+  around the operand registers and of the seven operand groups themselves.
 - Queued after it: the FP presence test (`proto/ipipe65fp`, section 157: check the single unit's harness first; then
   the pinned variant with sites from v65's kept placement, six alone seeds each, the chip on seeds 1-3).
 - Instruments: `PATHS=1 tools/alone.sh VER SEED` (`TAG=`, `XSDC=`, `XSDCF=`, `XFILES=`, `XQSF=`; never edit it while
@@ -6617,3 +6617,38 @@ second "centre" in the netlist: 64nd with an unrelated island of the multiply's 
 sum alone: free), against the same with the divider's 64 flip-flops and chain: is it a matter of ALM beside EX or of
 what the logic is? (b) the pruned variant's placement against v65's from kept databases: which stage moves, and how
 far, when the units are there (the head's load from run_ah was the family that showed it in the chip, section 153).
+
+## 159. v72, the operand-input form: three levels reached, nothing gained alone (2026-12-01)
+
+`proto/ipipe72` (`tools/mk72.py` on v65; section 156), six alone seeds at 6.25 ns. Not benched (it elaborates; its
+assertions against v65's AND-OR and three planted faults, WMW, OSH and YGR, are in the file).
+
+| | seeds 1-6 (MHz) | mean | sd | ALMs alone | pipeline families under +0.25 at 140 |
+|---|---|---|---|---|---|
+| v65 | 142.8 / 140.0 / 135.4 / 138.0 / 136.3 / 133.2 | 137.6 | 3.4 | 5,564-5,609 | 51 |
+| **v72** | 139.1 / 128.7 / 139.9 / 133.9 / 132.6 / 133.1 | **134.6** | 4.2 | 5,602 | 76 |
+
+- The form did what the paper said to the levels: the head's numbers and the shadow flags now reach the operand
+  registers in three LUTs (v65: four). **They still fail, at three levels, with 4.8-5.1 ns of routing** (ht_a -> op_xb
+  -0.40; hr_b -> op_yb / op_y -0.14 on a65... a72's lists), and the mean is 3 MHz under v65's, inside one and a half
+  standard errors. M2's load word into the operands, which now passes the six-input group in every port, is under the
+  bar on five seeds of six (m2_word -> op_y -0.37; v65: not on the list). **Not carried.**
+- With v66 that is two forms that shortened the operand network's levels and measured no better or worse. The paths
+  say why: at three LUTs these families carry 4.8-5.1 ns of routing, four hops of 1.2 ns, between cells that sit 3-8
+  LABs apart on the fit I traced (hr_a at X46 Y14, the shadow's 4:1 at X48 Y17, the choice at X45 Y9: section 156's
+  path dump). The hops are not long; each one costs about a nanosecond because it leaves its LAB's neighbourhood
+  (section 141's table: 0.94 ns for a hop of 2-5 LABs). **At about 1 ns a hop a register-to-register path in this
+  network has room for two LUTs, not three**, and no regrouping of six-input LUTs gets the "others" under three with
+  their selects decided in the cycle itself.
+- So what is left for the operand inputs at zero cycles is not the grouping. It is one of two things, neither built:
+  1. **The selects decoded a cycle ahead into the "others" own form**, so that the others are one LUT of registers:
+     a one-hot word per port (WB, M2's register, M2's load word, M1's value, each shadow, the immediate, LR, CTR) made
+     where fs_* are made, from the same next-state terms. It moves a level from RR's cycle to the issue tracking's,
+     whose own paths (run_a -> fs_*, hz_q -> the head) are at +0.0 to +0.6 on the fits on file: a real trade, to be
+     priced on those paths first. This is the family of form sections 122-125 called "the selects from registers" and
+     v60 overdid.
+  2. **The hop itself**: why a hop between neighbouring LABs costs a nanosecond around the operand registers. The
+     operand LUTs are the densest fan-in in the design (seven groups, each bit a choice of four with a shared code,
+     the others' AND-ORs beside them): the measurement would be the routing a hop for these nets against the chip's
+     average on a kept database, and one alone fit with the operand groups cut from seven to four (op_xa / op_ya / op_xm
+     / op_ym served by their neighbours) to see what the copies themselves cost in congestion.
