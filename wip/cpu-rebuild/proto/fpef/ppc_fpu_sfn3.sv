@@ -223,9 +223,29 @@ module ppc_fpu_sfn3
     {s1_d.sd.special, s1_d.sd.sp_isnan, s1_d.sd.invalid, s1_d.sd.vxsnan, s1_d.sd.vximz, s1_d.sd.vxisi} = '0;
     o.d = s1_d; o.m = s1_m; o.slo = slo[1:0]; return o;
   endfunction
-  r1_t  s1_d;
+  typedef struct packed {
+    logic [23:0]    b;
+    logic [BQW-1:0] bq;
+    logic [6:0]     sh;
+    logic [5:0]     shh;
+    exp_t           e0p, e0b;
+    logic [1:0]     ea, eb, ec;           // each operand's {exponent 0, exponent all ones}
+    logic           sp, nl, bz;
+  } r1k_t;
+  function automatic r1k_t r1k_of(input r1_t d);
+    r1k_of = '{b: d.b, bq: d.bq, sh: d.sh, shh: d.shh, e0p: d.e0p, e0b: d.e0b, ea: {d.ca.e0, d.ca.e1}, eb: {d.cb.e0, d.cb.e1},
+               ec: {d.cc.e0, d.cc.e1}, sp: d.sp, nl: d.nl, bz: d.bz};
+  endfunction
+  function automatic r1_t r1_with(input r1_t d, input r1k_t k);
+    r1_with = d;
+    r1_with.b = k.b; r1_with.bq = k.bq; r1_with.sh = k.sh; r1_with.shh = k.shh; r1_with.e0p = k.e0p; r1_with.e0b = k.e0b;
+    {r1_with.ca.e0, r1_with.ca.e1} = k.ea; {r1_with.cb.e0, r1_with.cb.e1} = k.eb; {r1_with.cc.e0, r1_with.cc.e1} = k.ec;
+    r1_with.sp = k.sp; r1_with.nl = k.nl; r1_with.bz = k.bz;
+  endfunction
+  r1_t  s1_d, r1e;
+  r1k_t r1x_q;
   r1m_t s1_m;
-  logic [5:0] r1x_shh; logic r1_k;      // EF: the amount's top bits for carry 1, and the carry, at R1
+  logic r1_k;
   // EF's inputs from S6 / S7 (made below)
   logic        ef_kc;                     // S7: the rounding carry (c1 or c2)
   logic [22:0] ef_f;                      // S7: the result's fraction (o_res[51:29])
@@ -233,7 +253,7 @@ module ppc_fpu_sfn3
   logic        ef_s, ef_q, ef_nz;         // R6: sign; fraction bit 22 and "fraction not zero" for an exponent of all ones
   logic [10:0] ef_e0, ef_e1;              // R6: the exponent field for carry 0 / 1
   generate if (!EF) begin : g_s1
-    assign r1x_shh = '0; assign r1_k = 1'b0;
+    assign r1x_q = '0; assign r1_k = 1'b0;
     assign s0_d = s0f(in_op, in_ctl, in_a, in_b, in_c, in_tag, tzb0);
     s1o_t so; assign so = s1f(i_s); assign s1_d = so.d; assign s1_m = so.m;
   end else begin : g_s1ef
@@ -255,11 +275,16 @@ module ppc_fpu_sfn3
 `else
     wire kq = ef_kc & (|in_sel);
 `endif
-    // (second form) the amount's top six bits are the end of S1's add: both versions are kept and S2 chooses by the
-    // carry as registered (r6_q.xe1 -> the add -> the choice -> r1_q.shh was -0.33 / -0.66 alone at 135)
-    always_comb begin s1_d = kq ? v[1].d : v[0].d; s1_d.shh = v[0].d.shh; end
-    always_ff @(posedge clk) begin r1x_shh <= v[1].d.shh; r1_k <= kq; end
-    assign s1_m = kq ? v[1].m : v[0].m;
+    // (third form) R1 keeps both versions and S2 reads the one the carry, as registered, names (as ppc_fpu_sfma's
+    // r1x_q / r1_k): the choice at the end of S1 put the carry's tree in front of every field of R1 (alone at 135:
+    // -0.21 to -0.66 with the choice in S1; -0.42 to -0.86 with only the amount's top bits moved to S2). The fields
+    // that do not depend on the carry are the same register twice and merge. The multiplier's inputs do not depend on it.
+    assign s1_d = v[0].d;
+    assign s1_m = v[0].m;
+    // (fourth form) only the fields the carry can change are kept twice (the amount, the two anchors, the addend and
+    // its pre-shift, each operand's exponent tests and what is made of them); the third form kept all of R1 twice
+    // (1,600 ALM alone)
+    always_ff @(posedge clk) begin r1x_q <= r1k_of(v[1].d); r1_k <= kq; end
     assign s0_d = '0;
 `ifdef VERILATOR
     initial if (Q0 || PL != 1) $fatal(1, "sfn3: EF needs Q0 = 0 and PL = 1");
@@ -268,14 +293,13 @@ module ppc_fpu_sfn3
   // R1 kept where it is (preserve): as ppc_fpu_sfma's, Quartus would merge it with the double unit's operand
   // register; the multiplier's inputs apart, so they can be the DSP's own registers
   (* preserve *) r1_t r1_q;
-  wire [5:0] r1_q_shh0;
   logic r1_v;
   always_ff @(posedge clk) begin
     if (rst) r1_v <= 1'b0;
     else     r1_v <= i_v;
     r1_q  <= s1_d;
   end
-  assign r1_q_shh0 = r1_q.shh;
+  assign r1e = (EF && r1_k) ? r1_with(r1_q, r1x_q) : r1_q;
 
   // ================================================================== S2
   // the product, at R2 either way: Q0 = 0, the DSP's input registers are R1's and its output register R2; Q0 = 1,
@@ -303,54 +327,53 @@ module ppc_fpu_sfn3
     assign p2_q = pf;
   end endgenerate
 
-  wire [5:0] shh2 = (EF && r1_k) ? r1x_shh : r1_q_shh0;
   // the classes, special operands [PEM 3.3.1.7, D-4], as ppc_fpu_sfma's S1 (from S1's per-operand bits)
-  wire hb2 = r1_q.has_b, hc2 = r1_q.has_c;
-  wire a_inf = r1_q.ca.e1 & r1_q.ca.fz, a_nan = r1_q.ca.e1 & ~r1_q.ca.fz, a_snan = a_nan & ~r1_q.ca.q;
-  wire b_inf = r1_q.cb.e1 & r1_q.cb.fz, b_nan = r1_q.cb.e1 & ~r1_q.cb.fz, b_snan = b_nan & ~r1_q.cb.q;
-  wire c_zero = hc2 & r1_q.cc.e0, c_inf = hc2 & r1_q.cc.e1 & r1_q.cc.fz, c_nan = hc2 & r1_q.cc.e1 & ~r1_q.cc.fz;
-  wire c_snan = c_nan & ~r1_q.cc.q;
-  wire a_zero = r1_q.ca.e0, b_zero = r1_q.cb.e0;
-  wire a_s = r1_q.ca.s, b_s = r1_q.cb.s, c_s = hc2 & r1_q.cc.s;
+  wire hb2 = r1e.has_b, hc2 = r1e.has_c;
+  wire a_inf = r1e.ca.e1 & r1e.ca.fz, a_nan = r1e.ca.e1 & ~r1e.ca.fz, a_snan = a_nan & ~r1e.ca.q;
+  wire b_inf = r1e.cb.e1 & r1e.cb.fz, b_nan = r1e.cb.e1 & ~r1e.cb.fz, b_snan = b_nan & ~r1e.cb.q;
+  wire c_zero = hc2 & r1e.cc.e0, c_inf = hc2 & r1e.cc.e1 & r1e.cc.fz, c_nan = hc2 & r1e.cc.e1 & ~r1e.cc.fz;
+  wire c_snan = c_nan & ~r1e.cc.q;
+  wire a_zero = r1e.ca.e0, b_zero = r1e.cb.e0;
+  wire a_s = r1e.ca.s, b_s = r1e.cb.s, c_s = hc2 & r1e.cc.s;
   wire pb_nan  = hb2 & b_nan;
   wire nan_any = a_nan | pb_nan | c_nan;
   wire vxsnan  = a_snan | (hb2 & b_snan) | c_snan;
   wire sp_     = a_s ^ c_s;
-  wire sbe     = b_s ^ r1_q.subb;
+  wire sbe     = b_s ^ r1e.subb;
   wire imz     = hc2 & ~a_nan & ~c_nan & ((a_inf & c_zero) | (a_zero & c_inf));
   wire pinf    = (a_inf | c_inf) & ~a_nan & ~c_nan & ~imz;
   wire isi     = hb2 & pinf & b_inf & (sp_ != sbe);
-  wire special = r1_q.ca.e1 | (hc2 & r1_q.cc.e1) | (hb2 & r1_q.cb.e1);
+  wire special = r1e.ca.e1 | (hc2 & r1e.cc.e1) | (hb2 & r1e.cb.e1);
   wire sp_isnan = nan_any | imz | isi;
-  wire prod_live = ~r1_q.sp & ~r1_q.nl;
-  wire add_on    = r1_q.sp | r1_q.bz;
+  wire prod_live = ~r1e.sp & ~r1e.nl;
+  wire add_on    = r1e.sp | r1e.bz;
 
   // the clamps from the amount's high bits: below 0 (raw: the addend unshifted, E0 from it), above 127 (none in the
   // window); a special result, or no live product, takes the raw case as ppc_fpu_sfma's sh = 0
-  wire neg2  = shh2[5];
-  wire big2  = ~neg2 & (|shh2[4:0]);
-  wire raw2  = r1_q.sp | r1_q.nl | (r1_q.bz & neg2);
-  wire zero2 = ~r1_q.sp & ~r1_q.nl & ~(r1_q.bz & neg2) & (~r1_q.bz | big2);
+  wire neg2  = r1e.shh[5];
+  wire big2  = ~neg2 & (|r1e.shh[4:0]);
+  wire raw2  = r1e.sp | r1e.nl | (r1e.bz & neg2);
+  wire zero2 = ~r1e.sp & ~r1e.nl & ~(r1e.bz & neg2) & (~r1e.bz | big2);
   // the rest of the alignment: V[74:1] = {b, 50'd0} >> sh, from bq = {b, 15'd0} >> sh[3:0] (PL = 2) or
   // {b, 3'd0} >> sh[1:0] (PL = 1); the bits shifted out below V[1] are the sticky's
   logic [73:0] w2, al2;
   always_comb begin
     logic [73:0] w0, w1;
-    w0 = (PL == 2) ? {r1_q.bq, 35'd0} : {r1_q.bq, 47'd0};
+    w0 = (PL == 2) ? {r1e.bq, 35'd0} : {r1e.bq, 47'd0};
     if (PL == 1)
-      w0 = r1_q.sh[3:2] == 2'd0 ? w0 : r1_q.sh[3:2] == 2'd1 ? w0 >> 4 : r1_q.sh[3:2] == 2'd2 ? w0 >> 8 : w0 >> 12;
-    w1 = r1_q.sh[5:4] == 2'd0 ? w0 : r1_q.sh[5:4] == 2'd1 ? w0 >> 16 : r1_q.sh[5:4] == 2'd2 ? w0 >> 32 : w0 >> 48;
-    w2 = r1_q.sh[6] ? w1 >> 64 : w1;
-    al2 = raw2 ? {r1_q.b, 50'd0} : zero2 ? 74'd0 : w2;
+      w0 = r1e.sh[3:2] == 2'd0 ? w0 : r1e.sh[3:2] == 2'd1 ? w0 >> 4 : r1e.sh[3:2] == 2'd2 ? w0 >> 8 : w0 >> 12;
+    w1 = r1e.sh[5:4] == 2'd0 ? w0 : r1e.sh[5:4] == 2'd1 ? w0 >> 16 : r1e.sh[5:4] == 2'd2 ? w0 >> 32 : w0 >> 48;
+    w2 = r1e.sh[6] ? w1 >> 64 : w1;
+    al2 = raw2 ? {r1e.b, 50'd0} : zero2 ? 74'd0 : w2;
   end
   // sticky: a one of frB at a place j <= sh - 51, i.e. its lowest one there (sh is 0 ... 127 where it is read:
   // sh - tzb - 51 is -74 ... 127)
-  wire [7:0] stc2 = {1'b0, r1_q.sh} - {3'b000, r1_q.tzb} - 8'd51;
-  wire st2 = ~raw2 & r1_q.bz & (zero2 | ~stc2[7]);
+  wire [7:0] stc2 = {1'b0, r1e.sh} - {3'b000, r1e.tzb} - 8'd51;
+  wire st2 = ~raw2 & r1e.bz & (zero2 | ~stc2[7]);
 
   // the special result (S7 chooses it first): a NaN operand's payload quieted (frA's, frB's, frC's in that
   // order), else infinity (fraction 0) or the default QNaN (its quiet bit)
-  wire [22:0] nf2 = a_nan ? r1_q.fa : pb_nan ? r1_q.b[22:0] : r1_q.fc;
+  wire [22:0] nf2 = a_nan ? r1e.fa : pb_nan ? r1e.b[22:0] : r1e.fc;
   logic sp_sign2;
   always_comb begin
     if (a_nan)              sp_sign2 = a_s;
@@ -377,14 +400,14 @@ module ppc_fpu_sfn3
     if (rst) r2_v <= 1'b0;
     else     r2_v <= r1_v;
     r2_q.al     <= {al2, st2};
-    r2_q.e0     <= raw2 ? r1_q.e0b : r1_q.e0p;      // E0 = eb - 73 for a special, no live product, the addend above
+    r2_q.e0     <= raw2 ? r1e.e0b : r1e.e0p;      // E0 = eb - 73 for a special, no live product, the addend above
     r2_q.pon    <= prod_live;
     r2_q.sp     <= sp_;
     r2_q.sb     <= r_sb2;
     r2_q.effsub <= effs2;
     r2_q.spr.s  <= sp_sign2;
     r2_q.spr.f  <= nan_any ? (nf2 | (23'd1 << 22)) : {sp_isnan, 22'd0};
-    r2_q.sd     <= r1_q.sd;
+    r2_q.sd     <= r1e.sd;
     r2_q.sd.special  <= special;
     r2_q.sd.sp_isnan <= sp_isnan;
     r2_q.sd.invalid  <= vxsnan | imz | isi;
@@ -797,14 +820,14 @@ module ppc_fpu_sfn3
   logic [6:0] shc1;
   logic [23:0] lost1;
   always_comb begin
-    shc1 = raw2 ? 7'd0 : zero2 ? 7'd127 : r1_q.sh;
+    shc1 = raw2 ? 7'd0 : zero2 ? 7'd127 : r1e.sh;
     for (int j = 0; j < 24; j++) lost1[j] = (8'(j) + 8'd51 <= {1'b0, shc1});
   end
   always_ff @(posedge clk)
     if (!rst && r1_v && !special) begin
-      if (st2 != |(r1_q.b & lost1))
-        $fatal(1, "sfn: S2 sticky %b against the mask's (sh %0d, tzb %0d, b %h)", st2, shc1, r1_q.tzb, r1_q.b);
-      if (al2 != ({r1_q.b, 50'd0} >> shc1)) $fatal(1, "sfn: S2 alignment differs (sh %0d)", shc1);
+      if (st2 != |(r1e.b & lost1))
+        $fatal(1, "sfn: S2 sticky %b against the mask's (sh %0d, tzb %0d, b %h)", st2, shc1, r1e.tzb, r1e.b);
+      if (al2 != ({r1e.b, 50'd0} >> shc1)) $fatal(1, "sfn: S2 alignment differs (sh %0d)", shc1);
     end
   // S3's carry select against the one-add form; S5's assembled count against the count of the magnitude
   wire [75:0] t1x = {27'd0, r2_q.pon ? p2_q : 48'd0, 1'b0} + ax + {75'd0, r2_q.effsub};
