@@ -7,7 +7,7 @@ R172-R175, R188, R192-R196, R200, R201, R202, R204 (drafts); review140's notes, 
 
 ## Handover (kept current; last updated 2026-11-29 19:50: v49 probed (102: fails, over budget); v50 built (103))
 
-**Running state (2026-12-01, 16:30; read sections 152-165):** nothing is running. The requirements: 140 in the chip, G3
+**Running state (2026-12-01, 17:00; read sections 152-166):** nothing is running. The requirements: 140 in the chip, G3
 as of 2026-12-01 (rest relaxed, CPU paths at 140, setup >= 0 at both slow corners and hold >= +0.05 ns on at least one
 of seeds 1-3; all seeds reported); no added cycle except, if a measurement asks for it, one on the multiply and one on
 the divider (decided; not used: 158); nothing removed; the ALM line. **Base: v65** (`proto/ipipe65`, passes G1; six
@@ -29,6 +29,8 @@ tree `wt/pZ65`, databases `fits/probeZ65_s1..6`).
   FP islands are within 0.2 ns of 140 in the chip (tree `wt/pZ65fr`).
 - 165: a re-staged pipeline priced on the traces (`tools/price65.py`, `model/price65.txt`): +9.6 % / +13.3 % of the busy
   frame over v65 for every stage at two LUTs, +0.5 to +0.7 ns bought (est.), 600-900 ALM over the line: it does not pay.
+- 166: the re-stage's ledger against today's core at 140 does not balance: 6.2-7.1 % / 13.5-14.4 % short with every priced
+  gain; without the re-stage the same gains leave v65's design ahead on Daytona 2 and level on Sega Rally 2.
 - Instruments: `PATHS=1 tools/alone.sh VER SEED` (`TAG=`, `XSDC=`, `XSDCF=`, `XFILES=`, `XQSF=`; never edit it while
   instances wait), `tools/asum.py`, `tools/fpsplit.py`, `tools/fpchip.py`, `tools/floor.py`, `tools/row.py`,
   `tools/g3.sh`, `tools/chipfail.tcl` + `tools/chipsum.py`, `MHZ=135 tools/prbm.sh`, `tools/pfitx.sh` for a unit alone.
@@ -7057,3 +7059,76 @@ Together about -3.3 % / -4.0 % (est.), of which -2.0 % / -2.9 % is the FP store 
   0.9 ns is asked for by what is put beside the pipeline (the FP side, groups D and F), and section 162 measured that
   cost with the units attached to nothing. A margin of that size is cheaper to look for there (how much FP and D / F
   logic there is, and whether it can be kept from the operand side) than in 10 % of the frame.
+
+## 166. The re-stage's ledger against today's core at 140: it does not balance (desk, 2026-12-01)
+
+From what is already measured and priced (sections 2, 5, 21-23, 101, 134, 151, 164, 165; `model/price49.txt`,
+`price63.txt`, `price65.txt`). No new fit. % of the busy frame, Daytona 2 race / Sega Rally 2 start; both cores at one
+140 MHz clock, so cycles are frame time. A gain is in the ledger only if it has a price on these traces and only
+if it is the rebuild's and not also today's core's. Section 165's "-1.3 % / -1.1 %" for a better predictor was my
+guess; it is replaced here by what section 2's counts price.
+
+**Costs**
+
+| cost | Daytona 2 | Sega Rally 2 | basis | ALM |
+|---|---|---|---|---|
+| today's design's result classes (v65 against today's core) | +2.61 | +3.93 | counted (price63) | in v65 |
+| the re-stage, operand waits (every stage at two LUTs, EX's own bypass kept: mid 4, late 4, load 5, compare 2, CR0 3, others 2) | +6.50 | +10.98 | counted (price65) | +600 to +900 (est.) |
+| the re-stage, three more cycles a redirect (fetch, predecode, the operand choice) | +2.43 | +2.04 | xrh's RTL figure a cycle, x 3 | (in the above) |
+| the re-stage, the hold decided a cycle later | +0.7 | +0.3 | est.: lookups that are not good x 2 cycles | (in the above) |
+| **costs asked for: today's design plus the re-stage** | **+12.2** | **+17.3** | | |
+| on file beside them, the finished CPU's own: the single FP unit at eight stages with no early forward | +3.96 | +3.73 | RTL run (R204), section 5 | -382 (unit) |
+| costs with it | +16.2 | +21.0 | | |
+
+**Gains that are the rebuild's alone and are priced**
+
+| gain | Daytona 2 | Sega Rally 2 | basis | ALM | state |
+|---|---|---|---|---|---|
+| the FP store's data taken late (the store slot) | -2.0 to -2.9 | -2.0 to -2.9 | the model (R201), section 5 | with the FP issue (in its 1,330) | not built |
+| an integer store's data taken late | -0.28 | -0.02 | trace count, section 2 | in v65 | built |
+| the multiply without a hold, a divide's followers going ahead | -0.07 | -0.67 | counted (price49) | in v65 | built |
+| the CPU side of a miss: the second cast-out buffer, the answer from the first beat, the request a clock sooner | -2.5 | not priced (the write-back wait it removes is 68,767 cycles there: 1.3 % at most) | desk at the measured slope of a clock a fill, board-like bench, sections 21-23 | cast-out buffers in v65; the rest about +30 (est.) | partly built |
+| a better direction predictor than the 1,024 two-bit counters both cores have | -0.2 | -0.2 | section 2's counts: one counter a branch against the table is 0.25 / 0.03 at today's penalty, gshare 4,096 is worse on Daytona 2 and 0.19 better on Sega Rally 2; scaled by xrh and by the re-stage's longer penalty | one M10K | not built |
+| **priced gains** | **-5.1 to -6.0** | **-2.9 to -3.8** | | | |
+| the TLB miss at 46 clocks for 58 | -0.6 to -1.4 (est.: 3,800 misses a frame x 12 clocks; D-88's 6.8 % x 12 / 58) | not priced | estimate, not a trace count | in v65 | built |
+
+**Named, with a ceiling but no price** (not counted): a BTB looked up by the pc for the soft redirects (today's core
+loses 4.0 % / 1.5 % of the busy frame to them; how much of it the rebuild's front end already recovers is not
+measured against the traces); store-to-load forwarding in place of the replay (no count on file); the indexed loads
+whose page is not the base register's. Not the rebuild's alone, so not a win-back against today's core: the SDRAM
+side and the bus (-3.5 to -5.5 % of Daytona 2's frame, sections 21-23) and the direction table already in main.
+
+**The bottom line: net frame time at 140 against today's core at 140**
+
+| | Daytona 2 | Sega Rally 2 |
+|---|---|---|
+| v65's design with the priced gains, no re-stage (+2.61 / +3.93 less the gains) | **-2.5 to -3.4** (faster) | **+0.1 to +1.0** (level) |
+| **the re-stage with the priced gains** | **+6.2 to +7.1 slower** | **+13.5 to +14.4 slower** |
+| ... counting the TLB estimate too | +4.8 to +6.5 slower | +13.5 to +14.4 slower |
+| ... and every unpriced ceiling in full (soft redirects 4.0 / 1.5, store-to-load 0.5, Sega Rally 2's write-back wait 1.3) | +0.3 to +2.0 slower | +10.2 to +11.1 slower |
+| with the FP unit's eight stages counted in the costs: v65's design / the re-stage, priced gains | +0.6 to +1.5 / +10.2 to +11.1 slower | +3.8 to +4.7 / +17.2 to +18.1 slower |
+
+- **The ledger does not balance. The shortfall is 6.2 to 7.1 % of the busy frame on Daytona 2 and 13.5 to 14.4 % on
+  Sega Rally 2**, with every gain that has a price. With every unpriced item taken at its ceiling Daytona 2 comes
+  within 0.3 to 2.0 % and Sega Rally 2 is still 10 % short. Sega Rally 2's start line is rotate-and-mask and
+  load-use code (the rotate two cycles later alone is +4.3 %, the load two cycles later +4.3 %), and nothing on the
+  gain side is of that size there.
+- **Without the re-stage the same gains do balance today's design**: v65's classes cost +2.6 % / +3.9 % and the priced
+  gains are 5.1-6.0 % / 2.9-3.8 %: 2.5-3.4 % faster than today's core on Daytona 2 and level on Sega Rally 2 (0.6-1.5 % /
+  3.8-4.7 % slower if the eight-stage FP unit's cost is put on the same side, which is section 5's ledger again).
+  The re-stage spends that balance and 6 to 14 % more.
+- So the re-stage fails the condition set for it, by a margin no listed item covers, and I would not build it.
+
+**If it were built all the same: days, and how.** Not as one rewrite. One split a day, each a version on the one
+before, each with G1's whole round (twenty minutes) where the cycle counts may change only by that split's class and
+by exactly its cycle (the latency loops show it), and six alone seeds overnight:
+1. the operand choice split (the pre-chosen operand register; mid, late, load and the others +1; one redirect cycle):
+   it is one register group and the forward selects made a cycle earlier, from the terms they are made from now;
+2. the compare and CR0 a stage later (the classes exist: the reader behind a record form already waits by class);
+3. the address split from the lookup (load +1: the replay path already re-does the lookup from a register);
+4. the rotator in two stages (mid +1: the class exists since ROTF 0);
+5. the predecode and the fetch stage (two redirect cycles; no data path changes).
+Five working days if each split's proof passes first time, on the evidence of v65 (a day: form, proof, fits) and
+against the evidence of v51-v64 (a version a day for fourteen days without closing). Each day's six seeds say whether
+the next split is worth its day; by section 165's count the first (+3.3 % / +5.1 %) is the only one whose gain in
+slack I can argue for from the measurements, and it does not reach +0.9 by itself.
