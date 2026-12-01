@@ -7,7 +7,7 @@ R172-R175, R188, R192-R196, R200, R201, R202, R204 (drafts); review140's notes, 
 
 ## Handover (kept current; last updated 2026-11-29 19:50: v49 probed (102: fails, over budget); v50 built (103))
 
-**Running state (2026-12-01, 16:10; read sections 152-164):** nothing is running. The requirements: 140 in the chip, G3
+**Running state (2026-12-01, 16:30; read sections 152-165):** nothing is running. The requirements: 140 in the chip, G3
 as of 2026-12-01 (rest relaxed, CPU paths at 140, setup >= 0 at both slow corners and hold >= +0.05 ns on at least one
 of seeds 1-3; all seeds reported); no added cycle except, if a measurement asks for it, one on the multiply and one on
 the divider (decided; not used: 158); nothing removed; the ALM line. **Base: v65** (`proto/ipipe65`, passes G1; six
@@ -27,6 +27,8 @@ tree `wt/pZ65`, databases `fits/probeZ65_s1..6`).
   hand on its best seed before the FP side goes in (v65: -0.10). 164: `proto/fpisl/ppc_fpu_sfn2.sv`, the single FP unit
   with its last stage held in shape (miter-proved, zero cycles, +76 ALM): closes alone on three seeds, and with it the
   FP islands are within 0.2 ns of 140 in the chip (tree `wt/pZ65fr`).
+- 165: a re-staged pipeline priced on the traces (`tools/price65.py`, `model/price65.txt`): +9.6 % / +13.3 % of the busy
+  frame over v65 for every stage at two LUTs, +0.5 to +0.7 ns bought (est.), 600-900 ALM over the line: it does not pay.
 - Instruments: `PATHS=1 tools/alone.sh VER SEED` (`TAG=`, `XSDC=`, `XSDCF=`, `XFILES=`, `XQSF=`; never edit it while
   instances wait), `tools/asum.py`, `tools/fpsplit.py`, `tools/fpchip.py`, `tools/floor.py`, `tools/row.py`,
   `tools/g3.sh`, `tools/chipfail.tcl` + `tools/chipsum.py`, `MHZ=135 tools/prbm.sh`, `tools/pfitx.sh` for a unit alone.
@@ -6930,3 +6932,128 @@ Hold +0.120 or better.
 - The integer pipeline beside them is unchanged, as it should be: -0.51 / -0.82 / -0.84.
 - sfn2 is the single unit to take into the FP issue. It costs 76 ALM against the delivered unit; the FP group's line
   (6,054, section 84) has the single unit at 820 against today's 1,205, so the group stays under.
+
+## 165. A re-staged integer pipeline for 140: priced, not built (desk, 2026-12-01)
+
+Desk work only: no RTL, no fit. Everything marked (est.) is an estimate; the cycle counts are a rigid count on the
+replay traces by `tools/price65.py` (price63.py's method with the latency sets below and the wait window widened to
+eight cycles; `model/price65.txt`), Daytona 2 race (7,167,394 busy cycles, 132,289 hard redirects) / Sega Rally 2
+start (5,437,269, 61,152). "v65" in cycles is v62's latency set (fast 1, mid 2, late 3, load 3, compare's CR 1, a
+record form's CR0 2, CA 1); it stands +2.61 % / +3.93 % over today's core by the same count (section 134).
+
+**1. The rule and the split.** A LUT with its hop is about 1.4 ns here (0.45 + 0.96; 1.07 a hop with the units in,
+section 160) and a path has 6.4 ns at 140 after the registers' and the clock's share (section 141). With +0.9 in
+hand (section 163) that is 5.5 ns: two LUTs and three hops are 3.8-4.1 ns, three LUTs and four hops 5.2-5.6. So the
+rule is two LUTs a stage, with three only where the hops are inside one LAB group. Stage by stage, what v65 has (LUTs
+on its worst paths, from the kept fits' lists) and where it would be cut:
+
+| stage | today (LUTs on the worst paths) | cut | what is delayed |
+|---|---|---|---|
+| fetch: the BTB / I RAM into pc_q and the slot selects | 3-5 (RAM -> pc_q, -> f2_k) | +1 stage | every redirect +1 |
+| predecode (f2_w -> d.imm / d.sprn / d.cls / d.il2) | 6-7 | +1 stage (three would be the rule; the decode's hops are short, 0.6-0.7 ns, so two stages of 3-4) | every redirect +1 |
+| the head's load and the issue decision (run_ah -> issue -> the code -> the head; s_st -> hz_q) | 4-6 | the decision registered: +1 | every redirect +1; the hold's release +1 |
+| the operand choice (the file's read, the others, the coded choice) | 3-4 | +1 stage: the file and the others into a register P; the choice of P / EX's sum / EX's logic result stays at EX's input | every forward but EX's own +1; every redirect +1 |
+| EX: the adder, the logic level | 2 (the loop: operand -> the chain -> the choice) | none | - |
+| EX: the rotator and its mask / insert | 4-5 | 2 stages | rotate-class results +1 (with the choice's +1: usable 4 cycles after, today 2) |
+| EX: the compare into the CR field; CR0 of a record form in M1 | 6-7; 4-5 | 2 stages each | a compare's CR 1 -> 2; CR0 2 -> 3 |
+| EX: CA | 2 (the sum's carry); 7 (sraw / srawi's) | sraw's alone +1 | negligible (206 / 2,413 cycles) |
+| the address: the 12-bit sum into the arrays and the MRU; the micro-TLB compare | 4-5 (op_ya -> lk_pw, op_xb -> lk_pv) | +1 stage (section 134's S4) | a load's word +1 |
+| M1: the arrays' out into the way's word and the tag halves | 2 after the RAM's own 1.5-2 ns | none (or +1: the word through a register, S2) | (a load's word +1 more) |
+| M2: the hit into the hold | 3 since v64 | the hold decided a cycle later | every lookup that is not good +1, and two uops taken back, not one |
+| WB: the result's choice (the state's words, the fix, the fill) | 4-6 | +1 on WB's slow paths only | the wrong-way fix, the replay, the fill word +1 each |
+
+**2. The price, a class at a time and whole** (operand waits against v65, % of the busy frame):
+
+| piece | latency | Daytona 2 | Sega Rally 2 |
+|---|---|---|---|
+| the rotate class a cycle later | mid 2 -> 3 | +0.72 % | +2.08 % |
+| ... two later | mid 2 -> 4 | +1.51 % | +4.31 % |
+| the shifts by a register, mfspr of the system registers | late 3 -> 4 | +0.13 % | +0.03 % |
+| a load's word a cycle later | load 3 -> 4 | +1.44 % | +1.99 % |
+| ... two | load 3 -> 5 | +3.01 % | +4.33 % |
+| ... three | load 3 -> 6 | +4.95 % | +6.91 % |
+| a compare's CR to its branch | 1 -> 2 | +1.07 % | +1.64 % |
+| a record form's CR0 to its branch | 2 -> 3 | +0.74 % | +0.47 % |
+| LR / CTR and the other special sources | 1 -> 2 | +0.29 % | +0.34 % |
+| CA | 1 -> 2 | +0.003 % | +0.04 % |
+| the dependent ALU case (no bypass at EX's input) | fast 1 -> 2 | +3.49 % | +2.76 % |
+| a redirect or a misprediction, each cycle more | measured by the xrh run (section 2): rigid 1.85 % / 1.12 %, calibrated | +0.81 % | +0.68 % |
+| mfspr / mtspr | with "late" (mfspr) and the special sources; mtspr's refetch is a redirect | (in the rows above) | |
+| the multiply, the divide | not re-staged here (section 151's price stands unused: +0.046 % / +0.172 % for a cycle each) | 0 | 0 |
+
+| the whole | latency set | operand waits | redirects (est.) | the hold (est.) | **total over v65** | **over today's core** |
+|---|---|---|---|---|---|---|
+| RA: the operand choice split alone, EX's own bypass kept | fast 1, mid 3, late 4, load 4, others 2 | +2.46 % / +4.43 % | +1 cycle: +0.81 % / +0.68 % | 0 | **+3.3 % / +5.1 %** | +5.9 % / +9.0 % |
+| RB: every stage at two LUTs, EX's own bypass kept | fast 1, mid 4, late 4, load 5, compare 2, CR0 3, others 2 | +6.50 % / +10.98 % | +3 cycles (fetch, predecode, the choice): +2.43 % / +2.04 %; +4 with the issue decision: +3.24 % / +2.72 % | +0.7 % / +0.3 % (about 25,000 lookups a frame that are not good, two cycles each on Daytona 2; half that on Sega Rally 2) | **+9.6 % / +13.3 %** (+10.4 % / +14.0 % with the fourth redirect cycle) | **+12.2 % / +17.3 %** |
+| RC: RB and the load word through a register | ... load 6 | +8.42 % / +13.45 % | as RB | as RB | +11.6 % / +15.8 % | +14.2 % / +19.7 % |
+| RD: RC with no bypass at EX's input | fast 2, mid 4, late 5, load 6, compare 2, CR0 3, CA 2 | +11.93 % / +16.19 % | as RB | as RB | +15.1 % / +18.5 % | +17.7 % / +22.5 % |
+
+The pieces do not add linearly (two cycles on the load cost 2.1 times one; RB is 6.50 where its pieces sum to 6.4-7.5):
+the table's "whole" rows are counted whole.
+
+**3. The dependent-ALU case at one cycle.** It can stay, at two LUTs: EX's sum (the operand register, the adder's
+LUT and chain) into the last LUT in front of the operand registers, which chooses between the pre-chosen operand
+(the register P), the sum and EX's logic result. That is today's loop with the "others" and the file's word taken out
+of it into the stage before, and it is what RA, RB and RC assume. Its cost is not cycles; it is that this loop is
+then the pipeline's floor: on v65's worst chip seed it is operand -> the chain -> the choice -> operand, two LUTs with
+3.1 ns of routing and 2.7 ns of cells, +0.67 at 140, a period of 6.47 ns. Dropping it (RD) costs +3.5 % / +2.8 % and
+is the only way under that figure short of a faster adder.
+
+**4. The clock it would allow (est.), and the frame.**
+- Two LUTs and three hops with the registers' share: 0.74 + 0.90 + 2.9 to 3.2 = 4.5 to 4.9 ns. The paths that do not
+  follow the rule set the floor: EX's loop 6.47 ns as placed today (154 MHz); a block RAM's output into two LUTs 5.4
+  + 0.7 = 6.1 ns (164 MHz); the multiply's block 4.1 ns with a hop each side.
+- So RB's clock is about **150-155 MHz at the worst corner on a good seed (est.)**, which at 140 is **+0.5 to +0.7 in
+  hand, not the +0.9 section 163 asks for**; with the bypass dropped (RD) about 160-165 MHz (est.), +0.9 to +1.1.
+- The chip has one system clock and it is 140 (the games need it; the split is on hold, D-52). A CPU that could run
+  at 155 runs at 140. So in frame time the re-stage is its cycle cost and nothing comes back:
+
+| against | RB at 140 | RD at 140 |
+|---|---|---|
+| today's core at 140 (on the board, 4 ns short on paper) | **+12.2 % / +17.3 % slower** | +17.7 % / +22.5 % slower |
+| v65 at the clock its best chip seed closes (138 MHz: -0.10 at 140) | +8.1 % / +11.7 % slower | +13.5 % / +16.8 % slower |
+| v65 at the clock its median seed closes (131 MHz: -0.5) | +2.6 % / +6.0 % slower | +7.7 % / +10.9 % slower |
+| break-even clock against v65 at 138 / at 131, were the CPU on a clock of its own | 151 / 156 MHz; 144 / 148 MHz | 159 / 163; 151 / 155 |
+
+  Only with the CPU on a clock of its own at its full 150-155 MHz would RB come level with v65 at 138, and it would
+  still be 5-10 % behind today's core at 140 in cycles x period.
+
+**5. What could win cycles back** (each against the same busy frame):
+
+| item | gain | basis |
+|---|---|---|
+| the FP store slot (an FP store's data taken late) | -2.0 % / -2.9 % | the model, section 5; comes with the FP issue either way, so it is not the re-stage's to claim |
+| a better direction predictor | about -1.3 % / -1.1 % (est.): a quarter fewer hard redirects at RB's penalty (v65's about five cycles and three more: 8 x 0.81 % / 0.68 % a cycle, a quarter of it) | the redirect calibration; the present table is the two-bit one of D-90, a gshare-class table is not measured on these traces |
+| store-to-load forwarding in place of the replay | not priced: the traces on file do not mark a load that met a store ahead; it needs a count of loads within three uops of a store to the same word (est. under 0.5 %) | - |
+| the multiply's and the divider's cycle not spent | +0.046 % / +0.172 % not paid (section 158) | measured |
+| the TLB miss at 46 clocks against 58 | already in v65 | - |
+
+Together about -3.3 % / -4.0 % (est.), of which -2.0 % / -2.9 % is the FP store slot that v65 gets too. Against RB's
++9.6 % / +13.3 % that leaves **+6.3 % / +9.3 % slower than v65 with the same win-backs**.
+
+**6. ALM and work (est.).**
+- ALM: three to four more stages of the uop (about 250 flip-flops each), the pre-chosen operand registers (3 x 32),
+  the issue tracking for seven slots in flight where there are four (the distances from four bits to seven, the
+  classes' ready tests, the store's late data cases), two more forward sources into the "others" of each port (the
+  network that is the floor today), the rotator's and the compare's stage registers: **+600 to +900 ALM (est.)** on
+  v65's 5,476. The projection goes from about 11,790 to about 12,400-12,700: 630-930 free against the 1,200 line. **It
+  breaks the ALM line.**
+- Work: the design note 2-3 days; the RTL 6-8 days (every stage of a 4,000-line file, the issue tracking and the
+  forward selects rewritten); the bench 3-4 days (the reference model's values stand, but the latency loops, the
+  cycle-equality proofs and the planted faults are all per-latency and start again); closure rounds on six seeds and
+  the chip 5-8 days by the rate of v48-v65. **About three to four weeks (est.)**, before the FP side.
+
+**Plainly.** The arithmetic says it does not pay.
+- At the one 140 MHz clock the chip has, the re-stage is +9.6 % / +13.3 % of the busy frame over v65 (+12.2 % / +17.3 %
+  over today's core) for the form that keeps the dependent-ALU case, and it buys +0.5 to +0.7 ns in hand (est.), not
+  the +0.9 the finished CPU needs; the form that reaches +0.9 costs +15 % / +19 %.
+- Its win-backs are mostly v65's too. Net it is 6-9 % slower than v65 with the same win-backs, costs 600-900 ALM over
+  the line, and three to four weeks.
+- The cheap partial (RA: the operand choice split alone, +3.3 % / +5.1 %) takes the "others" out of the cycle that is
+  the floor today and leaves the compare into CR, the address into the MRU, the head's load and EX's loop where they
+  are: by section 153's table that is perhaps 0.3 to 0.5 ns on the best seed (est.), about what removing the multiply
+  and the divider gave, and still short of +0.9.
+- What the same arithmetic says would pay, if it were on the table: nothing in the integer pipeline's staging. The
+  0.9 ns is asked for by what is put beside the pipeline (the FP side, groups D and F), and section 162 measured that
+  cost with the units attached to nothing. A margin of that size is cheaper to look for there (how much FP and D / F
+  logic there is, and whether it can be kept from the operand side) than in 10 % of the frame.
