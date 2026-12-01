@@ -7,7 +7,7 @@ R172-R175, R188, R192-R196, R200, R201, R202, R204 (drafts); review140's notes, 
 
 ## Handover (kept current; last updated 2026-11-29 19:50: v49 probed (102: fails, over budget); v50 built (103))
 
-**Running state (2026-12-01, 18:05; read sections 167-170 first, then 152-166):** nothing is running. **The goal
+**Running state (2026-12-01, 19:20; read sections 167-171 first, then 152-166):** nothing is running. **H1 is done: v73 (`proto/ipipe73`, v65 + the 32 KiB I-cache) passes G1 and G3 at 135 on seed 1 (+0.029 / +0.016, hold +0.128; 171); it is the base for H2 and H3.** **The goal
 (decided 2026-12-01 evening): a closed 135 MHz core, one system clock (7.407 ns), on the current design, base v65.**
 G3: in the chip, rest relaxed, CPU paths at 135, setup >= 0 at both slow corners and hold >= +0.05 ns on at least one
 of seeds 1-3; all three reported; the full chip at 135 when cheap. The 140 bar is retired; the re-stage is dropped
@@ -7276,3 +7276,44 @@ said):
   the best seed before the FP issue's own logic is attached, which by section 163's slopes (0.14 to 0.40 ns a
   1,000 ALM of attached logic, about 1,900 ALM with groups D and F) asks for 0.3 to 0.75 more. **In hand needed at
   135 on the best seed before the FP side: about +0.6 to +1.0; v65 has +0.07.**
+
+## 171. H1: the I-cache at 32 KiB as main's ISB = 1 (v73); passes G3 at 135 on seed 1 (2026-12-01)
+
+`proto/ipipe73/ipipe.sv` is v65 with the first hole of section 168 closed: the I-cache has 256 sets of four ways, the
+eighth index bit taken as main takes it (`rtl/cpu/ppc_icache.sv`, ISB = 1). No stage moved and nothing was removed.
+
+- **What changed.** `idm` 2,048 words a way, `itm` and `imru` 256 entries; the fill carries its eighth bit (`fl_e`);
+  every compare against the fill's set is eight bits wide; `tg_set` is eight bits (the D side uses the low seven).
+  icbi writes its two sets on two consecutive cycles (`ic2_q` / `ic2_s`: the second set the cycle after the first, a
+  fill holding it one cycle), as main's `ib2_q` does; the instruction itself takes no longer.
+- **G1.** tb59 52 / 52, tb59k (TBK_UK, TBK_ISI) 52 / 52, wrong BTB targets 12 / 12, real mode 12 / 12, hashes 12 / 12,
+  tb59k real 16 / 16, D-eviction 16 / 16, I-eviction 16 / 16 (`logs/full73b.out`, file md5 369fc06c). Planted faults,
+  each failing 16 of 16: ISB_BREAK (the read index without its eighth bit), IC2_BREAK (the second set never written),
+  ICB_BREAK, MDC_BREAK. The second-set writes are covered: 7,040 to 64,567 a run in the stress runs.
+- **Two wrong turns in the checks, both mine.** The first form of the second-set check read the set a fixed number of
+  edges after the first write; a fill or the bench's own tag write can land there in between, so it failed 2 of 52 and
+  2 of 16 runs on a correct design. The second form checked only the edge after each write, and with it IC2_BREAK
+  failed 0 of 16: the bench's golden compare does not see a missed invalidation, so the fault is caught by the
+  assertions only. The form kept has both: the edge after every write of all four ways the set's four tags are invalid,
+  and a first-set write owes the matching second-set write within three cycles whatever `ic2_q` says.
+- **Cycles.** The latency loops are equal to v65's, pattern by pattern, under the same bench (`logs/lat73_v73.txt`,
+  `lat73_v65t.txt`): the hit path and the miss path have not moved. The random runs' totals are not a measure (+0.3 %,
+  -7.1 %, +17.9 %, +13.2 %, +10.3 %, +3.5 % by part): a different miss moves the interrupts, the runs take different
+  paths (4,609 faults against 856 on the same seed), and 54 of 154 runs are cycle-equal. The gain on the games is the
+  study's figure (+11 to +16 % / +1.4 % taken back); I have not re-measured it, my trace pricing has no I-cache in it.
+- **Area.** Map 5,493 ALM (v65 5,476: +17). M10K in the chip 433 against 417 (+16 blocks, +174,080 bits): 78 % of 553
+  in the probe; the finished core's M10K count is a study-level number (rule 16) and these 16 go on it.
+- **Alone, six seeds at 6.25 ns** (`fits/a73_s1..6`): 134.0, 133.2, 132.3, 141.3, 139.5, 128.6 MHz; mean 134.8 (v65
+  137.6; one fit's sd is 3 to 5 MHz, so the 2.8 is within one sd of a single fit and about 1.5 sd of the mean).
+- **G3 at 135** (`wt/pZ73c`, `fits/probeG73_s1..3`; rest relaxed, the bar 6.667 ns in the fitter and in synthesis):
+
+  | seed | slow 100 | slow -40 | failing | hold | ALM |
+  |---|---|---|---|---|---|
+  | 1 | **+0.029** | **+0.016** | 0 / 0 | +0.128 | 5,279 |
+  | 2 | -0.263 | -0.289 | 1 / 1 | +0.127 | 5,304 |
+  | 3 | -0.118 | -0.071 | 4 / 3 | +0.082 | 5,275 |
+
+  **Passes on seed 1.** v65's row (170) had the bar in the fitter only, so the two rows are not like for like: v65
+  +0.069 / +0.231 on seed 2, -0.36 and -0.35 on the others. The margin on the passing seed is thinner (+0.016 against
+  +0.069); the other two seeds are better. The full chip at 135 with nothing relaxed was not run for v73.
+- **Next:** H2 (return stack), then H3, on v73.

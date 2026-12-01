@@ -715,3 +715,9 @@ accesses under the page taken on trust; the board.
   behind a store to its bytes takes the store log's two-cycle hold: +0.87 % / +0.95 %. v65 as it stands is therefore
   +17.5 to +22.5 % / +8.2 % over today's core in cycles, not +2.6 % / +3.9 %. To be closed in that order, each
   zero-cycle against today's core and measured at 135 under the gate (NOTES 168).
+- **H1 closed in the prototype (v73, NOTES 171).** The I-cache at 256 sets as main's ISB = 1, icbi writing its two
+  sets on consecutive cycles. Whole bench passes, four planted faults each caught 16 of 16, latency loops equal to
+  v65's. +17 ALM, +16 M10K blocks. At 135 under the gate: +0.029 / +0.016 ns on seed 1, -0.263 / -0.289 and
+  -0.118 / -0.071 on seeds 2 and 3, hold +0.082 or better. Believed first: that the bench's golden compare would catch
+  a missed second-set invalidation. It does not (0 of 16 with the assertion loosened); the assertions carry that proof.
+  The games' gain is the speed study's figure, not re-measured.
