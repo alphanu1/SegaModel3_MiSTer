@@ -731,3 +731,18 @@ accesses under the page taken on trust; the board.
   -0.167 / -0.180, +0.084 / -0.059, -0.668 / -0.458 on seeds 1-3, the failing paths the operand side's, not the
   stack's. Wrong turns recorded: the stack worked from F2's word put the I-cache's tag compare in front of the pointer
   (-0.363); worked from F3 without the pending push it lost four cycles on a routine that starts with blr.
+- **H3, the margin items and the gate (v80, v81, v82; NOTES 174-177).** The store log's merge in one cycle: bench whole,
+  a store-then-load pair one cycle shorter; v80 (H1 + H2 + H3) failed G3 at 135 on six seeds, best -0.224. Believed:
+  that one family of paths carried the miss. Known now, from fifteen fits by family: none does; the worst family gone
+  buys 0.08 to 0.11 ns and the next one fails. Three small forms built together as v82 (a second copy of the head's
+  hold, a fifth operand group for the compare and the page test, the MRU's early read by its own address select; +55
+  ALM, the estimate was 30 to 60 for the second alone and it is a whole copy): **v82 passes G3 at 135 on seed 1,
+  +0.114 / +0.206, hold +0.140**, with H1, H2 and H3 in it; seeds 2 and 3 -0.676 / -0.688 and -0.255 / -0.280.
+  By the desk figures H2 returns 3.0 % / 1.9 % of the frame for about 1 to 1.8 % of clock; H3 0.44 % / 0.48 % for a
+  cost that is inside the seed noise (0 to 0.27 ns): H3 is the first to go if margin is short (define FM2C).
+- **The single FP unit with the early forward (NOTES 173, 178).** Built in four forms, each proved by a miter against
+  the reshaped eight-stage unit (0 mismatches in 21 M results). Alone at 135 the third form closes on one seed of
+  three. As an island in the chip it is 1.1 to 1.2 ns short: the forwarded fraction is S7's finished result in front of
+  R1's registers, and the unit is a few tenths short on other stages before the forward. Believed when the decision
+  was taken: that the seven-stage unit closing alone at 135 made the forward a matter of one stage. Known now: alone
+  fits flatter this unit; the frame cost (+0.84 % / +0.61 %) is still the model figure, not a run.

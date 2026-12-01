@@ -7,7 +7,7 @@ R172-R175, R188, R192-R196, R200, R201, R202, R204 (drafts); review140's notes, 
 
 ## Handover (kept current; last updated 2026-11-29 19:50: v49 probed (102: fails, over budget); v50 built (103))
 
-**Running state (2026-12-01, 19:20; read sections 167-171 first, then 152-166):** nothing is running. **H1 is done: v73 (`proto/ipipe73`, v65 + the 32 KiB I-cache) passes G1 and G3 at 135 on seed 1 (+0.029 / +0.016, hold +0.128; 171); it is the base for H2 and H3.** **The goal
+**Running state (2026-12-01, 23:00; read sections 171-177 first, then 167-170):** **v82 (`proto/ipipe82`: v65 + H1 the 32 KiB I-cache + H2 the return stack + H3 the store log's merge in one cycle + three margin items) passes G1 and G3 at 135 on seed 1 (+0.114 / +0.206, hold +0.140; 177); it is the base.** The bench is now `proto/ipipe75/tb75.cpp` / `tb75k.cpp` with TB74R (`tools/sim75.sh`, `sim75k.sh`, `full75.sh VER`, `lat75.sh VER`). The single FP unit with the early forward is `proto/fpef/ppc_fpu_sfn3.sv` (173; its third form, kept as `ppc_fpu_sfn3_c.sv`, closes alone at 135 on one seed of three; the island beside v80 is `wt/pZ80f`, `fits/probeG80g_s*`). Earlier state: **H1 is done: v73 (`proto/ipipe73`, v65 + the 32 KiB I-cache) passes G1 and G3 at 135 on seed 1 (+0.029 / +0.016, hold +0.128; 171); it is the base for H2 and H3.** **The goal
 (decided 2026-12-01 evening): a closed 135 MHz core, one system clock (7.407 ns), on the current design, base v65.**
 G3: in the chip, rest relaxed, CPU paths at 135, setup >= 0 at both slow corners and hold >= +0.05 ns on at least one
 of seeds 1-3; all three reported; the full chip at 135 when cheap. The 140 bar is retired; the re-stage is dropped
@@ -7403,3 +7403,229 @@ bit an operand). EF = 0 is ppc_fpu_sfn2. Checks in the unit: R6's sign and expon
 S7's result every clock; the fraction facts; the trailing-zero count where a sticky can read it; an S7 operand only
 with S7 full and its producer without OE / UE. Planted: EFK_BREAK (the carry's version never chosen), EFT_BREAK (the
 rounded-up count not taken).
+
+## 174. H3: the store log's merge in one cycle (v79, v80); six seeds of v80 at 135, none passes (2026-12-01)
+
+`proto/ipipe80/ipipe.sv` is v78 with the third hole of section 168 closed.
+
+- **What changed.** A load found behind a logged store held the pipeline two cycles: S_FM1 chose the hitting way's word
+  and each byte's source from WB's copies, S_FM2 merged. Now the word and the byte sources are chosen as the load
+  leaves M2, in S_RUN: from M2's own four words, hit and address, against the three logged stores and the store in
+  WB, which is the log's entry 0 after that edge if it leaves. S_FM1 is not entered; S_FM2 is as it was. The hold is
+  one cycle. Not zero: zero puts the merge on M2's load word into the operands (the study's own remark).
+  - v79 made the log's next state first and compared after it: wb_v -> st_go -> the next state -> the compare ->
+    fb_sel was -0.088 in its seed 1. v80 compares each of the four stores from registers and joins "the store leaves"
+    last.
+- **G1** (`logs/full80.out`): tb 52 / 52, tbk 52 / 52, wrong BTB targets 12, real 12, hashes 12, tbk real 16, D- and
+  I-eviction 16 + 16; 180,597 merges in tb's 52 runs (the bench's store-then-load blocks: a word, half or byte store,
+  one store in three followed by a second to the same word, the load of a word, half or byte zero to two places
+  behind). The merge and the word are also checked every time against WB's copies (two assertions). Planted:
+  FMS_BREAK (the store leaving WB not seen) 15 of 16, FBS_BREAK (the lanes not looked at) 14, RAW_BREAK (way 0's word
+  always) 10; RSC 11, RST 8, ISB / IC2 / MDC 16.
+  - The first bench had too few adjacent pairs: FMS_BREAK failed 5 of 16. The blocks were made one in five of the
+    program's blocks, two in three with the load right behind the store.
+- **Cycles** (`logs/lat75_v80.txt`): the 37 other loops equal to v78's; the six store-then-load loops one cycle shorter
+  each (11 -> 10; with a use of the loaded value 13 -> 12). The study's price for the two-cycle hold is +0.87 % /
+  +0.95 %; half of it comes back (-0.44 % / -0.48 %, its figure, not re-measured).
+- **Area.** Map: see the gate row (v78 5,553).
+- **G3 at 135** (`wt/pZ80c`, `fits/probeG80_s1..6`; rest relaxed, the bar in the fitter and synthesis; six seeds because
+  a build is taken from whichever seed closes):
+
+  | seed | slow 100 | slow -40 | failing | hold | worst path |
+  |---|---|---|---|---|---|
+  | 1 | -0.331 | -0.331 | 9 / 9 | +0.093 | op_yb -> crl_q |
+  | 2 | -0.370 | -0.283 | 27 / 18 | +0.118 | the divider's d_q -> d_rz |
+  | 3 | -0.331 | -0.253 | 8 / 2 | +0.111 | op_x -> op_xb |
+  | 4 | -0.411 | -0.380 | 31 / 25 | +0.110 | ex_v -> exq_b; lr_q -> redir_tgt_q (-0.362, eleven bits) |
+  | 5 | -0.224 | -0.137 | 3 / 4 | +0.094 | m1_rf -> crl2_q |
+  | 6 | -0.330 | -0.214 | 29 / 21 | +0.128 | wb.sz -> wb_dq4; wb_ea -> rpl_ea_q |
+
+  **None passes; the best is 0.224 short.** Hold is positive on all six (v79's seed 2 read -0.049: that fit is not a
+  build). v79 on seeds 1-3: -0.182 / -0.068, -0.500 / -0.311, -0.079 / +0.017.
+  - Seed 4's second family is H2's own: LR against the stack's address sat in front of the redirect address
+    register's enable. v81 loads that register whenever EX is live (it is read only the cycle after a miss).
+- **The trend.** Best seed of three: v73 +0.016, v78 -0.059, v79 -0.079, v80 -0.224 (of six). Each hole closed costs a
+  tenth of a nanosecond or so on a design that had none to give.
+
+## 175. Where margin would come from at 135: the failing paths of fifteen fits by family (desk, 2026-12-01)
+
+`tools/fam135.py` over `fits/probeG73_s1..3`, `probeG78_s1..3`, `probeG79_s1..3`, `probeG80_s1..6` (one passes): every
+failing path at either slow corner put in one of six families; for each fit its worst family and what the fit would
+read with that family gone (the worst of the others).
+
+```
+
+A into the operand registers         fails in  8 fits, the worst family in 2 (mean gain if gone -0.090), worst -0.331
+B operand registers into EX / M1     fails in  9 fits, the worst family in 4 (mean gain if gone -0.114), worst -0.331
+C the hold and the flush             fails in  7 fits, the worst family in 2 (mean gain if gone -0.308), worst -0.668
+D fetch and predecode                fails in  6 fits, the worst family in 2 (mean gain if gone -0.086), worst -0.273
+E multiply / divide                  fails in  3 fits, the worst family in 2 (mean gain if gone -0.111), worst -0.500
+F the rest (M2 / WB)                 fails in  8 fits, the worst family in 2 (mean gain if gone -0.080), worst -0.362
+```
+
+- **No family carries the miss.** Fourteen failing fits; the worst family is the operand side in six (A into the
+  operand registers two, B out of them into EX's and M1's registers four), the hold and the flush in two, fetch in two,
+  the multiply / divide in two, M2 / WB in two. With the worst family gone a fit gains 0.08 to 0.11 ns in the mean and
+  then fails on the next one. The floor is flat to a tenth of a nanosecond across the whole pipeline, which is what a
+  timing-driven fit of a design at its limit looks like.
+- **The one family that is worth more than a tenth when it is the worst: the hold and the flush** (C: run_ah ->
+  hr_a / hr_b / h.imm, ex_v -> exq_b, m2.st / msr_q / lr_q -> flq). Two fits, -0.668 -> -0.101 and -0.411 -> -0.362; it
+  fails in seven of the fourteen. It is also the cheapest to touch: the hold already has copies by bank (v62), and a
+  further copy for the head's read registers (hr_a, hr_b, h.imm: about 100 registers) is one register and no logic,
+  under 10 ALM. flq's inputs are the miss tests of EX and M2; v81's change takes LR's compare off the address register
+  but not off flq.
+- **The operand side (A and B) is the family that fails most often (in 12 of 14) and is never far down**, but it is
+  the one already worked hardest (sections 147-163: seven register groups, coded selects, the hold copies; the
+  selects a cycle ahead do not fit the LUT). B's repeating sinks are crl_q / cr_q / crl2_q (the CR logicals' and the
+  record forms' bits from op_xb / op_yb / m1_rr / m1_rf: five fits) and lk_pv / lk_pw / lk_ue / lk_any (the lookup's
+  registers from op_xa / op_xb: four fits). A copy of the operand bits those two sinks read (CR: the low bits of
+  op_yb; the lookup: op_xa's page bits) is 20 to 40 registers each, 15 to 30 ALM, and by section 160's hop table a
+  hop saved is 0.3 to 0.5 ns on those paths. Of everything on the operand side this is the most margin for the area.
+- **Fetch** (D: qn -> imu_q / il_pg, exc_q -> imu_q, the RAM -> f2_k): 0.08 to 0.27. The MRU's early read (imu_q) takes
+  the fetch enable and the flush in its address; a kept copy of its address select is a few ALM.
+- **Multiply / divide** (E): seed noise on a block that is otherwise clear (section 151: a cycle there gains nothing).
+- **What this says about order.** Ranked by margin for area: (1) the hold's copy for the head's registers, under 10 ALM,
+  takes the largest single miss away where it occurs; (2) copies for the CR and the lookup sinks, 30 to 60 ALM, the
+  most frequent family; (3) imu_q's address, a few ALM. All three together are a guess of 0.1 to 0.2 ns on the mean
+  seed, which is the size of the miss on v78 and v79 and less than v80's. None of it is measured; each is one form
+  and three seeds.
+
+
+## 176. H2 and H3 each: the frame gain against the clock it costs (desk, 2026-12-01)
+
+Asked: if the clock has to come down for them, is each worth keeping. Speed is clock times work per cycle, so a hole
+closed is worth keeping when the cycles it takes back (in % of the busy frame) exceed the clock it costs (in % of the
+period, 7.407 ns at 135: 0.1 ns is 1.35 %).
+
+| | cycles taken back, Daytona 2 / Sega Rally 2 | where the figure is from | slack lost, slow 100, seeds 1-3: best seed; mean | as % of the period | net at that cost |
+|---|---|---|---|---|---|
+| H1, the 32 KiB I-cache (v65 -> v73) | 11 to 16 % / 1.4 % | the study's cache model on the retired pcs | none (v65 +0.069; v73 +0.029; the bar was in synthesis for v73 only) | 0 | +11 to +16 % / +1.4 % |
+| H2, the return stack (v73 -> v78) | 3.0 % / 1.9 % | the study's count, calibrated on two RTL runs | 0.075 ns (+0.016 -> -0.059, worst corner); 0.13 ns (-0.117 -> -0.250) | 1.0 %; 1.8 % | +2.0 to +1.2 % / +0.9 to +0.1 % |
+| H3, the merge in one cycle (v78 -> v79; -> v80) | 0.44 % / 0.48 % | the study's count (a floor) | v79: 0.02 ns best, 0.00 mean; v80: 0.27 ns best of three, 0.09 mean (0.17 best of six against v78's best of three) | 0 to 0.3 %; 1.3 to 3.7 % | +0.4 % at best; -0.9 to -3.2 % at v80's readings |
+
+- **H1 is free and is the largest.** It stays whatever the clock.
+- **H2 pays for itself.** At the tenth of a nanosecond it reads as costing, it returns two to three times that on
+  Daytona 2 and about breaks even to +0.9 % on Sega Rally 2. At a lower clock it is still worth keeping: its gain is
+  in cycles and does not shrink with the clock.
+- **H3 does not pay for a tenth of a nanosecond.** 0.44 % / 0.48 % against 1.35 % of clock. It is worth keeping only
+  if it is free, and whether it is free is inside the seed noise: v79 read level with v78, v80 (the same logic with
+  the compare reshaped, meant to be easier) read 0.1 to 0.27 worse. One design's three seeds spread 0.75 ns here
+  (v78: +0.084 to -0.668), so a difference of a tenth between two designs on three seeds each is not a measurement.
+  If margin is short, H3 is the first to go: it comes out by a define (FM2C in v79 / v80 restores the two-cycle
+  merge) and takes its 17 ALM with it.
+- **What these figures are not.** None of the three gains is an RTL run of the prototype on the games (it has no
+  bus port). The clock costs are differences of best seeds, three seeds a design. The ranking (H1, then H2, H3 last)
+  does not depend on either caveat; the size of H3's cost does.
+
+## 177. v81 (the redirect's address out from behind the miss) and v82 (the three margin items); v82 passes G3 at 135 on seed 1 (2026-12-01)
+
+**v81** = v80 with `redir_tgt_q` loaded whenever EX is live, not only on a miss (it is read the cycle after a miss, and
+EX is not live then): LR's compare with the stack's address no longer enables thirty address bits; it still sets the
+flush. Bench whole (`logs/full81.out`: every part passing; planted RTG_BREAK, a wrong return's address not loaded, 11
+of 16; the other eight as v80); latency loops equal to v80's. In the chip at 135 (`fits/probeG81_s1..3`): -0.364,
+-0.740 / -0.853, -0.340 / -0.420; hold +0.119 or better. Worse than v80's three seeds by the reading, on other
+families (the hold; M2 / WB): seed noise, not this change, but no gain shown either.
+
+**v82** = v81 with section 175's three items (`proto/ipipe82/ipipe.sv`):
+1. **A second copy of the head's hold** (`run_ai`, its own LUT `rn_i`, and the issue made from it, `issue_ek`) for two
+   of the head's four load codes (hl0, hl1: the low half of the head and hr_a, hr_b). One register, one LUT.
+2. **A fifth operand group** (`op_xc`, `op_yc`, loaded by a kept copy of the rotator group's 4:1) for the compare
+   (c_eq, c_lt, c_gt) and the micro-TLB's page test (uhb, samepg). This is not the 30 to 60 ALM of section 175: the
+   compare reads all 32 bits of both operands and the page test the top 20, so it is one whole copy, 64 registers
+   behind 64 4:1 selects.
+3. **The MRU's early read by its own kept address select** (`im_rm`, with the redirect's go made again from the
+   registers, `fr_gm`).
+- **G1** (`logs/full82.out`): tb 52 / 52, tbk 52 / 52, wrong BTB targets 12, real 12, hashes 12, tbk real 16, D- and
+  I-eviction 16 + 16. Planted: RAI_BREAK (the second issue without the hold) 16 of 16, NXC_BREAK (a low bit turned on
+  the compare's copy) 16, IRM_BREAK (the redirect's set not taken by the MRU's read) 16; the eight carried 8 to 16.
+  Assertions: the ten copies of the hold equal; the compare's group equal to the rotator's; the MRU read a cycle
+  early equal to the array (v62's). Latency: all 43 loops equal to v80's.
+- **G3 at 135** (`wt/pZ82c`, `fits/probeG82_s1..3`; rest relaxed, the bar in the fitter and synthesis):
+
+  | seed | slow 100 | slow -40 | failing | hold | worst family |
+  |---|---|---|---|---|---|
+  | 1 | **+0.114** | **+0.206** | 0 / 0 | +0.140 | - |
+  | 2 | -0.676 | -0.688 | 9 / 9 | +0.083 | the CR's read into EX: ex_v -> exq_b (one path), then ex_v -> ex_crf_q -0.302 |
+  | 3 | -0.255 | -0.280 | 3 / 5 | +0.105 | M2 / WB (-0.280), then the operand registers (-0.017) |
+
+  **Passes on seed 1**, with the most in hand of any version at 135 (v65 +0.069, v73 +0.016). It carries H1, H2 and
+  H3.
+- **What the three items did, as far as three seeds say.** Seed 3 has one family left where v80's had three or more;
+  the operand side is nearly clear on it (-0.017). Seed 2 fails on the hold and the flush by 0.69 all the same: but
+  not on the head's registers: it is one path, ex_v -> exq_b (the CR bit a CR logical reads, taken from the forwarded CR as the head
+  leaves for EX; v80's seed 4 had it at -0.411), then ex_v -> ex_crf_q beside it. My family table put these under
+  "the hold and the flush" by the register's name; they are the CR's forward. No item touched them. So: the gate is
+  passed; the head's hold no longer shows; the CR's read into EX is the next single path.
+- **Area.** Map 5,625 ALM: +55 over v80 (5,570), of which the fifth operand group is nearly all; +132 over v73 for H2,
+  H3 and the margin items together. In the chip 5,449 to 5,458. M10K 433, as v73.
+
+## 178. The single FP unit with the early forward: four forms alone, and as an island in the chip (2026-12-01)
+
+Section 173 has the design. `proto/fpef/ppc_fpu_sfn3.sv` is the fourth form; the first three are kept beside it
+(`ppc_fpu_sfn3_a.sv`, `_b.sv`, `_c.sv`).
+
+**Proof** (`proto/fpef/miter_ef.sv`, `main_ef.cpp`, `tools/mef.sh`): the unit against the reshaped eight-stage unit
+(`ppc_fpu_sfn2`, Q0 = 1). An operand marked for the forward is, for the seven-stage unit, the result its S7 forms in
+that cycle; the eight-stage unit is given that value as a plain operand; the seven-stage unit's valid, tag, value and
+every flag, a clock later, against the eight-stage unit's, every clock. Operands of every single-format kind (zero,
+infinity, NaN, the denormal range, near overflow, near the tiny boundary, near-cancelling, all-zero and all-one
+fractions), all seven ops, every rounding mode, the control bits random one op in four. Six seeds of 4,000,000
+cycles for each form: 24 M cycles, 21.0 M results, 7.46 M ops with a forwarded operand (4.25 M of them frB, 1.55 M
+with two or three), **0 mismatches**, for each of the four forms. Planted (fourth form): EFK_BREAK (the carry's
+version never chosen) 3,700 to 3,900 mismatches a seed; EFT_BREAK (the rounded-up trailing-zero count not taken)
+stopped by the unit's own check on every seed. **Latency**: a forwarded operand is taken in the producer's seventh
+cycle, so a dependent issues six cycles behind its producer; any other reader takes the output register at seven.
+
+**Alone at 135** (`proto/fits/sfn3ef_135_s*`, `sfn3efb_*`, `sfn3efc_*`, `sfn3efd_*`; every input and output behind a
+register; setup slow 100 / slow -40):
+
+| form | seed 1 | seed 2 | seed 3 | ALMs |
+|---|---|---|---|---|
+| seven stages, no forward (169) | +0.749 / +0.623 | +0.692 / +0.313 | +0.479 / +0.125 | 1,127 |
+| 1: the carry chooses R1 at the end of S1 | -0.330 / -0.661 | -0.656 / -0.553 | -0.214 / -0.614 | 1,382-1,392 |
+| 2: only the amount's top bits chosen in S2 | -0.422 / -0.710 | -0.095 / -0.332 | -0.758 / -0.858 | 1,383-1,386 |
+| 3: all of R1 kept twice, S2 chooses (today's unit's way) | -0.070 / -0.470 | **+0.698 / +0.644** | -0.123 / -0.088 | 1,597-1,601 |
+| 4: only the fields the carry can change kept twice | -0.222 / -0.578 | -0.107 / -0.354 | +0.124 / -0.177 | 1,515-1,522 |
+
+- The third form closes on one seed of three; the fourth, 80 ALM smaller, on none (0.18 short at -40 on its best).
+  The misses are one to three paths: the forward's mark or the kept exponent through S1's 3:2 and add (the level
+  the operand select adds in front of S1; the seven-stage unit without the forward had 0.56 to 0.89 there).
+- The forward costs 390 to 470 ALM on the unit (S1 twice, the kept fields, two counts, R6's fields).
+
+**As an island beside v80 in the chip at 135** (`wt/pZ80f`, `fits/probeG80g_s1..3`: v80, the double unit's 12-clock
+island as in section 170, and the fourth form with its marks from the shift register; the islands fitted at the
+clock, the pipeline under the bar in the fitter and synthesis). A first set of fits stopped in synthesis: my
+generator had put the islands in the wrong module of the file.
+
+| | seed 1 | seed 2 | seed 3 |
+|---|---|---|---|
+| the whole, slow 100 / -40 | -1.135 / -1.235 | -1.147 / -1.141 | -1.189 / -1.373 |
+| the single unit's own worst | -1.135 | -1.147 | -1.189 |
+| the integer pipeline's own worst | -0.095 | -0.471 | -0.302 |
+| hold | +0.105 | +0.105 | +0.116 |
+
+- **The unit does not close in the chip: 1.1 to 1.2 ns short**, and not on one family. By the register a path ends in
+  (`probe_worst.txt`, slow 100, seeds 1 / 2 / 3):
+  - the forwarded fraction's sinks, which the alone fits passed: the addend's pre-shift (R1's bq, both versions) -1.14 /
+    -1.15 / -1.19; the multiplier's inputs -0.76 / -1.04 / -0.58; the addend -0.65 / -0.82 / -0.53; a NaN's payload
+    -0.86 on seed 2. These are R6 -> S7's result -> the fraction -> R1: S7 whole in front of R1's registers, seven or
+    eight levels to bq (one level behind the result, as section 173 named it), and six to the plain registers.
+  - S7 itself into the output register -0.69 / -0.29 / (passes); the amount's top bits -0.61 / -0.46 / -0.89; R6's
+    kept exponent -0.22 / -0.34 / -0.42 (the fields S6 now makes for the consumer).
+  - stages the forward does not touch: S2's alignment -0.31 / - / -0.44, S4 -0.52 / - / -0.32. The reshaped unit
+    without the forward was itself -0.38 / +0.25 / -0.24 as an island beside v65 (170): in the chip this unit is a few
+    tenths short before the forward is added.
+  - the double unit's island beside it: -0.31 / -0.46 / +0.05 (170: its own worst was not the islands' worst).
+- **The pipeline is not hurt by the islands**: its own worst beside them (-0.095, -0.471, -0.302) is level with v80
+  without them (-0.331, -0.370, -0.331).
+- **What it would take** (not built): the forwarded fraction must not be S7's finished result. The rounding add's two
+  outcomes are known a stage early in all but the increment (not rounded up: the kept bits; rounded up: the kept bits
+  plus one at the place), so S6 can keep both sums in R6 and S7's part of the forward is one select by the increment
+  and the special cases, two levels in front of R1's registers where there are now six to eight. That is an adder and
+  about 50 registers more in S6, and S6's own exponent fields are already 0.2 to 0.4 short in the chip. With that
+  and the unit's standing few tenths, I do not expect the seven-stage unit with the forward to close at 135 in the
+  chip without more of the unit's stages being reworked; the alone fits (one seed of three, third form) flatter it.
+- **The frame cost is not measured.** +0.84 % / +0.61 % is the run on file of today's six-stage unit without its
+  forward: the same distance for a dependent, but every other reader of a single result a cycle earlier than here. A
+  run needs this unit in the core with the core's own FP issue (its forward is switched off where SFN is set:
+  `FEFE = ... && !SFN` in ppc_core.sv) on the replay bench. Until then it is a model figure, and an optimistic one.
