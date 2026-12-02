@@ -7,7 +7,7 @@ R172-R175, R188, R192-R196, R200, R201, R202, R204 (drafts); review140's notes, 
 
 ## Handover (kept current; last updated 2026-11-29 19:50: v49 probed (102: fails, over budget); v50 built (103))
 
-**Running state (2026-12-01, 23:00; read sections 171-177 first, then 167-170):** **v82 (`proto/ipipe82`: v65 + H1 the 32 KiB I-cache + H2 the return stack + H3 the store log's merge in one cycle + three margin items) passes G1 and G3 at 135 on seed 1 (+0.114 / +0.206, hold +0.140; 177); it is the base.** The bench is now `proto/ipipe75/tb75.cpp` / `tb75k.cpp` with TB74R (`tools/sim75.sh`, `sim75k.sh`, `full75.sh VER`, `lat75.sh VER`). The single FP unit with the early forward is `proto/fpef/ppc_fpu_sfn3.sv` (173; its third form, kept as `ppc_fpu_sfn3_c.sv`, closes alone at 135 on one seed of three; the island beside v80 is `wt/pZ80f`, `fits/probeG80g_s*`). Earlier state: **H1 is done: v73 (`proto/ipipe73`, v65 + the 32 KiB I-cache) passes G1 and G3 at 135 on seed 1 (+0.029 / +0.016, hold +0.128; 171); it is the base for H2 and H3.** **The goal
+**Running state (2026-12-02, 04:40; read sections 181-185 first, then 171-180):** nothing is running. **v83 (`proto/ipipe83`: v82 + the predecode's SPR classes held in shape) is the latest version: bench whole; alone at 135 -0.272 / -0.389 / -0.040 (v82 alone passes on seed 1 of six); with the FP islands its pipeline passes on seed 1 (+0.085) and fails on 2 and 3 (184).** The single FP unit is decided: seven stages, no forward (`ppc_fpu_sfn2`, Q0 = 0); as an island it closes on about one fit in four. The FP units' presence costs the pipeline about 0.4 ns through the synthesis (183); two registers on each operand across the boundary (185); no LogicLock under this licence. H3 (define FM2C takes it out) is the first to go if margin is short. Instruments added: `tools/isl.py`, `fam135p.py`, `fploc.py`, `pathnodes.tcl`, `gsta.sh` (a timing script under the three-job gate), `mkisl.py`. Earlier state (2026-12-01, 23:00): **v82 (`proto/ipipe82`: v65 + H1 the 32 KiB I-cache + H2 the return stack + H3 the store log's merge in one cycle + three margin items) passes G1 and G3 at 135 on seed 1 (+0.114 / +0.206, hold +0.140; 177); it is the base.** The bench is now `proto/ipipe75/tb75.cpp` / `tb75k.cpp` with TB74R (`tools/sim75.sh`, `sim75k.sh`, `full75.sh VER`, `lat75.sh VER`). The single FP unit with the early forward is `proto/fpef/ppc_fpu_sfn3.sv` (173; its third form, kept as `ppc_fpu_sfn3_c.sv`, closes alone at 135 on one seed of three; the island beside v80 is `wt/pZ80f`, `fits/probeG80g_s*`). Earlier state: **H1 is done: v73 (`proto/ipipe73`, v65 + the 32 KiB I-cache) passes G1 and G3 at 135 on seed 1 (+0.029 / +0.016, hold +0.128; 171); it is the base for H2 and H3.** **The goal
 (decided 2026-12-01 evening): a closed 135 MHz core, one system clock (7.407 ns), on the current design, base v65.**
 G3: in the chip, rest relaxed, CPU paths at 135, setup >= 0 at both slow corners and hold >= +0.05 ns on at least one
 of seeds 1-3; all three reported; the full chip at 135 when cheap. The 140 bar is retired; the re-stage is dropped
@@ -7860,3 +7860,88 @@ F2's word -> d.*). Section 181's "not established" is withdrawn: with six seeds 
 - hold the predecode's shape so the synthesis cannot re-form it deep when the FP units arrive: its class tests as
   kept terms (as the single unit's S7 was held in section 163), measured as the island tree again. This is the 0.4 ns.
 - then the units' second operand register and their regions, with the tied form as the measure.
+
+## 184. Item 1: the predecode's SPR classes held in shape (v83); and why the synthesis deepens it, not found (2026-12-02)
+
+**What is deep.** Every deep predecode path of the island fits (to d.sprd, d.cls, d.il2, d.spw) runs through one thing:
+the SPR number's index (`sprx`: eighteen constants and the BAT range, default 7), formed whole and then compared with
+7 to say "this is a register mfspr reads through the SPR path" or "one mtspr writes through it". With the FP units in
+the design the synthesis makes that eleven cells deep; without them seven (183).
+
+**The form (`proto/ipipe83/ipipe.sv`, v82 + this).** The two class bits are made straight from the SPR number's two
+halves, each half against its sets in one LUT (ten kept terms), joined in one more: `f2_srd`, `f2_spw`, two levels from
+F2's word, every term `keep`. The index itself (d.sprn) is still sprx; the two classes no longer wait for it.
+Nothing else of the decode is touched.
+- **Proof.** The two classes against sprx for all 1,024 SPR numbers: no difference (the tables worked through in
+  Python, and an assertion in the file on every word in F2). Bench whole (`logs/full83.out`: tb 52 / 52, tbk 52 / 52,
+  bt 12, real 12, hashes 12, tbk real 16, D- and I-eviction 16 + 16); planted SRD_BREAK (XER's number left out of the
+  class) fails 16 of 16; the eight carried 8 to 16; all 43 latency loops equal to v82's. No cycle.
+- **Area.** Map 5,630 ALM (v82 5,625: +5). In the chip 5,408 to 5,436.
+
+**Measured** (135, rest relaxed, the bar in the fitter and synthesis; `fits/probeG83_s*`, `probeG83g_s*`):
+
+| | seed 1 | seed 2 | seed 3 | predecode: levels; worst |
+|---|---|---|---|---|
+| v83 alone, the pipeline's worst (slow 100 / -40) | -0.272 / -0.168 | -0.389 | -0.040 / -0.053 | 7, 7, 7; +0.054, +0.571, +0.707 |
+| v83 with the islands (the seven-stage unit), the pipeline's own worst | **+0.085** | -0.636 | -0.889 | 9, 8, 8; +0.626, +0.346, -0.234 |
+| ... the single unit / the double unit | -0.270 / +0.222 | -0.040 / +0.891 | +0.045 / -0.169 | |
+| v82 with the islands, for comparison (183) | -0.301 | -0.655 | -0.555 | 11, 13, 13; +0.288, -0.655, -0.141 |
+
+- **The chain is gone and the predecode is no longer the pipeline's worst path with the units present** (it was in
+  seven island fits of fifteen). It is eight or nine levels, not seven: the levels left are the decode's own (the
+  class, the size, the index), none of them the SPR compare, and all but one path are positive.
+- **One island seed now passes on the pipeline's side (+0.085), which none of v82's fifteen did.** The other two fail
+  elsewhere: the MRU's early read (fr_c0 -> imu_q, -0.636) and the flush from M2 (m2.xf -> flq, -0.889). The mean with
+  islands is where it was (-0.48 against -0.50). Holding the predecode took the predecode out; it did not take the
+  0.4 ns out.
+- **v82 alone is not made worse**: v83 alone reads -0.272, -0.389, -0.040 against v82's six seeds +0.114 to -0.688
+  (mean -0.16). Inside the spread; no seed of the three passes.
+
+**Why the synthesis picks the deep form: not found.** What was learned cheaply:
+- It is the synthesis, not the fitter (the cells on the path carry the synthesis's names) and the same RTL gives the
+  pipeline 7,124 ALUTs of its own without islands and 7,181 to 7,210 with them: the deep form is not a smaller one.
+- The synthesis does read the constraints (two island trees with different synthesis-time lines, from identical RTL,
+  come out 13,639 ALUTs under the pipeline's hierarchy against the original island tree's 13,252). But relaxing the
+  islands' own paths during synthesis (`wt/pZ82r`: four clocks on them, for the synthesis only) and putting them under
+  the bar (`wt/pZ82q`) give the same netlist and the same fit to the last digit on the seed run of both, with the
+  predecode at 8 levels on that seed and 11 on the others. So "the synthesis spends its speed on the FP units' long
+  paths" is neither shown nor ruled out, and the constraint is not a lever I can steer it with.
+- What works is structure in the RTL that it may not re-form. For the FP issue that means: logic of the integer side
+  that is near the line and written as "build the whole value, then test it" should be written as kept terms before
+  the FP units go in. The predecode's SPR index was the one such place the fits pointed at; the next two the island
+  fits point at are the MRU's early read and the flush from M2.
+
+## 185. Item 2: a second operand register on the units' side; regions are not to be had (2026-12-02)
+
+**The form (`proto/ipipe83u`, a measurement).** Section 182's tied islands on v83, with one more register on every
+operand: the pipeline's register -> a boundary register (`tq_*`, kept, free to sit between) -> the harness's input
+register beside the unit. Results as before (the harness's output register, then one on the pipeline's side).
+- **Regions: not available.** I gave each unit a floating region sized by the fitter. Quartus 17 Lite answers
+  "Current license file does not support LogicLock regions" and removes them; the fit with them is the fit without, to
+  the digit (`probeG83u_s2` = `probeG83t_s2`). The two other region fits were stopped. Holding a unit in a place under
+  this licence means location assignments by cell, which section 144 found does not survive the fitter. Not built.
+
+**Measured** (`fits/probeG83t_s1..3`; beside it section 183's tied form with one register, which was on v82 with the
+decoded-op unit, so the units' columns compare a little unlike with unlike):
+
+| | seed 1 | seed 2 | seed 3 |
+|---|---|---|---|
+| the pipeline's own worst, two registers | -0.392 | -1.746 | -0.080 |
+| ... one register (183) | -0.430 | -0.190 | -0.558 |
+| the single unit, two registers | -0.397 | -1.175 | -0.887 |
+| ... one register | -1.254 | -0.412 | -0.972 |
+| the double unit, two registers | -0.087 | -0.430 | -0.114 |
+| ... one register | -1.003 | -0.244 | -0.864 |
+| boundary paths either way | above +1.5 | above +1.5 | above +1.5 |
+| hold | +0.114 | +0.119 | +0.129 |
+
+- **The double unit gains from the second register** (mean -0.70 -> -0.21). **The single unit does not, on these three
+  seeds** (mean -0.88 -> -0.82): its own island spread is a nanosecond (183), and three seeds cannot show a few tenths
+  on it.
+- **The pipeline is where it was, with one outlier that is H3's**: seed 2's -1.746 is M2's page-valid -> the hit ->
+  the store log's compare -> fb_sel, seven levels with 5.3 ns of routing (ten paths). The same sink is -0.24 on seed 1
+  and -0.46 in v83's island seed 3. Without it seed 2 reads -0.60. H3's byte-source choice as the load leaves M2 is
+  the most fragile thing I have added; section 176 already ranks it first to go, and FM2C takes it out.
+- Hold rose with the second register (+0.114 or better; one register had +0.051 on a seed).
+- **So for the FP issue:** two registers on each operand between the pipeline and a unit, one on the way back on each
+  side; no region to rely on.

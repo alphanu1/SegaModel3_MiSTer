@@ -763,3 +763,12 @@ accesses under the page taken on trust; the board.
   cost the pipeline no more than untied, but lose a nanosecond themselves; they want a second operand register on
   their own side. Recorded wrong turns: an interim reading of nine fits called the cost "not established"; a planted
   fault that read a tied-off input and so could not fail.
+- **The predecode held in shape (v83) and the units' boundary (NOTES 184, 185).** The SPR number's two classes as kept
+  terms, two levels from F2's word (+5 ALM, no cycle, proved over all 1,024 SPR numbers and by the bench). With the FP
+  islands the predecode is 8 to 9 levels (11 to 13) and no longer the pipeline's worst path; one island seed of three
+  now passes on the pipeline's side (+0.085). The mean with islands did not move (-0.48): the pressure shows next at
+  the MRU's early read and the flush from M2. Why the synthesis deepens integer logic when the units are present was
+  not found: it is the synthesis, it is not an area trade, and two different synthesis-time constraints gave the same
+  netlist. A second register on each operand helps the double unit tied to the pipeline (-0.70 to -0.21 in the mean).
+  Believed: that each unit could be given a region. Known now: Quartus 17 Lite removes LogicLock regions (licence).
+  Seen again: H3's byte-source choice is the pipeline's worst path by a nanosecond on one seed (-1.746).
