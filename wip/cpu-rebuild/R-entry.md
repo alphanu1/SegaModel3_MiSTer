@@ -746,3 +746,20 @@ accesses under the page taken on trust; the board.
   R1's registers, and the unit is a few tenths short on other stages before the forward. Believed when the decision
   was taken: that the seven-stage unit closing alone at 135 made the forward a matter of one stage. Known now: alone
   fits flatter this unit; the frame cost (+0.84 % / +0.61 %) is still the model figure, not a run.
+- **Decision (2026-12-02): the single FP unit is the seven-stage reshaped form with no early forward.** +2.43 % / +2.14 %
+  of the busy frame against today's FP timing, listed as a win-back. As an island beside v82 at 135 it reads -0.174 /
+  -0.008 / +0.183 on its own worst path (one seed of three closes), level with or better than the eight-stage form
+  (-0.380 / +0.245 / -0.241), so the stage taken back costs nothing measurable. The early forward was built and proved
+  (miter, 0 mismatches) and is not carried: 1.1 to 1.2 ns short in the chip. What was believed on 2026-12-01 when
+  the forward was decided, and what the fits showed, is in NOTES 173, 178, 179.
+- **What the FP units' presence costs the integer pipeline (NOTES 181-183).** Believed: that the units crowd the pipeline.
+  Known now, from 21 fits of v82 at 135 (six alone, fifteen with islands): the cost is about 0.4 ns on the pipeline's
+  own worst path and it is not placement (untied, the units sit clear of the pipeline in five fits of six). With
+  the units in the design the timing-driven synthesis forms the predecode 10 to 13 levels deep where it is 7 without
+  them, and that path is the pipeline's worst in seven of the fifteen. Three things tried and not carried: the single
+  unit's op decoded ahead (no gain; the unit's own island slack wanders over a nanosecond with the seed and closes on
+  three fits of twelve); the synthesis-time constraint rewritten (my explanation, wrong: the predecode stayed deep);
+  the units pinned (not built). One thing learned to build by: tied to the pipeline register to register, the units
+  cost the pipeline no more than untied, but lose a nanosecond themselves; they want a second operand register on
+  their own side. Recorded wrong turns: an interim reading of nine fits called the cost "not established"; a planted
+  fault that read a tied-off input and so could not fail.

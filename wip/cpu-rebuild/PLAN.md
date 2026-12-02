@@ -51,7 +51,13 @@ today's.
 
 ## Decided 2026-12-01 (evening): the goal is a closed 135 MHz core
 
-**Decision, 2026-12-01 (late): the single FP unit.** Seven stages (the reshaped `sfn2` form, Q0 = 0) with the early
+**Decision, 2026-12-02: the single FP unit is the seven-stage reshaped form (`ppc_fpu_sfn2`, Q0 = 0) with no early
+forward.** +2.43 % / +2.14 % against today's FP timing, on the win-back list. The forward forms (`proto/fpef`) are
+not carried: proved by miter, 1.1 ns short in the chip (NOTES 178, 179). Next target: what the FP units' presence
+costs the integer pipeline (v82's seed 1: +0.114 alone, -0.301 with the islands), measured on the kept fits first,
+then cheap forms, each measured with the islands present on seeds 1-3 at 135 before it is carried.
+
+(superseded by the line above) **Decision, 2026-12-01 (late): the single FP unit.** Seven stages (the reshaped `sfn2` form, Q0 = 0) with the early
 forward. The +0.84 % / +0.61 % that stays against today's FP timing is accepted and goes on the win-back list. Order:
 after H2's gate row; H3 after it. Proof wanted: a miter against the reshaped eight-stage unit (values and flags every
 clock, every single-format kind), the latency at the stated cycles, the frame cost from an RTL run if the trace bench
@@ -130,4 +136,8 @@ in the chip at 135 on seeds 1-3, the bar in synthesis and the fitter.
 | **v82 = v81 + the three margin items (a second copy of the head's hold; a fifth operand group for the compare and the page test; the MRU's early read by its own address select)** | pass: tb 52, tbk 52, bt 12, real 12, hashes 12, tbk real 16, D- and I-eviction 16 + 16; planted RAI / NXC / IRM 16 of 16 each, the eight carried 8 to 16; all 43 latency loops equal to v80's | - | rest relaxed, 135, the bar in the fitter and synthesis: **s1 +0.114 / +0.206**, s2 -0.676 / -0.688, s3 -0.255 / -0.280; hold +0.083 or better. **Passes G3 at 135 on seed 1, carrying H1, H2 and H3** | 5,625 map (v80 5,570: +55; v73 +132); chip 5,449-5,458; M10K 433 | NOTES 177 |
 | the single FP unit, seven stages with the early forward (`proto/fpef/ppc_fpu_sfn3.sv`; a dependent six cycles behind its producer) | miter against the reshaped eight-stage unit, value and every flag every clock: 24 M cycles, 21.0 M results, 7.46 M forwarded ops, 0 mismatches (each of four forms); planted EFK, EFT caught on every seed | - | alone at 135: third form -0.070 / -0.470, **+0.698 / +0.644**, -0.123 / -0.088; fourth form -0.222 / -0.578, -0.107 / -0.354, +0.124 / -0.177. **As an island beside v80 in the chip (fourth form): its own worst -1.135, -1.147, -1.189**; the pipeline's own worst beside it -0.095, -0.471, -0.302; hold +0.105 or better. **Does not close in the chip** | 1,515-1,601 (the unit without the forward 1,127) | NOTES 173, 178 |
 | the single FP unit, seven stages without the forward, as an island beside v82 at 135 (measurement) | - | - | the unit's own worst -0.174 / -0.008 / **+0.183** (one seed of three closes); the pipeline's own worst beside it -0.301 / -0.655 / -0.555; hold +0.121 or better on the seed read | 1,127 alone | NOTES 179 |
+| v82 alone, seeds 4-6 (the wider spread) | - | - | -0.051 / -0.101, -0.081 / -0.021, -0.023 / -0.046; hold +0.105 or better. Six seeds: one passes (s1 +0.114 / +0.206), three within 0.1 | chip 5,436-5,451 | NOTES 183 |
+| the single unit with the op decoded ahead (`proto/fpd/ppc_fpu_sfn4.sv`), as an island beside v82, seeds 1-6 (measurement; not carried) | miter against the seven-stage unit: 24 M cycles, 0 mismatches; planted PD_BREAK 462,000 mismatches a seed | - | the unit's own worst -0.764, -0.550, -0.306, -0.621, +0.068, -0.843; the pipeline's own beside it -0.339, -1.538, -0.513, -0.739, -0.882, -0.555; hold +0.096 or better. No gain | - | NOTES 182, 183 |
+| the islands tied to the pipeline register to register (`proto/ipipe82t`), seeds 1-3 (measurement) | - | - | the pipeline's own worst -0.430, -0.190, -0.558; the single unit -1.254, -0.412, -0.972; the double -1.003, -0.244, -0.864; no boundary path under +1.5; hold +0.051 or better | - | NOTES 182, 183 |
+| the island tree with the synthesis-time bar rewritten (`wt/pZ82q`), seeds 1-3 (measurement; not carried) | - | - | the pipeline's own worst -0.408, -0.612, -0.609; the predecode still 11 levels on two seeds; hold +0.106 or better. No gain | - | NOTES 183 |
 

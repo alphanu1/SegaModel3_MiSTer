@@ -19,7 +19,8 @@ of seeds 1-3; all three reported; the full chip at 135 when cheap. The 140 bar i
   capture band 2.160 / 1.235 in the SDC; launch `MHZ=135 KEEPDB=1 systemd-run --user --scope -q -p MemoryMax=7G
   tools/prbm.sh TREE NAME SEED 20`. **The bar (6.667 ns) must be read by quartus_map as well as quartus_fit at 135**
   (the last lines of `wt/pZ65frc2/Model3.sdc`): without it the synthesis lets the predecode go to 11 LUTs.
-- **Decided 2026-12-01 (late): the single FP unit is the seven-stage sfn2 form with the early forward; the +0.84 % / +0.61 % left against today's FP timing is accepted (win-back list). Built after H2's gate row, before H3's report.**
+- **Decided 2026-12-02: the single FP unit is the seven-stage reshaped form with NO early forward (`ppc_fpu_sfn2`, Q0 = 0; +2.43 % / +2.14 % on the win-back list). The forward forms of `proto/fpef` are not carried (178, 179). Next: the cost of the FP units' presence to the integer pipeline (section 181 on).**
+- (superseded) Decided 2026-12-01 (late): the single FP unit is the seven-stage sfn2 form with the early forward; the +0.84 % / +0.61 % left against today's FP timing is accepted (win-back list). Built after H2's gate row, before H3's report.**
 - The order (167, 168): (1) the single FP unit: seven stages close at 135 (`proto/fpisl/ppc_fpu_sfn2.sv`, Q0 = 0:
   +2.43 % / +2.14 %); its early forward is not built (+0.84 % / +0.61 % with it; zero not reachable from what is
   measured: 169); (2) done: 170; then, before the FP issue: **H1, the I-cache at 32 KiB as main's ISB = 1** (v65's is
@@ -7686,3 +7687,176 @@ of 6.667 ns in the fitter and in synthesis, as its gate tree. `fits/probeC82_s1.
   SDRAM blocks at -1.1 to -1.6. Nothing of that is the CPU's and none of it moved with v82.
 - Hold is clean on two seeds; seed 3 has four endpoints in the external memory block a few hundredths negative.
   Not a build.
+
+## 181. What the FP units' presence costs the integer pipeline: the kept fits read first (2026-12-02)
+
+Decided 2026-12-02: the single FP unit is the seven-stage reshaped form without the forward. Next target: the cost of
+the FP units beside the pipeline (v82's seed 1 reads +0.114 alone and -0.301 with the islands).
+
+**1. The pipeline's own worst path, with and without the islands** (worst corner; `tools/fam135p.py`, the islands' own
+paths left out; all at 135, rest relaxed):
+
+| | seed 1 | seed 2 | seed 3 | mean |
+|---|---|---|---|---|
+| v82 (`probeG82_s*`) | +0.114 | -0.688 | -0.280 | -0.285 |
+| v82 with the islands, seven stages without the forward (`probeG82h_s*`) | -0.322 | -0.655 | -0.633 | -0.537 |
+| v80 (`probeG80_s*`) | -0.331 | -0.370 | -0.331 | -0.344 |
+| v80 with the islands, seven stages with the forward (`probeG80g_s*`) | -0.258 | -0.495 | -0.302 | -0.352 |
+| v65 (`probeG135_s*`, the bar in the fitter only) | -0.394 | +0.069 | -0.348 | -0.224 |
+| v65 with the islands, eight stages (`probeG135m_s*`, the bar in synthesis too) | -0.207 | -0.461 | -0.708 | -0.459 |
+
+- The means move by -0.25, -0.01 and -0.23. One design's three seeds spread 0.3 to 0.8 ns, so the standard error of a
+  difference of two three-seed means is about 0.25: **a cost of about 0.16 ns is what the three pairs average, and it
+  is not established**. Seed for seed the islands help as often as they hurt (v80 seeds 1 and 3, v65 seed 1, v82
+  seed 2 are better with them).
+- **Which families go over with the islands present: no one family.** v82 with the islands fails on the hold's copies
+  (-0.322), fetch (-0.301, -0.655), M2 / WB (-0.558, -0.633 on 19 and 41 paths), where v82 alone failed on the CR's read
+  into EX and M2 / WB. v80 with the islands fails on fetch and the operand registers, as v80 alone. The operand side is
+  not worse with the islands in any pair.
+
+**2. Where the FP blocks sit** (`tools/ploc.tcl` on the kept databases, `tools/fploc.py` -> `logs/fploc.txt`; LAB
+columns X 1-88, rows Y 1-80; the 5-95 % box of each side's registers):
+
+| fit | the pipeline's box | the single unit's | the double unit's | FP registers inside the pipeline's box |
+|---|---|---|---|---|
+| v82 alone, seeds 1 / 2 / 3 | X 3-43 Y 2-20 (779 LABs); X 7-41 Y 4-25 (770); X 14-70 Y 2-15 (798) | - | - | - |
+| v82 + islands, seed 1 | X 3-41 Y 30-48 (741) | X 72-88 Y 1-9 | X 59-87 Y 1-14 | 0 % |
+| v82 + islands, seed 2 | X 9-47 Y 2-22 (819) | X 1-19 Y 46-54 | X 3-25 Y 35-46 | 0 % |
+| v82 + islands, seed 3 | X 13-48 Y 52-70 (684) | X 33-48 Y 72-79 | X 3-31 Y 71-80 | 0 % |
+| v80 + islands, seed 1 | X 26-76 Y 1-16 (816) | X 55-72 Y 15-23 | X 73-88 Y 3-22 | 20 % / 7 % (the boxes' edges) |
+| v65 + islands, seed 1 | X 47-85 Y 1-17 (663) | X 1-20 Y 4-13 | X 10-37 Y 1-10 | 0 % |
+
+- **The islands do not crowd the pipeline.** In five fits of six not one FP register lies inside the pipeline's box,
+  and in three the units are in another part of the chip altogether. The pipeline's own box is the same size with them
+  (684 to 819 LABs) as without (770 to 798). No group of the pipeline (fetch, head, operand registers, EX, M1, M2, WB)
+  has any register in an FP unit's box.
+- What does change is where the fitter puts the pipeline: with the islands it is in a different part of the chip in
+  every pair (seed 1: rows 2-20 alone, rows 30-48 with them), against different DSP and M10K columns and a
+  different neighbourhood of the relaxed rest. That is a different placement, not a squeezed one.
+- **So the islands as built cannot show the cost that matters.** They touch nothing of the pipeline (their inputs come
+  from a shift register, their outputs fold into one bit), so the fitter is free to put them anywhere and does. The
+  real units will be tied to the pipeline: operands from the FP file and the bypass, the result and flags back, the
+  issue's ready and tag, the store slot's data. Those ties are what will pull them against the pipeline, and no fit
+  on file has them.
+
+**3. What follows for the three forms asked for.**
+- *The units pinned where they least crowd the pipeline*: the fitter already puts them clear of it; a pin would
+  repeat what five of six fits did unasked. A pin gets a measured reason only when the units are tied to the
+  pipeline. Not built.
+- *What the pipeline needs from the FP side kept to a few registered signals*: nothing crosses today, so there is
+  nothing to cut. It is the rule to build the FP issue by, and it can be measured before the issue exists by tying
+  the islands to the pipeline the way the issue will: every signal across the boundary a register on both sides.
+  Section 182 has the form.
+- *The single unit's own misses on the amount's top bits*: real, small, and built: section 182.
+- *First, whether there is a cost at all*: v82 and v82 with the islands on seeds 4-6 as well, so each mean is of six.
+
+## 182. Two forms on paper, then built: the single unit's amount bits; the islands tied to the pipeline (2026-12-02)
+
+**A. The single unit's own misses (`proto/fpd/ppc_fpu_sfn4.sv`, parameter PD).**
+- *The path.* Seven stages as an island beside v82 missed on one place, three paths, one and none on the three seeds:
+  the op's register -> the op's decode (frB an operand, frC an operand, subtract, negate) -> ec' chosen (frC's
+  exponent, or 1.0's for fadds / fsubs) -> the 3:2 of ea, ec', ~eb -> the 13-bit add -> the amount's top six bits in R1.
+  Five levels and the whole carry chain; the top bits are the chain's end.
+- *The form.* The decode leaves the unit's first stage. Whoever registers the op registers its four facts beside it
+  (`in_dec`); the unit with PD = 1 does not read the op. One LUT of four inputs moves from S1 into the cycle before,
+  where the issuer has the op as it chooses the uop. Four registers instead of the op's four. No stage is added: the
+  op was a register input already. Levels on the path: four and the chain.
+- *What it is not.* The amount's add is not split and nothing moves into S2 (S2 had 0.8 to 1.1 alone; a 6-bit add in
+  front of its alignment selects would spend that).
+- *Proof.* `proto/fpd/miter_pd.sv`: the unit with the decode in front of its input register against the seven-stage
+  unit decoding for itself, the same operands of every kind, valid, tag, value and flags every clock (`tools/mpd.sh`);
+  planted PD_BREAK (fmsubs taken as fmadds).
+- *Measured as* the island beside v82, seeds 1-6 (`wt/pZ82p`, `fits/probeG82p_s*`).
+
+**B. The islands tied to the pipeline (`proto/ipipe82t`, a measurement, not a version).**
+- *Why.* Section 181: untied, the fitter puts the units anywhere, so the fits on file say nothing about the units
+  where the FP issue will hold them.
+- *The form.* Every operand of both units is a pipeline register (WB's and M2's results, EX's two operands, M1's y,
+  the store data: where FP loads, stores and moves will meet the integer side) straight into the harness's own input
+  register; every result goes into a register on the pipeline's side before anything reads it. Register to register
+  both ways, at the clock, no logic on the boundary: the rule "what the pipeline needs from the FP side is a few
+  registered signals", applied in full. 192 operand bits in, 204 result bits back. The pipeline's registers each gain
+  one or two loads.
+- *What it measures.* The pipeline's own worst with the units pulled against it, against v82 with the untied islands
+  and v82 alone: the cost of presence when the boundary is as clean as it can be. If that cost is small, the rule is
+  the fix and the issue is built to it; if it is large, the units have to be pinned away and the boundary given a
+  second register, and the fit says by how much.
+- *Measured as* seeds 1-3 (`wt/pZ82t`, `fits/probeG82t_s*`), with `tools/fploc.py` for where the units end up.
+
+## 183. The FP units' presence: fifteen more fits; the cost is real and it is the predecode's synthesis (2026-12-02)
+
+All at 135, rest relaxed, beside v82; `tools/isl.py` -> `logs/isl82.txt` (slow 100, from each fit's `probe_worst.txt`: the
+pipeline's own worst with the islands' paths left out, each unit's own worst, the deepest of the predecode's paths
+F2's word -> d.*). Section 181's "not established" is withdrawn: with six seeds alone and fifteen with islands it is.
+
+| fit | the pipeline's own worst | paths < 0 | the single unit | the double unit | predecode: worst, levels | hold |
+|---|---|---|---|---|---|---|
+| **v82 alone** s1 | +0.114 | 0 | - | - | +0.494, 7 | +0.140 |
+| s2 | -0.676 | 9 | - | - | +0.014, 7 | +0.099 |
+| s3 | -0.255 | 3 | - | - | +0.457, 7 | +0.105 |
+| s4 (new) | -0.051 (-0.101 at -40) | 11 | - | - | +0.657, 7 | +0.125 |
+| s5 (new) | -0.081 | 2 | - | - | +0.454, 7 | +0.125 |
+| s6 (new) | -0.023 (-0.046 at -40) | 2 | - | - | +0.630, 7 | +0.105 |
+| **+ islands, the seven-stage unit** (`probeG82h`) s1 | -0.301 | 14 | -0.174 | +0.176 | +0.288, 11 | +0.110 |
+| s2 | -0.655 | 15 | -0.008 | -0.723 | -0.655, 13 | +0.121 |
+| s3 | -0.555 | 38 | +0.183 | +0.496 | -0.141, 13 | +0.104 |
+| **+ islands, the unit with the op decoded ahead** (`probeG82p`) s1 | -0.339 | 8 | -0.764 | +0.503 | -0.250, 13 | +0.096 |
+| s2 | -1.538 | 26 | -0.550 | +0.436 | -1.538, 11 | +0.104 |
+| s3 | -0.513 | 11 | -0.306 | +0.138 | -0.513, 13 | +0.104 |
+| s4 | -0.739 | 48 | -0.621 | +0.616 | -0.532, 10 | +0.111 |
+| s5 | -0.882 | 76 | +0.068 | -0.192 | -0.882, 12 | +0.118 |
+| s6 | -0.555 | 62 | -0.843 | +0.160 | -0.467, 12 | +0.115 |
+| **+ islands tied to the pipeline** (`probeG82t`) s1 | -0.430 | 34 | -1.254 | -1.003 | -0.248, 12 | +0.051 |
+| s2 | -0.190 | 28 | -0.412 | -0.244 | -0.063, 11 | +0.101 |
+| s3 | -0.558 | 87 | -0.972 | -0.864 | -0.149, 12 | +0.119 |
+| **+ islands, the synthesis-time bar rewritten** (`probeG82q`) s1 | -0.408 | 5 | -0.256 | +0.287 | -0.408, 11 | +0.125 |
+| s2 | -0.612 | 53 | -0.528 | +0.934 | +0.125, 8 | +0.114 |
+| s3 | -0.609 | 15 | +0.066 | +0.941 | -0.609, 11 | +0.106 |
+
+**What the table says.**
+- **The cost of the islands to the pipeline is about 0.4 ns, and it is real.** v82 alone, six seeds: mean -0.16, median
+  -0.07, five of six within 0.26 of closing and three within 0.1. With islands of any kind, fifteen fits: mean -0.58,
+  none closer than -0.19.
+- **The visible mechanism is the predecode, and it is made in synthesis.** Its deepest path is 7 levels in all six
+  fits without islands and 10 to 13 in fourteen of fifteen with them (8 once), and in seven of the fifteen it is the
+  pipeline's worst path outright. Read node by node (`tools/pathnodes.tcl`, `fits/probeG82p_s2/pathnodes.txt` against
+  `probeG82_s2`): the same register, d.sprd, behind 11 synthesized cells with the islands in the design (a chain of
+  three compares, three levels of a wide NOR, three more compares, two selects) and behind 7 without. The names are
+  the synthesis's own, not the fitter's resynthesis. The timing-driven synthesis gives the predecode a slower, smaller
+  form when the FP units are in the design.
+- **It is not placement.** Section 181 stands: untied, the units sit clear of the pipeline.
+- **My explanation by the constraint's form was wrong.** I supposed the bar was not taking effect in synthesis where
+  the islands are cut out of it, and rewrote it for synthesis as the trees without islands have it: the predecode is
+  still 11 levels on two seeds of three and the pipeline no better (-0.41 / -0.61 / -0.61). Not carried. Why the
+  synthesis chooses the deep form with the units present I have not established; the next thing to try is to take
+  the choice away from it (below).
+
+**The three forms asked for.**
+1. **The single unit's amount bits (the op decoded ahead of the unit, `ppc_fpu_sfn4`): no gain; not carried.** Proved
+   (miter against the seven-stage unit, 24 M cycles, 21 M results, 0 mismatches; my first planted fault was inert, the
+   harness ties the op off and the fault read it; the second, the subtract and the negate exchanged, is 462,000
+   mismatches a seed). As an island its own worst on six seeds is -0.764, -0.550, -0.306, -0.621, +0.068, -0.843: it
+   closes on one of six, and the amount's top bits still fail on four (-0.317, -0.175, -0.621, -0.033). The plain
+   seven-stage unit read -0.174 / -0.008 / +0.183 (179) and -0.256 / -0.528 / +0.066 here: over all twelve fits of
+   the two forms the unit closes on three and its own worst wanders over a nanosecond with the seed. **Section 179's
+   row for the seven-stage unit (-0.174 / -0.008 / +0.183) was the kind end of that spread**; the other three seeds
+   of the same unit are -0.256, -0.528, +0.066. The unit as an island is a few tenths short more often than not.
+2. **A few registered signals across the boundary (the islands tied register to register, `probeG82t`).** With 192
+   operand bits in from the pipeline's registers and 204 result bits back into registers on its side:
+   - the pipeline's own worst is -0.430 / -0.190 / -0.558, no worse than with untied islands (mean -0.39 against
+     -0.60): **tying the units to the pipeline through registers costs the pipeline nothing more than their presence
+     does.** No boundary path fails in either direction (all above +1.5).
+   - the units pay: the single unit -1.254 / -0.412 / -0.972 and the double -1.003 / -0.244 / -0.864 where untied
+     they were -0.17 to +0.94. Pulled to the pipeline they spread (`tools/fploc.py`: the single unit's box 200 to 418
+     LABs against 128 to 171 untied, 4 to 54 % of its registers inside the pipeline's box).
+   - so the rule holds for the pipeline's side; on the units' side one register is not enough room, and the operands
+     want a second register stage (on the unit's side, where it can sit with the unit) or the units a place of their
+     own. Hold on seed 1 fell to +0.051, the gate's line.
+3. **The units pinned away**: not built, as agreed. The tied fits now give it a reason of a kind: tied, the units
+   are dragged into the pipeline's box and lose a nanosecond. A region for each unit beside the pipeline with a
+   second operand register on the unit's side is the form that follows, after the predecode.
+
+**Next, in order of what the fits say is worth the most** (none built):
+- hold the predecode's shape so the synthesis cannot re-form it deep when the FP units arrive: its class tests as
+  kept terms (as the single unit's S7 was held in section 163), measured as the island tree again. This is the 0.4 ns.
+- then the units' second operand register and their regions, with the tied form as the measure.
