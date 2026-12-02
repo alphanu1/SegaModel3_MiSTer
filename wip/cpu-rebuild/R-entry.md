@@ -772,3 +772,24 @@ accesses under the page taken on trust; the board.
   netlist. A second register on each operand helps the double unit tied to the pipeline (-0.70 to -0.21 in the mean).
   Believed: that each unit could be given a region. Known now: Quartus 17 Lite removes LogicLock regions (licence).
   Seen again: H3's byte-source choice is the pipeline's worst path by a nanosecond on one seed (-1.746).
+- **Two more kept-term forms and H3 measured both ways (v84, NOTES 186).** The MRU's early read made at its three
+  possible addresses from registers, the go choosing last; M2's flush from two kept terms of registers. Bench whole, no
+  cycle. Neither old path shows again, but no variant passes: v84 alone -0.143 at best, v84 with H3 out -0.097 at best,
+  and with the FP islands the pipeline's own worst -0.211 / -0.122 at best, the single unit failing on all six island
+  fits. H3 measured on / off: alone, off is 0.05 better on the best seed and 0.17 in the mean (inside the noise of
+  three seeds); with the islands the two are level. H3 is worth 0.033 ns of period; no reading of its cost on file is
+  smaller than that. Held for the author. Believed: that the MRU's copies would cost a few ALM. Known now: each 256 x 2
+  copy is eight MLABs, 84-85 ALM in the chip, and the map's ALM estimate leaves MLABs out entirely (v84 map 5,626
+  against v83's 5,630; in the chip +170 to +190). The ALM line has to be kept with the chip's figures where MLABs are
+  added.
+- **v85 passes G3 at 135 on seed 2; the FP units present do not yet (NOTES 187, 188).** v85 = v84 + the replay's start
+  from S_RUN as kept terms: +0.040 / +0.278, hold +0.134, bench whole and cycle-equal. v86 (one MRU copy back, -50 to -88
+  ALM in the chip) gives the seed back (-0.296). The single FP unit gained three forms, each proved by miter against the
+  decided seven-stage unit (0 mismatches in 21 M results; planted faults caught 15-16 of 16): the amount by two adds with
+  the op's choice after them (the unit's most frequent failing path, seven island fits of ten, is gone), kc a stage early,
+  S4's first group on T1 and T2 apart. With them the unit closes on three island fits of twelve and its worst moves to S6
+  and S7. With the FP islands the whole's best seed moves -0.501 (v83), -0.351, -0.341, -0.164 (v86 with H3 out), none
+  passing. Learned: a seed's reading is a property of the netlist (two trees with the same netlist read the same to the
+  digit), and any change anywhere moves each seed by 0.1 to 0.6 ns; H3's cost changes sign between v84 and v85 and is not
+  measurable at three seeds. Wrong turns: an island diff applied with `patch` landed in a debug block and pruned the units
+  (three fits, recorded as v85 alone); the probe SDC named the single unit's old entity (caught before fitting).

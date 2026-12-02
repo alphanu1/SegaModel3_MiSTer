@@ -7,7 +7,7 @@ R172-R175, R188, R192-R196, R200, R201, R202, R204 (drafts); review140's notes, 
 
 ## Handover (kept current; last updated 2026-11-29 19:50: v49 probed (102: fails, over budget); v50 built (103))
 
-**Running state (2026-12-02, 04:40; read sections 181-185 first, then 171-180):** nothing is running. **v83 (`proto/ipipe83`: v82 + the predecode's SPR classes held in shape) is the latest version: bench whole; alone at 135 -0.272 / -0.389 / -0.040 (v82 alone passes on seed 1 of six); with the FP islands its pipeline passes on seed 1 (+0.085) and fails on 2 and 3 (184).** The single FP unit is decided: seven stages, no forward (`ppc_fpu_sfn2`, Q0 = 0); as an island it closes on about one fit in four. The FP units' presence costs the pipeline about 0.4 ns through the synthesis (183); two registers on each operand across the boundary (185); no LogicLock under this licence. H3 (define FM2C takes it out) is the first to go if margin is short. Instruments added: `tools/isl.py`, `fam135p.py`, `fploc.py`, `pathnodes.tcl`, `gsta.sh` (a timing script under the three-job gate), `mkisl.py`. Earlier state (2026-12-01, 23:00): **v82 (`proto/ipipe82`: v65 + H1 the 32 KiB I-cache + H2 the return stack + H3 the store log's merge in one cycle + three margin items) passes G1 and G3 at 135 on seed 1 (+0.114 / +0.206, hold +0.140; 177); it is the base.** The bench is now `proto/ipipe75/tb75.cpp` / `tb75k.cpp` with TB74R (`tools/sim75.sh`, `sim75k.sh`, `full75.sh VER`, `lat75.sh VER`). The single FP unit with the early forward is `proto/fpef/ppc_fpu_sfn3.sv` (173; its third form, kept as `ppc_fpu_sfn3_c.sv`, closes alone at 135 on one seed of three; the island beside v80 is `wt/pZ80f`, `fits/probeG80g_s*`). Earlier state: **H1 is done: v73 (`proto/ipipe73`, v65 + the 32 KiB I-cache) passes G1 and G3 at 135 on seed 1 (+0.029 / +0.016, hold +0.128; 171); it is the base for H2 and H3.** **The goal
+**Running state (2026-12-02, 11:15; read sections 186-189 first, then 181-185):** nothing is running. **v85 (`proto/ipipe85`) passes G1 and G3 at 135 on seed 2 (+0.040 / +0.278, hold +0.134; 187) and is the base. With the FP islands no fit of v84-v87 passes as a whole; the best seed by version -0.501 (v83), -0.351, -0.341, -0.164 (v86n s1), -0.293 (v87n s3). I stopped by the plan's rule and reported (188, 189): the decisions asked for are in 188's list (H3; the seed set; a margin item that moves the floor, the units' second operand register being the instruction's next item).** v86 / v87 are measured variants (one MRU copy back, -85 ALM; the injected wait and the MRU compares), not carried over v85 until a decision. The single unit is `proto/fpas/ppc_fpu_sfn5.sv` (AS, KC, GR), proved by miter against sfn2 (Q0 = 0). Earlier state (2026-12-02, 10:15): v87 (= v86 + the bench's injected wait loaded without F2's hit + the MRU bypass compares from registered addresses; `proto/ipipe87`, H3 out `ipipe87n`) is on the bench (`logs/full87.out`, tb 52 / 52 so far) and its island fits are running (`tools/q86.sh`, `logs/q87.txt`, `fits/probeG87i_s*`, `probeG87ni_s*`; trees `wt/pZ87i`, `wt/pZ87ni`). **v85 (`proto/ipipe85`) passes G1 and G3 at 135 on seed 2 (+0.040 / +0.278, hold +0.134; 187) and is the base; v86 (-85 ALM) does not pass alone (188).** With the FP islands no fit passes as a whole; the best seed moves -0.501 (v83), -0.351, -0.341, -0.164 (v86n s1). The single unit is `proto/fpas/ppc_fpu_sfn5.sv` (AS, KC, GR), proved by miter against sfn2 (Q0 = 0). H3 is held for the author: its cost changes sign with the netlist (186, 187). The map's ALM leaves MLABs out: keep the line with chip figures. Island files only from `tools/mkisl.py`; the probe SDC's island keepers name the unit's entity. Earlier state (2026-12-02, 08:50): v86 alone (H3 on / off) is fitting (`tools/q86.sh`, `fits/probeG86_s*`, `probeG86n_s*`); the sfn5 miter with the kc and group forms is running (`logs/mas5.txt`). **v85 (`proto/ipipe85`: v84 + the replay's start as kept terms) passes G1 and G3 at 135 on seed 2 (+0.040 / +0.278, hold +0.134; 187); it is the base.** With the FP islands no fit passes as a whole: nearest v85n (H3 off) seed 3, the pipeline clean and the single unit 0.252 short on one path. The single unit is now `proto/fpas/ppc_fpu_sfn5.sv` (AS: the amount by two adds; KC: kc a stage early; GR: S4's first group on T1 and T2 apart), each proved by miter against sfn2 (Q0 = 0). H3 on / off changes sign with the netlist (186, 187): held for the author. v86 = v85 with the MRU's early read in two copies, not three (-85 ALM in the chip; bench whole, cycles equal). Island files only from `tools/mkisl.py` (a `patch` of the island diff landed in a debug block once, 187), and the probe SDC's island keepers must name the unit's entity (`sfn5_top`). The map's ALM estimate leaves MLABs out: keep the line with chip figures. Earlier state (2026-12-02, 06:40): the twelve v85 gate fits are queued by `tools/q85.sh` (`logs/q85.txt`; `fits/probeG85g5_s*`, `probeG85ng5_s*`, `probeG85_s*`, `probeG85n_s*`, three at a time through fit140.sh's gate) and the map figures by `tools/pmapq.sh` (`logs/pmap85.txt`); the v85n bench is running (`logs/full85n.out`). **v84 (v83 + the MRU's early read and M2's flush as kept terms) is measured four ways (H3 on / off, alone / with the islands): no variant passes G3 (186); H3 off reads better alone (lean, not a measurement) and level with the islands; H3 stays held for the author. The MRU's two copies cost about 170 ALM (MLABs), not a few.** v85 = v84 + the replay's start from S_RUN as kept terms (bench whole, cycles equal to v84 on all 188 runs). The island fits of v85 carry `ppc_fpu_sfn5` (`proto/fpas`: the single unit's amount as two adds with the op's choice after them; miter 0 mismatches in 21 M results, planted AS / AS2 caught) in place of sfn2. Earlier state (2026-12-02, 04:40): **v83 (`proto/ipipe83`: v82 + the predecode's SPR classes held in shape) is the latest version: bench whole; alone at 135 -0.272 / -0.389 / -0.040 (v82 alone passes on seed 1 of six); with the FP islands its pipeline passes on seed 1 (+0.085) and fails on 2 and 3 (184).** The single FP unit is decided: seven stages, no forward (`ppc_fpu_sfn2`, Q0 = 0); as an island it closes on about one fit in four. The FP units' presence costs the pipeline about 0.4 ns through the synthesis (183); two registers on each operand across the boundary (185); no LogicLock under this licence. H3 (define FM2C takes it out) is the first to go if margin is short. Instruments added: `tools/isl.py`, `fam135p.py`, `fploc.py`, `pathnodes.tcl`, `gsta.sh` (a timing script under the three-job gate), `mkisl.py`. Earlier state (2026-12-01, 23:00): **v82 (`proto/ipipe82`: v65 + H1 the 32 KiB I-cache + H2 the return stack + H3 the store log's merge in one cycle + three margin items) passes G1 and G3 at 135 on seed 1 (+0.114 / +0.206, hold +0.140; 177); it is the base.** The bench is now `proto/ipipe75/tb75.cpp` / `tb75k.cpp` with TB74R (`tools/sim75.sh`, `sim75k.sh`, `full75.sh VER`, `lat75.sh VER`). The single FP unit with the early forward is `proto/fpef/ppc_fpu_sfn3.sv` (173; its third form, kept as `ppc_fpu_sfn3_c.sv`, closes alone at 135 on one seed of three; the island beside v80 is `wt/pZ80f`, `fits/probeG80g_s*`). Earlier state: **H1 is done: v73 (`proto/ipipe73`, v65 + the 32 KiB I-cache) passes G1 and G3 at 135 on seed 1 (+0.029 / +0.016, hold +0.128; 171); it is the base for H2 and H3.** **The goal
 (decided 2026-12-01 evening): a closed 135 MHz core, one system clock (7.407 ns), on the current design, base v65.**
 G3: in the chip, rest relaxed, CPU paths at 135, setup >= 0 at both slow corners and hold >= +0.05 ns on at least one
 of seeds 1-3; all three reported; the full chip at 135 when cheap. The 140 bar is retired; the re-stage is dropped
@@ -7945,3 +7945,291 @@ decoded-op unit, so the units' columns compare a little unlike with unlike):
 - Hold rose with the second register (+0.114 or better; one register had +0.051 on a seed).
 - **So for the FP issue:** two registers on each operand between the pipeline and a unit, one on the way back on each
   side; no region to rely on.
+
+## 186. v84: the MRU's early read and M2's flush as kept terms; H3 measured on and off, alone and with the islands (2026-12-02)
+
+**What v84 is** (`proto/ipipe84/ipipe.sv`, v83 + two forms; no stage moved, nothing removed):
+1. **The MRU's early read** (section 184's fr_c0 -> imu_q, -0.636 in `probeG83g_s2`): the read is made at each of the three
+   addresses the next fetch can have (the pc, the redirect's, the flush's), each from registers, with its write bypass,
+   and the flush and the redirect's go choose among the three finished values last (`imu_vp`, `imu_vr`, `imu_vf`, kept).
+   Three read ports need three copies of the array: `imru_r` and `imru_f` are written as `imru` is.
+2. **M2's flush** (section 184's m2.xf -> flq_d, -0.889 in `probeG83g_s3`): "M2 flushes" (a fault or a sync) for the
+   flush's registers alone, in two kept terms of registers: the uop's own part (`m2_k1`, `m2_km`, `m2_kn`, `m2_ku`)
+   registered as the uop enters M2, joined in M2 with what M2 finds (`m2_fs`).
+- **The four variants built and fitted** (the variant is read from the trees, not the names: `wt/pZ84c` etc. hold
+  `proto/ipipe84*` byte for byte):
+
+  | fits | RTL | H3 | FP islands |
+  |---|---|---|---|
+  | `probeG84_s*` (`wt/pZ84c`) | `ipipe84` | on (the merge in one cycle) | none |
+  | `probeG84n_s*` (`wt/pZ84nc`) | `ipipe84n` (`define FM2C`) | off (the two-cycle merge, as v78) | none |
+  | `probeG84g_s*` (`wt/pZ84g`) | `ipipe84g` = `ipipe84` + the islands | on | the double unit (12-clock form) and the seven-stage single unit (`sfn2_top`, Q0 = 0) |
+  | `probeG84ng_s*` (`wt/pZ84ng`) | `ipipe84ng` = `ipipe84n` + the islands | off | as above |
+
+  (`ipipe84f` / `ipipe84nf` are the islands with the forward form `sfn3`; not fitted and not used.)
+- **G1** (`logs/full84.out`; `logs/full84n.out` + `full84n2.out`, the second because full75.sh took "84n" for a number
+  and ran its short form first): v84 and v84n each tb 52 / 52, tbk 52 / 52, bt 12, real 12, hashes 12, tbk real 16,
+  D- and I-eviction 16 + 16. Planted, new: IMF_BREAK (the flush's copy not written on a way's correction) 10 of 16,
+  MKU_BREAK (an SPR write to the MMU not a sync) 12 of 16, each caught first by its assertion (the MRU read a cycle
+  early against the array; M2's flush by its kept form against the fault and the sync); carried FMS 15, FBS 14 / 16,
+  RAW 10 / 12, RSC 11 / 13, RST 8 / 10, ISB, IC2, MDC 16 (v84 / v84n). Latency: v84's 43 loops equal to v83's;
+  v84n's equal to v78's (the six store-then-load loops one cycle longer than v84's: 10 -> 11, 12 -> 13).
+- **Area.** In the chip 5,596-5,612 ALM (v84) and 5,581-5,585 (v84n) against v83's 5,408-5,436: **+170 to +190, and nearly
+  all of it is the MRU's two copies**: each 256 x 2 bits is eight MLABs, 84-85 ALM in the fit report
+  (`altdpram:imru_r_rtl_0`, `imru_f_rtl_0`), where I had counted them as a few ALM. This is the first form that
+  moves the ALM line by itself; the projection is in the next section with the map figures.
+
+**Measured** (135, rest relaxed, the bar in the fitter and synthesis; `tools/h3tab.py`: the whole probe at the two slow
+corners with failing counts, the integer pipeline's own worst at both slow corners with the islands' paths left out,
+each unit's own worst at slow 100, hold at the worst corner):
+
+| fit | the whole, slow 100 / -40 (failing) | the pipeline's own, slow 100 / -40 | single unit | double unit | hold | ALM (chip) |
+|---|---|---|---|---|---|---|
+| v84 (H3 on) s1 | -0.225 (13) / -0.276 (17) | as the whole | - | - | +0.118 | 5,612 |
+| s2 | -0.143 (43) / -0.146 (16) | as the whole | - | - | +0.124 | 5,597 |
+| s3 | -0.674 (35) / -0.613 (22) | as the whole | - | - | +0.140 | 5,596 |
+| v84n (H3 off) s1 | -0.179 (3) / -0.184 (2) | as the whole | - | - | +0.143 | 5,581 |
+| s2 | -0.318 (2) / -0.136 (2) | as the whole | - | - | +0.068 | 5,584 |
+| s3 | **-0.097 (2) / +0.139 (0)** | as the whole | - | - | +0.121 | 5,585 |
+| v84g (H3 on, islands) s1 | -0.411 (31) / -0.503 (48) | -0.411 / -0.503 | -0.074 | +0.681 | +0.123 | 9,199 |
+| s2 | -0.351 (11) / -0.305 (5) | **-0.169 / -0.211** | -0.192 | +0.238 | +0.113 | 9,210 |
+| s3 | -0.645 (42) / -0.901 (58) | -0.270 / -0.347 | -0.645 | +0.648 | +0.132 | 9,218 |
+| v84ng (H3 off, islands) s1 | -0.782 (18) / -0.642 (54) | -0.175 / -0.417 | -0.421 | -0.782 | +0.123 | 9,291 |
+| s2 | -0.534 (39) / -0.550 (37) | -0.534 / -0.531 | -0.213 | -0.364 | +0.101 | 9,329 |
+| s3 | -0.192 (14) / -0.385 (11) | **-0.122 / -0.115** | -0.192 | -0.041 | +0.116 | 9,276 |
+| v83 alone (184) | -0.272 / -0.168, -0.389 / -0.366, -0.040 / -0.053 | | | | +0.113 or better | 5,408-5,436 |
+| v83 with islands (184) | | pass, -0.636 / -0.484, -0.889 / -0.795 | -0.270, -0.040, +0.045 | +0.222, +0.891, -0.169 | +0.120 or better | 9,017-9,043 |
+
+- **No variant passes G3 on any of seeds 1-3**, alone or with the islands. The closest: v84n alone seed 3, 0.097 short
+  at slow 100 (two paths, the head's register -> op_x) and clean at -40.
+- **H3 on against off** (worst corner, mean of three; best seed):
+
+  | | H3 on | H3 off |
+  |---|---|---|
+  | alone | -0.365; -0.146 | **-0.200; -0.097** |
+  | with the islands, the pipeline's own | -0.354; -0.211 | -0.358; -0.122 |
+  | with the islands, the whole | -0.585; -0.351 | -0.572; -0.385 |
+
+  Alone, H3 off reads 0.05 better on the best seed and 0.17 in the mean, and H3's byte-source choice (fb_sel) is the
+  worst path of v84's seed 2 and the worst at -40 of seed 1. With the islands the two are level (H3's fb_sel still
+  fails on v84g seed 3 at -40, and the fits with H3 off fail at the same depth on other families). One fit's spread here
+  is 0.3 to 0.6 ns, so the standard error of a difference of two three-seed means is about 0.2: the 0.17 is a
+  lean, not a measurement. What H3 is worth is section 176's 0.44 % / 0.48 % of the busy frame, which is 0.033 ns of
+  the period at 135. Every reading of H3's cost on file (v79, v80, v83u's -1.746, now v84) is that size or larger; none is
+  smaller. **H3 stays held for the author's decision**; the define keeps both forms built.
+- **What the two forms did.** Neither old path shows again (imu_q fails once, -0.179 on v84n seed 1, through the
+  write bypass, not the address; flq not at all). With the islands the pipeline's own mean is better than v83's
+  (-0.354 / -0.358 against -0.508) but the seed that passed on v83 (+0.085) does not pass here: the pressure moved on.
+  Alone, v84 is not better than v83 (mean -0.365 against -0.238; v84n -0.200).
+- **Where the pipeline now fails, the twelve fits** (`tools/fam135p.py`, `tools/pipe2.py`): the replay's start from
+  S_RUN (m2_v / m2_oka / m2_exc -> rp_q, rp_on_q, five to seven levels) is the worst family of v84g seed 2 and v84ng seed 3,
+  the two best island fits, and fails on v84 seed 1; without it those two read -0.065 / -0.027 and -0.075 / -0.082.
+  Then H3's fb_sel (four fits), the operand registers' inputs (every fit, to -0.534: the register file's shadow ->
+  op_ya), the CR's record-form bits from M1 (m1_rr / op_yc -> crl_q / crl2_q: five fits) and single paths of fetch.
+- **The single FP unit fails in all six island fits** (-0.074 to -0.645), and its most frequent path, in seven island fits
+  of ten since v82 (to -0.44), is one place: the harness's op register -> the decode -> ec' -> the 3:2 -> the amount's add
+  -> its top bits in R1 (`r_op -> r1_q.shh`, five levels with the chain). The double unit fails in three of six. So a
+  version with the FP units present needs the units' own paths closed as well as the pipeline's: on the best island fit
+  the pipeline is 0.12 short and the single unit 0.19.
+
+## 187. v85 (the replay's start as kept terms) passes G3 at 135 on seed 2; the single unit's amount by two adds (sfn5); H3 on and off again (2026-12-02)
+
+**v85** = v84 + the replay's start from S_RUN as kept terms (`proto/ipipe85`; H3 out: `ipipe85n`). In S_RUN, an eviction
+going ahead loads rp_q (WB's address) and raises rp_on_q; that enable was !m2_bad && !m2_dw && ev_go inside the state
+case, five to seven levels from M2's registers (m2_v / m2_oka / m2_exc). Now `rp_p` (S_RUN, the eviction taken, no
+divide wait: registers, as the hold's rn_p) and `rp_go` = rp_p && !(m2_qu && m2_bl) (the lookup's part two levels from
+M2's registers, as the hold's copies take it) are kept, and the two registers are loaded by rp_go below the case.
+Three levels. The cycle is M2's; it shares the cycle with the hold's copies, which read the same two kept terms.
+- **G1** (`logs/full85.out`, `logs/full85n.out`): v85 and v85n each tb 52 / 52, tbk 52 / 52, bt 12, real 12, hashes 12,
+  tbk real 16, D- and I-eviction 16 + 16; **cycle counts equal to v84 / v84n on all 188 runs each**; the 43 latency
+  loops equal. Planted RPG_BREAK (M2's qualifiers left out of the start) 12 of 16 in both, caught first by the new
+  assertion (the start by its kept form against the state's own terms); a second assertion holds that the replay is
+  never on in S_RUN, which the form relies on. The carried faults as v84 / v84n.
+
+**`ppc_fpu_sfn5`** (`proto/fpas`: the seven-stage single unit with the parameter AS). The amount (ea + ec' - eb, its top
+bits in R1) was the single unit's most frequent failing path in the island fits (186). With AS the amount is made
+twice from the exponents themselves, once with frC's exponent (a three-input add) and once with 1.0's (two inputs,
+the constant folded), and the op's choice (has_c) is taken after the adds. The op's register no longer runs through
+the decode and the select in front of the chain; the 3:2 form stays for the amount's low bits. Same cycle (S1), no
+stage, +1 13-bit add.
+- **Proof** (`tools/mas.sh`, `proto/fpas/miter_as.sv`: sfn5 against sfn2 with Q0 = 0, valid, tag, value and every flag
+  every clock, the drivers of section 182): six seeds x 4,000,000 cycles, **21.0 M results, 0 mismatches**. Planted:
+  AS_BREAK (fadds' constant one too many) stopped at once on 6 of 6 by the unit's own alignment check; AS2_BREAK (the
+  three-input add's top bits 128 too many, which the unit's checks cannot see) **16 of 16 seeds, about 797,000
+  mismatches a seed, caught by the miter alone**.
+
+**Two wrong turns of mine in the island trees, both found before any reading was used.**
+1. I made v85's island files by applying v84's island diff with `patch`. Its context lines matched 14 lines too early,
+   inside a block the synthesis does not see, and the islands were pruned (the fit's `fp_o` "has no driver"). The
+   three fits that ran (`fits/probeG85x_s*`, renamed from probeG85g5) are v85's integer pipeline alone in effect:
+   -0.228 / -0.317 (hold **-0.016**), **+0.040 / +0.278** (hold +0.134), -0.285 / -0.298. They are not the gate's
+   fits of v85 (another tree) and are not counted. From here the island files come from `tools/mkisl.py` only.
+2. The probe SDC leaves the islands out of the synthesis- and fitter-time bar by entity name (`sfn2_top:u_fs`); with
+   `sfn5_top` the single unit would have been fitted to 6.667 ns. Caught before the fits started; the trees' line names
+   both (`wt/pZ85g5`, `wt/pZ85ng5`), and the fits were made again from the corrected trees.
+- **Area.** In the chip 5,578-5,615 ALM (v85), 5,567-5,588 (v85n); the map can no longer stand for the line (186).
+
+**Measured** (135, rest relaxed, the bar in the fitter and synthesis; `tools/h3tab.py`; the island fits carry sfn5 in place of
+sfn2, with the double unit as before):
+
+| fit | the whole, slow 100 / -40 (failing) | the pipeline's own, slow 100 / -40 | single unit | double unit | hold | ALM (chip) |
+|---|---|---|---|---|---|---|
+| v85 (H3 on) s1 | -0.228 (29) / -0.317 (17) | as the whole | - | - | **-0.016** (fast -40: rpa_q -> the D-TLB's RAM input) | 5,578 |
+| **s2** | **+0.040 (0) / +0.278 (0)** | as the whole | - | - | **+0.134** | 5,615 |
+| s3 | -0.285 (3) / -0.298 (4) | as the whole | - | - | +0.116 | 5,611 |
+| v85n (H3 off) s1 | -0.323 (12) / -0.467 (9) | as the whole | - | - | +0.111 | 5,575 |
+| s2 | -0.509 (3) / -0.396 (2) | as the whole | - | - | +0.125 | 5,567 |
+| s3 | -0.373 (21) / -0.370 (19) | as the whole | - | - | +0.118 | 5,588 |
+| v85 + islands (`probeG85i`) s1 | -0.595 (123) / -0.459 (70) | -0.595 / -0.459 | +0.186 | +0.834 | +0.091 | 9,215 |
+| s2 | -0.406 (4) / -0.705 (76) | **pass / -0.101** | -0.406 | +0.318 | +0.121 | 9,233 |
+| s3 | -0.503 (41) / -0.457 (40) | -0.503 / -0.457 | +0.034 | +0.847 | +0.112 | 9,207 |
+| v85n + islands (`probeG85ni`) s1 | -0.407 (21) / -0.492 (24) | -0.083 / -0.032 | -0.265 | -0.407 | +0.122 | 9,261 |
+| s2 | -0.341 (29) / -0.323 (25) | -0.276 / -0.277 | -0.341 | -0.082 | +0.111 | 9,310 |
+| s3 | -0.252 (36) / -0.417 (36) | **pass / pass** | -0.252 | +0.467 | +0.129 | 9,314 |
+
+- **v85 passes G3 at 135 on seed 2**: +0.040 / +0.278, no failing path, hold +0.134. It carries H1, H2, H3 and every margin
+  form since v82. Seeds 1 and 3 miss by 0.32 and 0.30; seed 1's hold at fast -40 is -0.016 (one path into the D-TLB's
+  RAM), which would fail the hold bar on its own.
+- **The fit is deterministic.** `probeG85x_s*` (the tree whose islands were pruned) read the same three lines to the
+  last digit and the same ALM as `probeG85_s*`: the pruned harness leaves the same netlist. A seed's reading is a
+  property of the netlist, so "noise" between versions is the netlist's change moving the placement, not chance in one
+  netlist.
+- **H3 again** (worst corner, mean of three; best seed):
+
+  | | H3 on | H3 off |
+  |---|---|---|
+  | alone | **-0.192; +0.040 (passes)** | -0.450; -0.373 |
+  | with the islands, the pipeline's own | -0.400; -0.101 | **-0.120; pass** |
+  | with the islands, the whole | -0.601; -0.503 | **-0.417; -0.341** |
+
+  On v84 H3 off read better alone and level with the islands; on v85, two kept LUTs later, H3 on reads 0.26 better alone
+  and H3 off 0.28 better with the islands. Over the two versions and twelve pairs of fits the sign changes with the
+  netlist: **I cannot measure H3's cost at three seeds**; it is smaller than the spread of one design (0.3 to 0.6 ns) and
+  might be zero. Its worth is 0.033 ns of period (section 176). It stays held for the author.
+- **The replay's start** shows once (v85 + islands seed 1, m2_v -> rp_on_q -0.54, five levels through the divide's
+  wait term: irq_take is its own node), against v84's three. **The single unit**: the amount's top bits fail in none of
+  the six island fits (they failed in seven of ten before); sfn5 closes on two of the six (+0.186, +0.034) and the unit's
+  worst moved to other stages: S4's clamped anchor kc from R3's E0 (-0.406, six levels), S4's first group (-0.341,
+  seven), S3's product into T2 (-0.252, one level and the chain from the DSP), S7 (-0.265). **The double unit** fails on
+  two (rkb from q_q / q_tag, -0.407; -0.082).
+- **The nearest to the goal: v85n with the islands, seed 3**: the pipeline passes both corners (hold +0.129), the double
+  unit +0.467, and the single unit is 0.252 short on one path (the DSP's product into S3's add). On v85 + islands seed 2 the
+  pipeline is 0.101 short at -40 (one path, op_xc -> crl_q) and the single unit 0.406 (kc).
+- **Two more forms in the single unit, from these fits** (`ppc_fpu_sfn5`, parameters KC and GR, both on in the v86 island
+  trees). KC: S4's clamped anchor kc (E0 + 199, clamped to [-26, 75]) has its add and both range tests made in S3 from
+  R2's E0 (R3 only copies E0), three registers and a byte; S4 keeps only the choice. GR: S4's first group with a one is
+  found on T1 and on T2 apart (kept tests and priority), and neg's copy chooses between the two finished numbers last.
+  Neither moves a stage. **Proof**: the miter against sfn2 (Q0 = 0) with AS, KC and GR on, six seeds, 21.0 M results, 0
+  mismatches (`logs/mas5.txt`). Planted: GR_BREAK (T2's first group never 0) 16 of 16, the unit's own S5 count check;
+  KC_BREAK (the anchor's low bit turned) 15 of 15 seeds run, about 28,800 mismatches a seed, the miter alone; KC2_BREAK
+  (the low clamp at -20) 16 of 16, about 3,700 a seed, the miter alone (`logs/mas4.txt`, `mas5.txt`). A first KC fault at
+  the high bound (76 for 75) gave 0 mismatches in 21 M results: at the bound the two clamps give the same byte, and above it
+  I did not establish whether kc = 76 can ever read differently from 75; I replaced the fault rather than claim either.
+  (Seeds 10-16 of one KC run printed nothing: two runs of the same fault shared an object folder and the first deleted
+  it under the second. The later run of seeds 1-6 is on file.)
+
+## 188. v86 (the MRU's early read in two copies) and the units' kc / group forms: nothing passes; the whole's best seed moves (2026-12-02)
+
+**v86** = v85 with v84's third MRU copy taken out (`proto/ipipe86`; H3 out `ipipe86n`). The flush is a register, so the
+pc's and the flush's addresses share one read behind a kept select of registers (`imu_aa`); the redirect's address keeps
+its copy (`imru_r`) and the go chooses last. Same value every cycle (the MRU-read assertion against the array).
+- **G1** (`logs/full86.out`, `full86n.out`): each tb 52 / 52, tbk 52 / 52, bt 12, real 12, hashes 12, tbk real 16, D- and
+  I-eviction 16 + 16; **cycle counts equal to v85 / v85n on every run**; latency equal. Planted IMR_BREAK (the redirect's
+  copy not written on a way's correction) 10 of 16, the assertion first; the carried as v85.
+- **Area.** Map 5,642 ALM (`logs/pmap86.txt`; it does not count MLABs); in the chip 5,527-5,555 (v86), 5,489-5,516 (v86n):
+  **-50 to -88 against v85**, the eight MLABs and their write.
+- The island trees of v86 carry sfn5 with AS, KC and GR (187).
+
+| fit | the whole, slow 100 / -40 (failing) | the pipeline's own | single unit | double unit | hold | ALM (chip) |
+|---|---|---|---|---|---|---|
+| v86 (H3 on) s1 / s2 / s3 | -0.315 (46) / -0.189 (44); -0.296 (18) / -0.235 (5); -0.463 (22) / -0.316 (11) | as the whole | - | - | +0.133, +0.095, +0.087 | 5,527-5,555 |
+| v86n (H3 off) s1 / s2 / s3 | -0.273 (1) / -0.240 (1); **-0.050 (6) / -0.060 (5)**; -0.206 (25) / -0.400 (23) | as the whole | - | - | +0.105, +0.110, +0.110 | 5,489-5,516 |
+| v86 + islands s1 | -1.089 (22) / -0.915 (39) | -0.332 / -0.385 | +0.050 | **-1.089** | +0.115 | 9,152 |
+| s2 | -0.253 (15) / -0.268 (41) | -0.253 / -0.268 | -0.114 | +0.690 | +0.119 | 9,110 |
+| s3 | -0.354 (23) / -0.311 (30) | -0.354 / -0.311 | -0.235 | +0.126 | +0.112 | 9,107 |
+| v86n + islands s1 | **-0.164 (9) / -0.107 (4)** | -0.164 / -0.107 | -0.010 | +0.225 | +0.119 | 9,210 |
+| s2 | -1.053 (57) / -0.995 (77) | -1.053 / -0.995 (f2_v -> imu_q, 56 paths) | -0.725 | +0.202 | +0.096 | 9,218 |
+| s3 | -0.385 (4) / -0.396 (3) | **pass / pass** | -0.385 | +0.099 | +0.098 | 9,213 |
+
+- **v86 does not pass**, alone or with the islands; v85 passed alone on seed 2 and v86 (85 ALM smaller, the same logic
+  elsewhere) does not on any seed. **The nearest whole fit with the FP units present is v86n + islands seed 1: -0.164 /
+  -0.107**, the pipeline (ht_s -> op_s; and fr_cnt at -40, which is the bench's injected-wait counter) and the single unit
+  (-0.010) both just short. With H3 off and the islands, seed 3 has a clean pipeline in v85 and v86 both.
+- **What v86's MRU form did**: on v86n + islands seed 2 its bypass (f2_v -> the write's compare against the selected
+  address -> imu_q) is the worst family, -1.05 on 56 paths. The compare against a selected address put the address select
+  in front of it, a level v84's three copies did not have. The 85 ALM are real; the level costs on some netlists.
+- **The single unit with KC and GR**: neither kc nor the first group fails in the six fits; the unit's worst moved on
+  again, to S6 (r5_q.lz -> r6_q.x, r5_q.gt0 -> r6_q.one) and S7 into the flags (r6_q.sign / sd.special -> o_fl, -0.385),
+  -0.725 once. Each form removed its own path and the next stage's appeared at about the same depth: the unit is at its
+  floor at 135 in the chip, -0.4 to +0.2 by seed, like the pipeline. The double unit failed once badly (-1.089, v86 s1).
+
+**Where this leaves the step** (the gate table's rows from v83 on; worst corner, seeds 1 / 2 / 3):
+
+| version | alone | with the islands, the whole | the pipeline's own with the islands |
+|---|---|---|---|
+| v83 | -0.272, -0.389, -0.053 | -0.501, -0.636, -0.889 | pass, -0.636, -0.889 |
+| v84 / v84n | -0.276, **-0.146**, -0.674 / -0.184, -0.318, **-0.097** | -0.503, -0.351, -0.901 / -0.782, -0.550, -0.385 | -0.503, -0.211, -0.347 / -0.417, -0.534, -0.122 |
+| v85 / v85n | -0.317, **+0.040 (passes)**, -0.298 / -0.467, -0.509, -0.373 | -0.595, -0.705, -0.503 / -0.492, -0.341, -0.417 | -0.595, -0.101, -0.503 / -0.083, -0.277, **pass** |
+| v86 / v86n | -0.315, -0.296, -0.463 / -0.273, -0.060, -0.400 | -1.089, -0.268, -0.354 / **-0.164**, -1.053, -0.396 | -0.385, -0.268, -0.354 / -0.164, -1.053, **pass** |
+
+- **The plan's rule ("two versions in a row that do not move G3"): G3 is not passed with the units present, but it
+  moves.** The whole's best seed with the islands, at the worst corner: v83 -0.501, v84 -0.351, v85 -0.341, v86 **-0.164**;
+  the single unit closes on none of six island fits with sfn2 (v84) and on three of twelve with sfn5 (+0.186, +0.034,
+  +0.050), with -0.010 a fourth. So the work goes on. Alone, v85 passes on one seed and v86 gives it back.
+- **What the twenty-four fits of this step say about the method.** (1) A seed's reading is a property of the netlist
+  (187: two trees with the same netlist read the same to the digit), and any change anywhere moves every seed by 0.1 to
+  0.6 ns: v86 removed eight MLABs from fetch and seed 2 alone moved from +0.040 to -0.296. (2) Each kept-term form removes
+  its own path and the next appears at about the same depth on that seed: the replay, the MRU, M2's flush, the CR
+  compare, fetch's tags, H3's fb_sel, the operand registers, the divider; in the single unit the amount, kc, the group,
+  then S6 and S7. (3) With the FP units present the whole needs three things at once on one seed (the pipeline, the
+  single unit, the double unit), each with a floor of about -0.4 to +0.2: the chance that all three land at zero or above
+  on one of three seeds is small, and nothing in this step raised any of the three floors. Alone, the pipeline has passed on
+  two of twenty-seven fits since v82 (v82 s1, v85 s2).
+- **For the author** (none of it built or fitted):
+  - The H3 decision (186, 187): its cost does not resolve at three seeds; it is worth 0.033 ns.
+  - Whether the bar should be met by a seed sweep rather than seeds 1-3 (a method change, not mine to make: it is the
+    gate's wording), since the reading is the netlist's and seeds 4-6 are as legitimate a build as 1-3.
+  - Or a margin item that moves the floor rather than a path: the measured candidates are few. The re-stage was priced
+    and dropped (165, 166). The FP units' second operand register on their own side (185) has not been tried with the
+    seven-stage unit and the sfn5 forms; it is the next item of the order (the FP issue), and the instruction's design
+    for it.
+  - Two small items ready on paper, not built: the bench's injected-wait counter (fr_cnt / fr_c0) loaded without F2's
+    hit (it exists only in the probe; it failed in three fits, to -0.39), and v86's MRU bypass compare made against the
+    registered addresses (both flush's and pc's compares made, the flush choosing between finished compares) to take back
+    the level v86 added.
+
+## 189. v87 (the injected wait without F2's hit; the MRU compares from registers): no island fit passes (2026-12-02)
+
+**v87** = v86 + the two items section 188 had on paper (`proto/ipipe87`; H3 out `ipipe87n`):
+1. The bench's injected wait (fr_cnt, fr_c0) is loaded without waiting for which F2 / F3 event it is. They are read only
+   while fr_q is up and fr_q rises only on an event; with no redirect pending they take the value an event would give
+   (an injected miss always makes F2's word bad; F3's wrong target and a soft redirect wait none), with one pending they
+   count down as before. Checked every cycle a redirect is pending against v86's chained form, kept beside it in the
+   bench. (This logic exists only for the bench's injection; in the real core it is constant.)
+2. The MRU bypass's compare made against both registered addresses (pc's and the flush's), the flush (a register)
+   choosing between the two finished compares; v86 compared against the selected address.
+- **G1** (`logs/full87.out`): tb 52 / 52, tbk 52 / 52, bt 12, real 12, hashes 12, tbk real 16, D- and I-eviction 16 + 16;
+  **cycle counts equal to v86 on every run**; latency equal. Planted IME_BREAK (the flush's compare not taken) 15 of 16,
+  the MRU assertion first. **Planted FRK_BREAK (F3's wrong target taken as a wait) is weak: 0 of 16 in the plain runs and
+  2 of 16 with wrong BTB targets injected (`logs/sim_v87_FRK_bt.txt`)**, caught each time by the new check: the fault
+  needs an injected I-miss in F2 in the same cycle as a wrong BTB target in F3, which the bench makes rarely. Below the
+  8 of 16 standard; recorded as a gap, not passed over. The carried faults as v86.
+- **Area.** Map 5,605 (`logs/pmap87.txt`); in the chip with the islands 9,131-9,248.
+
+| fit | the whole, slow 100 / -40 (failing) | the pipeline's own | single unit | double unit | hold |
+|---|---|---|---|---|---|
+| v87 + islands s1 | -0.488 (55) / -0.378 (30) | -0.488 / -0.373 (exc_q -> imu_q) | -0.305 | -0.468 | +0.118 |
+| s2 | -0.455 (31) / -0.848 (15) | -0.338 / -0.255 | -0.455 | +0.176 | +0.148 |
+| s3 | -0.351 (22) / -0.394 (18) | -0.351 / -0.394 | -0.104 | +0.913 | +0.111 |
+| v87n + islands s1 | -0.644 (47) / -0.672 (27) | -0.644 / -0.672 (op_xc -> lk_pv) | +0.052 | +0.124 | +0.116 |
+| s2 | -0.398 (5) / -0.428 (16) | -0.208 / -0.160 | -0.398 | +0.202 | +0.120 |
+| s3 | -0.231 (44) / -0.293 (25) | -0.231 / -0.293 | +0.028 | +0.196 | +0.074 |
+
+- **No fit passes.** The whole's best seed: v83 -0.501, v84 -0.351, v85 -0.341, v86 -0.164, **v87 -0.293**: v87 gives back
+  half of v86's step. The single unit closes on two of six (+0.052, +0.028), the double on five of six.
+- **The two forms**: fr_cnt does not appear in the six fits; the MRU's read does once (exc_q -> imu_q, -0.488: the flush's
+  side of the address, not the compare). Both did what they were for and the floor moved elsewhere, as in every round of
+  this step.
+- **I stop here and report** (the plan's rule: two versions, v86 and v87, after the last one that moved the whole by
+  more than a few hundredths, and four rounds of the same method). Section 188's list for the author stands; v85 remains
+  the version that passes G3 alone, on seed 2.
