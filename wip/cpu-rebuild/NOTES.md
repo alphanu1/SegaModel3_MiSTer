@@ -7,7 +7,7 @@ R172-R175, R188, R192-R196, R200, R201, R202, R204 (drafts); review140's notes, 
 
 ## Handover (kept current; last updated 2026-11-29 19:50: v49 probed (102: fails, over budget); v50 built (103))
 
-**Running state (2026-12-02, 13:30; read sections 193-194 first, then 190-192):** nothing is running. **Stopped by the rule and reported**: the highest offender is still the operand registers' inputs, and every zero-cycle form of them is now measured without a gain (v66 grouping, v72 levels, v88 every select a register: the family stays at three levels with 5.1-6.0 ns of routing); what is left for it (the operand choice over two stages, section 165) costs a cycle, which needs a decision. Section 192's form was not built: read node by node (`tools/opnodes.tcl`) it would not have touched the family's paths, and with the 'own ot' it names it breaks the ALM line (193). Measured this round: SK (`fits/probeG85k_s*`: the single unit +0.088 / +0.274 / +0.189, closes on all three); v88 + GT (`fits/probeG88_s*`: the pipeline -0.898 / -0.392 / -0.812, worse than v85 + SK's -0.295 / -0.218 / -0.474; the single unit +0.126 / +0.391 / +0.216). **Carried: SK and GT in `proto/fpas/ppc_fpu_sfn5.sv` (both on by default; SR, AS, KC, GR too). Not carried: v88 (`proto/ipipe88`, bench whole, cycles equal).** The base stays v85; its island tree with the current unit would be `wt/pZ85k` with sfn5 / sfn5_top copied from `proto/fpas` (not made). Next block by TNS: the double unit's operand pre-count (q_tag / sb -> u_pkb -> rkb, 6-7 levels; two fits of nine, to -1.126), a zero-cycle structural candidate inside the unit, but it cannot pass G3 while the pipeline fails on every fit. ALM line (chip): about 1,250-1,305 free (194). Earlier state (2026-12-02, 12:45; read sections 190-192 first, then 186-189):** nothing is running. Decided 2026-12-02: slack closes before anything moves on; the FP issue, group D and group F wait; rank the offenders and fix the highest by its structure, measured with the islands, seeds 1-3, H3 on as in v85. **Ranking (190): the single FP unit (S7) first; fix 1 (sfn5 SR, S7 restructured) built, proved and measured (191): S7 gone from the failures, the unit +0.407 on one seed; the pipeline is now the larger miss (-0.444, -0.237, -0.416). Fix 1b (S6's masks, SK) proved, not fitted. The next offender is the operand registers' inputs (192): designed on paper (each group self-contained: own select copies, own en / ot, own MLAB copy for x / xb / y / yb; about +130 ALM in the chip), not built.** The v85 island tree with the current unit is `wt/pZ85s` (copy sfn5 from `proto/fpas` for SK). The FRK bench gap is closed by the `ist` part in `tools/full85.sh`. Earlier state (2026-12-02, 11:15): nothing is running. **v85 (`proto/ipipe85`) passes G1 and G3 at 135 on seed 2 (+0.040 / +0.278, hold +0.134; 187) and is the base. With the FP islands no fit of v84-v87 passes as a whole; the best seed by version -0.501 (v83), -0.351, -0.341, -0.164 (v86n s1), -0.293 (v87n s3). I stopped by the plan's rule and reported (188, 189): the decisions asked for are in 188's list (H3; the seed set; a margin item that moves the floor, the units' second operand register being the instruction's next item).** v86 / v87 are measured variants (one MRU copy back, -85 ALM; the injected wait and the MRU compares), not carried over v85 until a decision. The single unit is `proto/fpas/ppc_fpu_sfn5.sv` (AS, KC, GR), proved by miter against sfn2 (Q0 = 0). Earlier state (2026-12-02, 10:15): v87 (= v86 + the bench's injected wait loaded without F2's hit + the MRU bypass compares from registered addresses; `proto/ipipe87`, H3 out `ipipe87n`) is on the bench (`logs/full87.out`, tb 52 / 52 so far) and its island fits are running (`tools/q86.sh`, `logs/q87.txt`, `fits/probeG87i_s*`, `probeG87ni_s*`; trees `wt/pZ87i`, `wt/pZ87ni`). **v85 (`proto/ipipe85`) passes G1 and G3 at 135 on seed 2 (+0.040 / +0.278, hold +0.134; 187) and is the base; v86 (-85 ALM) does not pass alone (188).** With the FP islands no fit passes as a whole; the best seed moves -0.501 (v83), -0.351, -0.341, -0.164 (v86n s1). The single unit is `proto/fpas/ppc_fpu_sfn5.sv` (AS, KC, GR), proved by miter against sfn2 (Q0 = 0). H3 is held for the author: its cost changes sign with the netlist (186, 187). The map's ALM leaves MLABs out: keep the line with chip figures. Island files only from `tools/mkisl.py`; the probe SDC's island keepers name the unit's entity. Earlier state (2026-12-02, 08:50): v86 alone (H3 on / off) is fitting (`tools/q86.sh`, `fits/probeG86_s*`, `probeG86n_s*`); the sfn5 miter with the kc and group forms is running (`logs/mas5.txt`). **v85 (`proto/ipipe85`: v84 + the replay's start as kept terms) passes G1 and G3 at 135 on seed 2 (+0.040 / +0.278, hold +0.134; 187); it is the base.** With the FP islands no fit passes as a whole: nearest v85n (H3 off) seed 3, the pipeline clean and the single unit 0.252 short on one path. The single unit is now `proto/fpas/ppc_fpu_sfn5.sv` (AS: the amount by two adds; KC: kc a stage early; GR: S4's first group on T1 and T2 apart), each proved by miter against sfn2 (Q0 = 0). H3 on / off changes sign with the netlist (186, 187): held for the author. v86 = v85 with the MRU's early read in two copies, not three (-85 ALM in the chip; bench whole, cycles equal). Island files only from `tools/mkisl.py` (a `patch` of the island diff landed in a debug block once, 187), and the probe SDC's island keepers must name the unit's entity (`sfn5_top`). The map's ALM estimate leaves MLABs out: keep the line with chip figures. Earlier state (2026-12-02, 06:40): the twelve v85 gate fits are queued by `tools/q85.sh` (`logs/q85.txt`; `fits/probeG85g5_s*`, `probeG85ng5_s*`, `probeG85_s*`, `probeG85n_s*`, three at a time through fit140.sh's gate) and the map figures by `tools/pmapq.sh` (`logs/pmap85.txt`); the v85n bench is running (`logs/full85n.out`). **v84 (v83 + the MRU's early read and M2's flush as kept terms) is measured four ways (H3 on / off, alone / with the islands): no variant passes G3 (186); H3 off reads better alone (lean, not a measurement) and level with the islands; H3 stays held for the author. The MRU's two copies cost about 170 ALM (MLABs), not a few.** v85 = v84 + the replay's start from S_RUN as kept terms (bench whole, cycles equal to v84 on all 188 runs). The island fits of v85 carry `ppc_fpu_sfn5` (`proto/fpas`: the single unit's amount as two adds with the op's choice after them; miter 0 mismatches in 21 M results, planted AS / AS2 caught) in place of sfn2. Earlier state (2026-12-02, 04:40): **v83 (`proto/ipipe83`: v82 + the predecode's SPR classes held in shape) is the latest version: bench whole; alone at 135 -0.272 / -0.389 / -0.040 (v82 alone passes on seed 1 of six); with the FP islands its pipeline passes on seed 1 (+0.085) and fails on 2 and 3 (184).** The single FP unit is decided: seven stages, no forward (`ppc_fpu_sfn2`, Q0 = 0); as an island it closes on about one fit in four. The FP units' presence costs the pipeline about 0.4 ns through the synthesis (183); two registers on each operand across the boundary (185); no LogicLock under this licence. H3 (define FM2C takes it out) is the first to go if margin is short. Instruments added: `tools/isl.py`, `fam135p.py`, `fploc.py`, `pathnodes.tcl`, `gsta.sh` (a timing script under the three-job gate), `mkisl.py`. Earlier state (2026-12-01, 23:00): **v82 (`proto/ipipe82`: v65 + H1 the 32 KiB I-cache + H2 the return stack + H3 the store log's merge in one cycle + three margin items) passes G1 and G3 at 135 on seed 1 (+0.114 / +0.206, hold +0.140; 177); it is the base.** The bench is now `proto/ipipe75/tb75.cpp` / `tb75k.cpp` with TB74R (`tools/sim75.sh`, `sim75k.sh`, `full75.sh VER`, `lat75.sh VER`). The single FP unit with the early forward is `proto/fpef/ppc_fpu_sfn3.sv` (173; its third form, kept as `ppc_fpu_sfn3_c.sv`, closes alone at 135 on one seed of three; the island beside v80 is `wt/pZ80f`, `fits/probeG80g_s*`). Earlier state: **H1 is done: v73 (`proto/ipipe73`, v65 + the 32 KiB I-cache) passes G1 and G3 at 135 on seed 1 (+0.029 / +0.016, hold +0.128; 171); it is the base for H2 and H3.** **The goal
+**Running state (2026-12-02, 17:30; read sections 195-198 first):** nothing is running. **The operand network has a zero-cycle form that takes it off the top: v89b (`proto/ipipe89b`, `tools/mk89.py` then section 197's edits).** The TGPR bank is swapped into the file's MLAB rows 0-3 at the flush that changes MSR[TGPR], in the flush's own cycle and the three after it (tgc_q foretold with exc_q; the old row read from a fourth MLAB copy; issue held by drain0_q while rows remain, which never holds an issue on the bench because the fetch's first uop comes at c + 4), so no shadow reaches the operand choice; WB's value reaches the operands in two LUTs; m2_word has a copy for the operand LUTs. G1 passes with cycle counts equal to v85 on every run (`logs/full89b.out`). With the islands (`fits/probeG89b_s*`, tree `wt/pZ89b`): the pipeline -0.386 / -0.330 / -0.271, mean equal to v85 + SK's, but the operand inputs' TNS is -0.88 against -3.12 and none fails on s3, which is the best placement on file (two pipeline endpoints: flq -> cr_q, wb_exc -> h_pq; the double unit at -40). **G3 not passed; stopped and reported** with the leads of section 198 (flq -> cr_q; the double unit's pre-count; fs_y's first hop). Not carried: v89 (its copy of m2_res and the swap on port s's address cost more than they gave, 197). Instruments: `tools/opnl.tcl` + `tools/opnlsum.py` (operand paths with locations, hop by hop), `tools/full89.sh` / `full89b.sh`, `tools/q89.sh` / `q89b.sh`, `proto/ipipe89m` (the flush-to-issue counter). Earlier state (2026-12-02, 13:30; read sections 193-194 first, then 190-192): nothing is running. **Stopped by the rule and reported**: the highest offender is still the operand registers' inputs, and every zero-cycle form of them is now measured without a gain (v66 grouping, v72 levels, v88 every select a register: the family stays at three levels with 5.1-6.0 ns of routing); what is left for it (the operand choice over two stages, section 165) costs a cycle, which needs a decision. Section 192's form was not built: read node by node (`tools/opnodes.tcl`) it would not have touched the family's paths, and with the 'own ot' it names it breaks the ALM line (193). Measured this round: SK (`fits/probeG85k_s*`: the single unit +0.088 / +0.274 / +0.189, closes on all three); v88 + GT (`fits/probeG88_s*`: the pipeline -0.898 / -0.392 / -0.812, worse than v85 + SK's -0.295 / -0.218 / -0.474; the single unit +0.126 / +0.391 / +0.216). **Carried: SK and GT in `proto/fpas/ppc_fpu_sfn5.sv` (both on by default; SR, AS, KC, GR too). Not carried: v88 (`proto/ipipe88`, bench whole, cycles equal).** The base stays v85; its island tree with the current unit would be `wt/pZ85k` with sfn5 / sfn5_top copied from `proto/fpas` (not made). Next block by TNS: the double unit's operand pre-count (q_tag / sb -> u_pkb -> rkb, 6-7 levels; two fits of nine, to -1.126), a zero-cycle structural candidate inside the unit, but it cannot pass G3 while the pipeline fails on every fit. ALM line (chip): about 1,250-1,305 free (194). Earlier state (2026-12-02, 12:45; read sections 190-192 first, then 186-189):** nothing is running. Decided 2026-12-02: slack closes before anything moves on; the FP issue, group D and group F wait; rank the offenders and fix the highest by its structure, measured with the islands, seeds 1-3, H3 on as in v85. **Ranking (190): the single FP unit (S7) first; fix 1 (sfn5 SR, S7 restructured) built, proved and measured (191): S7 gone from the failures, the unit +0.407 on one seed; the pipeline is now the larger miss (-0.444, -0.237, -0.416). Fix 1b (S6's masks, SK) proved, not fitted. The next offender is the operand registers' inputs (192): designed on paper (each group self-contained: own select copies, own en / ot, own MLAB copy for x / xb / y / yb; about +130 ALM in the chip), not built.** The v85 island tree with the current unit is `wt/pZ85s` (copy sfn5 from `proto/fpas` for SK). The FRK bench gap is closed by the `ist` part in `tools/full85.sh`. Earlier state (2026-12-02, 11:15): nothing is running. **v85 (`proto/ipipe85`) passes G1 and G3 at 135 on seed 2 (+0.040 / +0.278, hold +0.134; 187) and is the base. With the FP islands no fit of v84-v87 passes as a whole; the best seed by version -0.501 (v83), -0.351, -0.341, -0.164 (v86n s1), -0.293 (v87n s3). I stopped by the plan's rule and reported (188, 189): the decisions asked for are in 188's list (H3; the seed set; a margin item that moves the floor, the units' second operand register being the instruction's next item).** v86 / v87 are measured variants (one MRU copy back, -85 ALM; the injected wait and the MRU compares), not carried over v85 until a decision. The single unit is `proto/fpas/ppc_fpu_sfn5.sv` (AS, KC, GR), proved by miter against sfn2 (Q0 = 0). Earlier state (2026-12-02, 10:15): v87 (= v86 + the bench's injected wait loaded without F2's hit + the MRU bypass compares from registered addresses; `proto/ipipe87`, H3 out `ipipe87n`) is on the bench (`logs/full87.out`, tb 52 / 52 so far) and its island fits are running (`tools/q86.sh`, `logs/q87.txt`, `fits/probeG87i_s*`, `probeG87ni_s*`; trees `wt/pZ87i`, `wt/pZ87ni`). **v85 (`proto/ipipe85`) passes G1 and G3 at 135 on seed 2 (+0.040 / +0.278, hold +0.134; 187) and is the base; v86 (-85 ALM) does not pass alone (188).** With the FP islands no fit passes as a whole; the best seed moves -0.501 (v83), -0.351, -0.341, -0.164 (v86n s1). The single unit is `proto/fpas/ppc_fpu_sfn5.sv` (AS, KC, GR), proved by miter against sfn2 (Q0 = 0). H3 is held for the author: its cost changes sign with the netlist (186, 187). The map's ALM leaves MLABs out: keep the line with chip figures. Island files only from `tools/mkisl.py`; the probe SDC's island keepers name the unit's entity. Earlier state (2026-12-02, 08:50): v86 alone (H3 on / off) is fitting (`tools/q86.sh`, `fits/probeG86_s*`, `probeG86n_s*`); the sfn5 miter with the kc and group forms is running (`logs/mas5.txt`). **v85 (`proto/ipipe85`: v84 + the replay's start as kept terms) passes G1 and G3 at 135 on seed 2 (+0.040 / +0.278, hold +0.134; 187); it is the base.** With the FP islands no fit passes as a whole: nearest v85n (H3 off) seed 3, the pipeline clean and the single unit 0.252 short on one path. The single unit is now `proto/fpas/ppc_fpu_sfn5.sv` (AS: the amount by two adds; KC: kc a stage early; GR: S4's first group on T1 and T2 apart), each proved by miter against sfn2 (Q0 = 0). H3 on / off changes sign with the netlist (186, 187): held for the author. v86 = v85 with the MRU's early read in two copies, not three (-85 ALM in the chip; bench whole, cycles equal). Island files only from `tools/mkisl.py` (a `patch` of the island diff landed in a debug block once, 187), and the probe SDC's island keepers must name the unit's entity (`sfn5_top`). The map's ALM estimate leaves MLABs out: keep the line with chip figures. Earlier state (2026-12-02, 06:40): the twelve v85 gate fits are queued by `tools/q85.sh` (`logs/q85.txt`; `fits/probeG85g5_s*`, `probeG85ng5_s*`, `probeG85_s*`, `probeG85n_s*`, three at a time through fit140.sh's gate) and the map figures by `tools/pmapq.sh` (`logs/pmap85.txt`); the v85n bench is running (`logs/full85n.out`). **v84 (v83 + the MRU's early read and M2's flush as kept terms) is measured four ways (H3 on / off, alone / with the islands): no variant passes G3 (186); H3 off reads better alone (lean, not a measurement) and level with the islands; H3 stays held for the author. The MRU's two copies cost about 170 ALM (MLABs), not a few.** v85 = v84 + the replay's start from S_RUN as kept terms (bench whole, cycles equal to v84 on all 188 runs). The island fits of v85 carry `ppc_fpu_sfn5` (`proto/fpas`: the single unit's amount as two adds with the op's choice after them; miter 0 mismatches in 21 M results, planted AS / AS2 caught) in place of sfn2. Earlier state (2026-12-02, 04:40): **v83 (`proto/ipipe83`: v82 + the predecode's SPR classes held in shape) is the latest version: bench whole; alone at 135 -0.272 / -0.389 / -0.040 (v82 alone passes on seed 1 of six); with the FP islands its pipeline passes on seed 1 (+0.085) and fails on 2 and 3 (184).** The single FP unit is decided: seven stages, no forward (`ppc_fpu_sfn2`, Q0 = 0); as an island it closes on about one fit in four. The FP units' presence costs the pipeline about 0.4 ns through the synthesis (183); two registers on each operand across the boundary (185); no LogicLock under this licence. H3 (define FM2C takes it out) is the first to go if margin is short. Instruments added: `tools/isl.py`, `fam135p.py`, `fploc.py`, `pathnodes.tcl`, `gsta.sh` (a timing script under the three-job gate), `mkisl.py`. Earlier state (2026-12-01, 23:00): **v82 (`proto/ipipe82`: v65 + H1 the 32 KiB I-cache + H2 the return stack + H3 the store log's merge in one cycle + three margin items) passes G1 and G3 at 135 on seed 1 (+0.114 / +0.206, hold +0.140; 177); it is the base.** The bench is now `proto/ipipe75/tb75.cpp` / `tb75k.cpp` with TB74R (`tools/sim75.sh`, `sim75k.sh`, `full75.sh VER`, `lat75.sh VER`). The single FP unit with the early forward is `proto/fpef/ppc_fpu_sfn3.sv` (173; its third form, kept as `ppc_fpu_sfn3_c.sv`, closes alone at 135 on one seed of three; the island beside v80 is `wt/pZ80f`, `fits/probeG80g_s*`). Earlier state: **H1 is done: v73 (`proto/ipipe73`, v65 + the 32 KiB I-cache) passes G1 and G3 at 135 on seed 1 (+0.029 / +0.016, hold +0.128; 171); it is the base for H2 and H3.** **The goal
 (decided 2026-12-01 evening): a closed 135 MHz core, one system clock (7.407 ns), on the current design, base v65.**
 G3: in the chip, rest relaxed, CPU paths at 135, setup >= 0 at both slow corners and hold >= +0.05 ns on at least one
 of seeds 1-3; all three reported; the full chip at 135 when cheap. The 140 bar is retired; the re-stage is dropped
@@ -8527,3 +8527,268 @@ the pipeline fails in all nine: fixing it alone cannot pass G3.
 
 **The ALM line after this round** (chip): pipeline 5,629-5,700 (v88) / 5,648-5,668 (v85 + SK), single unit 978-984 with GT,
 double 2,370-2,378; the finished CPU at the worst of each range with v85 (not v88) and GT: about 12,022 with v85's alone figure (5,615), 12,075 with its figure beside the islands (5,668, the harness's fz_l and fold included): **about 1,250-1,305 free**, 50-105 over the 1,200 line.
+
+## 195. The operand inputs by hop, not by level: the shadow out of the read, WB at two LUTs, M2's registers copied for the network (design note, 2026-12-02)
+
+**Method.** `tools/opnl.tcl` (opnodes.tcl with each point's location) on the kept `probeG85k_s1..3` and `probeG88_s2`: the 120
+worst paths into op_*, point by point; `tools/opnlsum.py FIT` lists each path's hops (LABs travelled / ns) and the mean of
+each hop in order by source family. Outputs `fits/<fit>/opnl.txt`.
+
+**What the hops say** (mean distance / delay of each hop in order, first hop = the source register to its first LUT):
+
+| fit | family (levels) | worst | hop 1 | hop 2 | hop 3 | hop 4 | hop 5 |
+|---|---|---|---|---|---|---|---|
+| G85k s2 (v85's best) | wb_res -> op (3) | -0.218 | **20.2 / 2.24** | 9.4 / 1.50 | 0.9 / 0.45 | 0.3 / 0.35 | |
+| | m2_word -> op (3) | +0.061 | 9.2 / 1.52 | 5.8 / 1.70 | 3.2 / 0.85 | 1.2 / 0.42 | |
+| | hr_a -> op, through the shadow's 4:1 (4) | +0.095 | 6.5 / 1.32 | 4.2 / 1.10 | 5.6 / 1.11 | 0.7 / 0.36 | 0.8 / 0.48 |
+| G85k s1 | ht_a -> fsh -> op (4) | -0.190 | 0.0 / 0.28 | 5.6 / 1.31 | 7.5 / 1.34 | 2.6 / 0.84 | 0.3 / 0.40 |
+| | the shadow flops (u_rf sh) -> op (4) | -0.066 | 4.1 / 1.10 | 5.4 / 1.01 | 3.3 / 0.84 | 3.6 / 1.22 | |
+| | hr_a -> op, the shadow's 4:1 (4) | -0.011 | 4.1 / 1.15 | 1.7 / 0.57 | 7.1 / 1.19 | 3.4 / 1.09 | 0.9 / 0.43 |
+| G85k s3 | m2_res -> m2_val -> oa_y -> ot_y -> nx (4) | -0.474 | 10.0 / 1.45 | 5.3 / 1.06 | 2.8 / 1.05 | 4.1 / 1.05 | |
+| | fs_y[4] -> fsh_y -> ot_yw -> ot_y -> nx (4) | -0.232 | 4.0 / 0.71 | 2.9 / 1.22 | 3.6 / 0.88 | 6.6 / 1.34 | |
+| | h.yctr -> ob_y -> ot_y -> nx (3) | -0.099 | 5.0 / 1.46 | 12.0 / 2.11 | 7.1 / 1.38 | 0.0 / 0.12 | |
+| G88 s2 | m2_word -> m2_val -> ot_x -> nx (3) | -0.392 | **20.7 / 2.00** | 6.2 / 1.43 | 8.2 / 1.10 | 0.3 / 0.28 | |
+| | m1_rf / m1_cz -> m1_res -> oa_y -> ot_y -> nx (4) | -0.239 | 1.0 / 0.44 | 10.0 / 2.03 | 3.0 / 0.69 | 12.0 / 1.18 | |
+| | wb_res -> op (3) | +0.384 | **29.8 / 2.26** | 5.4 / 0.94 | 3.6 / 0.66 | 0.2 / 0.45 | |
+
+- **The operand cluster itself is compact; the sources are not.** On the worst paths the last two hops (ot -> nx -> op) are
+  0-1 LAB, 0.2-0.6 ns. The time is in the first one or two: WB's result register sits 19-30 LABs from the operand LUTs
+  (X29 against X48-53 on G85k s2), M2's word 9-22. They sit by the D-cache's RAM columns and the store path, which are
+  their other loads and their D inputs.
+- **Four families of the twelve go through the TGPR shadow** (fsh, the shadow flops, the head's numbers through the
+  shadow's 4:1): they are the worst on s1 and among the worst on s3. v88 took the select out (fh_p) and left the 4:1
+  of the shadow words on the read.
+- **M2 into y is four levels in v85** (the synthesis shares m2_val into oa_y, as section 193 found), and M1 into y is four
+  in v88 (m1_res, a shared LUT, in front of oa_y).
+- The D-side slack of each source register (worst into it, the same six fits): m2_word +0.92 to +1.49 (the RAM's word,
+  one to three LUTs); m2_res +0.27 to +0.46 (-0.68 on G88 s1); wb_res +0.03 to +0.52 (-0.28 on G88 s1); fs_x / fs_y +0.04
+  to +1.34. So a copy of M2's word can move a nanosecond towards the operands and pay for it on its own D path; a copy
+  of wb_res cannot (its D path is as tight as the operand path, and the fitter's own duplicates of it sit beside the
+  original, X29_Y6).
+- **The flush's bubble, measured** (`proto/ipipe89m`, v85 with a counter; tb 8 runs, tbk 8 runs, 12 to 10,072 TGPR changes a
+  run): from exc_q (cycle c; MSR is written at its end) the first issue is at c + 4 at the earliest, on every run; the
+  first file write after a TGPR change at least seven cycles after it. The drain blocks issue in c + 1, c + 2; fetch
+  delivers no earlier than c + 4.
+
+**Candidates, each priced and proved on paper.**
+
+*A. The shadow out of the read: the TGPR bank swapped into the file's rows at the flush (chosen).*
+- The form. MLAB rows 0-3 always hold the *active* bank's GPR0-3 (TGPR0-3 while MSR[TGPR] = 1); the four flip-flop words
+  hold the inactive bank. Every write to r0-r3 goes to the MLAB rows, whichever bank. When a flush changes MSR[TGPR], the
+  rows and the flops are exchanged, one row a cycle, through the flops as a shift register: in each swap cycle row k
+  is written from sh0 while port s reads row k (its old word), and sh0 <= sh1, sh1 <= sh2, sh2 <= sh3, sh3 <= the old
+  word. After four cycles the rows hold the new bank in order and the flops the old one in order.
+- The cycle. The four swap cycles are c (the exc_q cycle), c + 1, c + 2, c + 3; the first issue that can read a row is at
+  c + 4, and it reads rows written at the end of c + 3 (written-last-edge, read-now, as every file read after a WB write
+  today). To start in c the change must be known as a register in c: tgc_q, loaded in the same branch as exc_q with
+  "MSR[TGPR] after this flush != MSR[TGPR] now", from the same terms MSR's write uses (path 1, M2 -> WB: a fault with a
+  TLB-miss cause sets it, rfi clears it, mtmsr takes m2_y's bit, any other sync keeps it; path 2, the held WB uop's
+  translation fault: t_cq a TLB-miss cause and not the alignment case). The drain is made 3 instead of 2 for that flush,
+  so issue is blocked in c + 3 by construction as well as by the fetch (measured: never an issue there).
+- Zero cycles: no stage, no stall in steady running; the only change to issue is the drain's third cycle after a
+  TGPR-changing flush, in which no issue occurred on any run. Proof by the bench: cycle counts equal to v85 on every run.
+- Today's behaviour and the manual (section 2-1, MSR[TGPR]): "When this bit is set, all instruction accesses to GPR0-GPR3
+  are mapped to TGPR0-TGPR3"; set by the three TLB-miss exceptions, cleared by rfi (SRR1's saved bit is not restored by
+  this core's rfi mask), and mtmsr may change it (the ISI path of 4.5.12 clears it by software). Every change is at a
+  flush (MSR is written only in the exc_q branch), so no uop in flight straddles it. The values seen by every read are
+  the same as today's; only where they are kept changes.
+- What it removes from RR: the three shadow 4:1 LUT columns (96 LUTs), fsh_x / fsh_y / fsh_s, ht_a / ht_b / ht_s and their
+  load in the head, the shadow term in en_* and in ot_*w. ot_xw / ot_yw / ot_sw become WB's AND alone and join the next
+  LUT: **WB's value and its select reach the operand registers in two LUTs** (wb_res -> ot -> nx), not three; the four
+  shadow families are gone.
+- What it adds: the MLAB's write data becomes swap ? sh0 : wb_res (one LUT; today none), the write address's kept LUT takes
+  two more inputs (same level), port s's address LUT two more (same level), sh3's D is port s's word, tgc_q and a 2-bit
+  count, the drain's third value.
+- Hops removed on the measured paths: G85k s2's wb_res -> op_xb (-0.218): ot_xw's cell (0.53) and the 1.47 ns hop
+  ot_xw -> ot_x; the path becomes wb_res -> ot_x -> nx -> op. Expected about +1.0 to +1.5 ns on that family. G85k s1's four
+  shadow families (-0.19, -0.07, -0.01) disappear. G85k s3's fs_y[4] -> fsh_y family (-0.23) disappears.
+- ALM (chip): -96 LUTs of the 4:1, -64 of ot_xw / ot_sw merged, about -27 of ot_yw merged, +32 for the write data, about
+  +10 control: **about -70 to -90 ALM**.
+
+*B. M2's word and value for the network from copies of their own (m2_wx of m2_word, m2_rx of m2_res, dont_merge).*
+- m2_word's D path has +0.9 to +1.5 ns: a copy read only by the operand LUTs can be placed a nanosecond nearer them.
+  m2_rx's D is tighter (+0.27); it is copied so that no M2 LUT is shared with WB's or the store's (section 193).
+- Levels: M2 into x / s: m2 copy -> om_x (fl & (m2_rx | m2_wx & m2_wm)) -> ot_x -> nx; into y: -> om_y -> ot_y -> nx: three.
+  v85's four-level M2-into-y family is three by construction.
+- ALM: 64 registers, about +25 to +35 in the chip. Expected: the m2_word family's first hop (20.7 LABs / 2.0 ns on G88 s2)
+  shortened by up to the D path's slack, about +0.5 to +0.9 ns on it.
+
+*C. The others rebuilt round the freed inputs.* With the shadow gone x's and s's others are one LUT of six inputs:
+ot_x = om_x | fs1 & (m1_rr | m1_rf) | fs3 & wb_res for bits 6-31 (M1 into x / s in two LUTs there; bits 0-5 add cntlzw's
+count and keep three); y: ot_y = om_y | ob_y | m1_y | fs3 & wb_res (| the amount on bits 0-4), m1_y its own kept LUT, so
+M1 into y is three (v88: four). Every source at three LUTs or fewer; WB at two everywhere; the file's word at two and
+the MLAB as now. No register, no cycle; asserted against v85's AND-OR.
+
+*D. Not chosen, with the reason.*
+- *A copy of wb_res beside the operands*: its D path is as tight as the path it would relieve (+0.03 to +0.52), and the
+  fitter's own duplicate sits at the original. Moves the hop, does not remove it.
+- *The file written as the uop enters WB* (no WB forward at all): wrong. A load held in WB whose translation then faults
+  (ft_q / fa_q) becomes the exception with its destination unwritten; an early write would have destroyed the old
+  value. Also WB's own writers (the fill's word, the reverse, the quotient, the fix) change wb_res while it waits.
+- *Forwarding into the consumers*: every consumer of op_* has less slack than RR (the compare into CR, the lookup, the
+  rotator into M1 fail on their own); a 2:1 in front of them moves the miss there.
+- *A per-group "others"*: section 192's +330 ALM. If A-C do not close, two copies of ot per port for the worst groups
+  (x / xb against xc / xa / xm) is about +50 and fits inside A's saving.
+- *Location assignments*: section 144 (worse by 1.3-1.7 ns pinned); the cluster moves by seed, so a pin of a source to an
+  absolute site has nothing fixed to be near.
+
+**What it will not touch.** On the best fit (G85k s2) the next failing endpoints outside the operands are H3's fb_sel
+(-0.131), the MRU's imu_q (-0.044), the carry ca_q (-0.040) and the lookup's lk_ue (-0.004) (section 175's flat floor). A
+fit passes G3 only if those land at or above zero on the same seed.
+
+**The build.** v89 = v85 + A + B + C (B behind `NOM2X` so it can be taken out). Proof: the shadow's check rewritten
+against a 64-entry file indexed by MSR[TGPR] as seen by the uop; assertions that the swap never overlaps an issue or a
+WB write, that tgc_q equals MSR's change, that the rows' bank equals MSR[TGPR] outside a swap, that every operand choice
+equals v85's AND-OR (the shadow term now read from the reference); planted faults on the swap's order, its start, the
+prediction, the write data and the copies; the whole of `tools/full85.sh` including `ist`; cycle counts and latency loops
+equal to v85.
+
+## 196. v89 built (`proto/ipipe89`, `tools/mk89.py` on v85; bench `tools/full89.sh`; islands `proto/ipipe89f`, tree `wt/pZ89`) (2026-12-02)
+
+**The form, as built** (section 195's A + B + C):
+- `cf_regfile89`: 5-bit reads; rows 0-3 hold the bank MSR[TGPR] names; the four flip-flop words the other bank. A swap cycle
+  writes row sw_k from sh[0] while port s reads the row's old word into sh[3], the flops shifting down. The write address's
+  kept LUT and port s's address LUT take the swap's row (same level); the write data is swap ? sh[0] : wb_res (one LUT).
+- tgc_q, "this flush changes MSR[TGPR]", is loaded in both branches that set exc_q, from the terms MSR's write uses
+  (M2 -> WB: a fault with a TLB-miss cause 2-5 sets, any other fault and rfi clear, mtmsr takes m2_y[17], another sync keeps;
+  the held WB uop's translation fault: t_cq a TLB-miss cause and not fa_q). The swap's cycles: tgc_q's (the flush's own,
+  c), then sw_q with sw_k = 1, 2, 3 (c + 1 .. c + 3); bank_q flips at the end.
+- **Issue is held for the swap by drain0_q alone** (sw_blk = tgc_q || (sw_q && sw_k != 3): rows still to be written after
+  this cycle): drain0_q is not set while sw_blk, so the earliest issue is c + 4, reading rows written at the end of c + 3.
+  No term is added to `issue` itself.
+- The shadow's terms are gone from en_*, ot_*w, fsh_*; ht_* are left unread (the synthesis removes them). x / s: ot = om
+  (M2's group from the copies) | fs1 & m1_res | fs3 & wb_res, one kept LUT; y: ot_y = om_y | m1o_y | ob_y | fs3 & wb_res |
+  the amount. m2_rx / m2_wx (dont_merge) are loaded with m2_res's and m2_word's D; `NOM2X` takes them out.
+
+**What differs from the swap tried before section 137** (an RTL trial on v63/v64, stopped by the bench: "the first issue
+after a TGPR change comes three cycles into the four-cycle swap", needing an interlock of up to two cycles a change, about
+0.21 % of D2's busy frame). That swap started when MSR had changed, at c + 1, so its rows were written through c + 4 while
+the fetch delivers the first uop at c + 4. This one starts in the flush's own cycle c, because the change is foretold
+as a register made with exc_q, and so ends at c + 3. Both the measurement (the first issue after any exc_q is at c + 4 at
+the earliest, `proto/ipipe89m`, 16 runs) and the swap's own counter agree: **issues held back by the swap alone: 0** on
+every run so far (the count compares drain0_q with v85's drain rule run beside it).
+
+**A wrong turn, recorded.** The first build held issue by making the drain three instead of two for a TGPR-changing flush.
+That changed tb seed 1's cycle counts (ROTF 0: 1,522,987 against v85's 3,262,921; ROTF 1: 2,749,179 against 2,756,611): the
+drain counts only while run_a is up, so a hold in the cycles after such a flush moved the drain's end past the fetch's
+first uop, a cycle lost; after one such cycle the bench's timed events (decrementer, external interrupts) fall elsewhere
+and the run diverges. The drain is back to two and the swap holds drain0_q directly; seeds 1-2 of tb and tbk then equal
+v85 cycle for cycle.
+
+**Proof** (`logs/full89.out`; the coverage in `logs/cov_*`, `COV89`).
+- Assertions (all under VERILATOR): the change foretold equals MSR's change a cycle later; no issue during the swap (any
+  issue, so no read of rows 0-3 mid-swap); no register write during it; no exception's flush during it; the rows' bank equals
+  MSR[TGPR] outside a swap; the register file's word on every port, outside a swap, equals a 64-entry file of both banks at
+  {bank, row}; the four flops equal the other bank's four; x's, s's and y's others equal v85's AND-OR with the shadow's term
+  gone; M2's copies equal M2's registers every cycle; the operand choice's AND-OR as before.
+- Coverage on the first runs (tbk seeds 1-2, ROTF 0 / 1): 2,038 / 4,250 / 10,072 / 4,232 swaps a run, of every kind: a TLB
+  miss's entry (681 / 5 / 3,368 / 5), rfi out of a handler (686 / 5 / 3,381 / 5), mtmsr (666 / 4,051 / 3,304 / 4,042), an
+  exception taken with TGPR set (5 / 189 / 19 / 180: the nested case, TGPR cleared at the entry, and its rfi returns to the
+  handler with TGPR cleared, as today's core and section 2-1 of the manual have rfi clear it); the nearest flush after a
+  swap's start is eight cycles, the nearest issue four; the first issue after a swap reads r0-r3 9-14 times a run.
+- Planted: SWL (the swap started a cycle late, the old form: an issue reads mid-swap), SWO (the shift out of order), SWD
+  (row 3's swap written with WB's register), TGR (rfi foretold as keeping TGPR), SWB (issue not held for the swap), M2X
+  (the copy's bit 7 lost), WBX (WB's term out of x's others), YGR and RFW in the new form, and v85's ten carried.
+
+**Bench result (`logs/full89.out`): G1 passes.** tb 52, tbk 52, bt 12, real 12, hashes 12, tbk real 16, D- and I-eviction 16 + 16,
+ist 16: all pass; **cycle counts equal to v85 on every one of the 204 runs** (each part's `retired in N cycles` compared
+with v85's logs); the 43 latency loops equal (`logs/lat89_diff.txt` empty).
+Planted (16 runs each): SWO 16, SWD 16, TGR 16, M2X 16, WBX 16, YGR 16, RFW 16; the carried FMS 15, FBS 14, RAW 10, RSC 11,
+RST 8, ISB 16, IC2 16, MDC 16, IMF 10, MKU 12.
+- **SWL, first form: 0 of 16, and why.** As first planted, the swap ran a cycle late and the issue hold (sw_blk) followed the
+  swap's own registers, so the hold moved with it: correct values, a cycle lost per swap, no read mid-swap. That is the
+  interlock of section 137's form, not its failure. Replanted so that the hold keeps the designed schedule (c to c + 2)
+  while the swap runs c + 1 to c + 4, as the first trial did: **16 of 16, every one caught by "an issue during the TGPR
+  swap"** at the first issue after the first swap (`logs/sim_v89_SWL_BREAK.txt`). The assertion is the check that no read
+  of rows 0-3 (no issue at all) happens mid-swap.
+- **SWB (issue not held for the swap): 0 of 16, unobservable by construction.** The fetch never delivers the first uop
+  before c + 4 (section 195's measurement, and "issues held by the swap alone: 0" on every run), so the hold never acts;
+  it is there so that a faster restart in a later version cannot read a half-swapped row. A directed case would need a
+  restart faster than the pipeline has.
+
+## 197. v89 measured with the islands: the two families it was drawn for are gone, the pipeline is worse; v89b (2026-12-02)
+
+**Measured** (`wt/pZ89` = pZ88's tree, sfn5 SK + GT, H3 on, with v89's island file; `fits/probeG89_s1..3`; 135, rest relaxed,
+the bar in synthesis and the fitter; `tools/h3tab.py`):
+
+| fit | the whole, slow 100 / -40 (failing) | the pipeline's own | single unit | double unit | hold | probe ALM (chip) |
+|---|---|---|---|---|---|---|
+| s1 | -1.089 (177) / -1.017 (141) | -1.089 / -1.017 | +0.178 | +0.489 | -0.013 (dtw_d -> the D tag RAM) | 9,137 |
+| s2 | -0.576 (91) / -0.790 (69) | -0.576 / -0.790 | -0.047 | +0.795 | +0.118 | 9,127 |
+| s3 | -0.891 (123) / -0.633 (76) | -0.891 / -0.633 | +0.071 | +0.025 | +0.115 | 9,135 |
+| v85 + SK (193) | | -0.295, -0.218, -0.474 | +0.088, +0.274, +0.189 | -1.126, +0.898, +0.361 | | 9,195-9,201 |
+
+- **What it was drawn for, it did.** wb_res into the operands fails on none of three fits and is not in the list under +0.3
+  (it led v85 + SK's best seed at -0.218); no shadow family exists (ht_*, the shadow flops, the head's numbers through the
+  4:1: four families on v85 + SK's s1). **The area fell 60-75 ALM** in the probe (9,127-9,137 against 9,195-9,201).
+- **The pipeline is worse on all three seeds** (-1.09, -0.58, -0.89 against -0.30, -0.22, -0.47). Read by family:
+  - *Made by the change, three:* (1) m1_kg -> m2_rx and m2_res (-1.09, s1): the copy of M2's value shares m2_res's D logic
+    and pulled it; m2_res's D had +0.27 to +0.46 (section 195 said so) and the copy -> op_x is still -0.37 on s2. The copy
+    of m2_res was a mistake by my own table. (2) hr_s -> op_s (-0.65, 18 endpoints, s1) and tgc_q -> op_s (-0.46, 27, s3):
+    port s's read address took the swap's row, so the swap's start, a register with about 200 loads (the flops' enable,
+    the write data's 32 LUTs, the addresses), sits on the read of op_s. (3) tgc_q -> the shadow flops (-0.51, 14, s3), the
+    same fan-out.
+  - *The flat floor, as section 175 has it:* the predecode (f2_w -> d.cls / d.g_add / d.il2, -0.58 / -0.59), CR from M1
+    (m1_rr / m2_res -> crl2_q -0.54 / -0.59), the lookup (op_xc -> lk_ue / lk_pv -0.45), the MRU (f2_pc -> imu_q -0.43), H3
+    (m2_hwb -> fb_sel -0.42), the I-cache's busy into its RAM (ix_busy -> the I RAM -0.89, s3), the immediate into y
+    (h.imm / h.uimm -> op_y -0.51 to -0.69, three LUTs, ob_y -> ot_y -> nx) and the sum's gate into y (fsg_y -> op_y -0.40).
+- So the swap and WB's two LUTs remove what they were for, and the fit puts the miss elsewhere at the same size or
+  larger: the same outcome as v66, v72 and v88. Of the three side effects, all are fixable without touching the form.
+
+**v89b** (`proto/ipipe89b`, on v89): m2_rx taken out (M2's register itself; m2_wx, whose D path has +0.9 to +1.5, kept);
+the swap's old row read from a fourth MLAB copy (mem_w, written with every write, read at sw_k alone: a register address,
+no LUT) so port s's address is a plain buffer as in v85; the swap's start and run in a second register pair (tgc_f,
+sw_f, dont_merge) for the shadow flops' enable, so tgc_q drives only the MLAB side and the drain. Cost: two MLABs
+(about 20 ALM) and two registers. First look: tb and tbk seeds 1-2, ROTF 0 / 1, all pass, cycles equal to v89 (and so
+v85); elaborates in Quartus 17. Bench `tools/full89b.sh`, fits `tools/q89b.sh` (`wt/pZ89b`, `fits/probeG89b_s*`).
+
+## 198. v89b: G1 passes; with the islands the operand inputs stop leading, the gate is not passed (2026-12-02)
+
+**Bench (`logs/full89b.out`): G1 passes.** tb 52, tbk 52, bt 12, real 12, hashes 12, tbk real 16, D- and I-eviction 16 + 16, ist
+16: all pass; **cycle counts equal to v85 on every run** (each part's counts compared with v85's logs); the 43 latency loops
+equal (`logs/lat89b_diff.txt` empty). Planted: SWL 16 (every one by "an issue during the TGPR swap"), SWO 16, SWD 16, TGR 16,
+M2X 16, WBX 16, YGR 16, RFW 16; SWB 0 (unobservable, section 196); the carried FMS 15, FBS 14, RAW 10, RSC 11, RST 8, ISB 16,
+IC2 16, MDC 16, IMF 10, MKU 12. Swap coverage as v89's (every kind on every tbk run; no issue held by the swap alone).
+
+**Measured** (`wt/pZ89b`, sfn5 SK + GT, H3 on; `fits/probeG89b_s1..3`; 135, rest relaxed, the bar in synthesis and the fitter):
+
+| fit | the whole, slow 100 / -40 (failing) | the pipeline's own | single unit | double unit | hold | probe ALM |
+|---|---|---|---|---|---|---|
+| s1 | -0.484 (15) / -0.432 (22) | -0.386 / -0.432 | +0.069 | -0.484 (q_exc -> rkb) | +0.127 | 9,168 |
+| s2 | -0.330 (24) / -0.334 (18) | -0.330 / -0.334 | +0.261 | +0.430 | +0.108 | 9,202 |
+| s3 | **-0.271 (2) / -0.281 (5)** | **-0.271 / -0.173** | +0.008 (-0.088 at -40) | +0.026 (-0.281 at -40) | +0.102 | 9,140 |
+| v85 + SK (193) | | -0.295, -0.218, -0.474 | +0.088, +0.274, +0.189 | -1.126, +0.898, +0.361 | | 9,195-9,201 |
+| v89 (197) | | -1.089, -0.576, -0.891 | | | | 9,127-9,137 |
+
+The pipeline alone, read from `probe_worst.txt` (islands left out; failing endpoints, TNS, the 100th and 300th worst):
+
+| fit | failing / TNS | into op_*: failing / TNS | 100th / 300th |
+|---|---|---|---|
+| v85 + SK s1 / s2 / s3 | 14 / -2.39, 10 / -0.92, 44 / -6.34 | 7 / -0.87, 5 / -0.66, 11 / -1.59 | +0.36 / +0.62, +0.35 / +0.65, +0.13 / +0.36 |
+| v89b s1 / s2 / s3 | 9 / -1.27, 24 / -4.04, **2 / -0.28** | **1 / -0.15, 3 / -0.73, 0 / 0** | +0.38 / +0.60, +0.17 / +0.51, **+0.50 / +0.71** |
+
+- **The operand inputs stop leading.** Their TNS over three seeds goes from -3.12 to -0.88 ns; on s3 none fails; what is left is
+  hr_b -> op_y (-0.15, the MLAB's read, three levels, s1) and fs_y -> op_y / op_yb (-0.31, s2). No WB, shadow or M2-copy
+  family on any seed.
+- **The pipeline's worst is where it was** (mean -0.329 against v85 + SK's -0.329), as the flat floor (section 175) says it would
+  be: what fails now is the double unit's q_exc -> rkb (s1), fetch (f2_v -> fr_pc -0.39, f2_ph -> tw_set -0.33), the replay's
+  start and the hold (d_run -> rp_on_q -0.29, m2_hwa -> run_c / run_d -0.23), the predecode's interrupt terms (ip_q -> ev_k
+  -0.29), the lookup (op_xa -> lk_pw -0.17) and the CR's restore on a flush (flq -> cr_q, s3).
+- **s3 is the best placement on file at every rank** (100th +0.50, 300th +0.71; v85 + SK's best +0.36 / +0.65). The pipeline
+  fails there on two endpoints at slow 100 (flq -> cr_q[30] -0.271, five levels; wb_exc -> h_pq -0.01) and one at -40 (flq ->
+  cr_q -0.173); the islands fail at -40 only (the double unit's r_dec -> r1_shc -0.281, three endpoints; the single unit's
+  g_m1.pm -> n3a -0.088).
+- ALM: the probe 9,140-9,202 against v85 + SK's 9,195-9,201, about -30 in the mean (the swap's two extra MLABs included). The line
+  is not moved; if anything it gains.
+- v89 -> v89b is the lesson of section 195's own table: a copy whose D path has under half a nanosecond (m2_rx) costs what it
+  was meant to give, and a high-fan-out control register on a read address costs the read.
+
+**Where this leaves the operand network.** A, C and the m2_word copy are carried as the form of the operand inputs: zero
+cycles (cycle counts equal on every run), less area, the WB and shadow families gone, the family's TNS down by 70 % on
+these seeds. It does not pass G3 by itself: the floor is now set by blocks outside the operand network, each failing on one
+seed of three (175, 190). The leads read from these fits, none built:
+1. flq -> cr_q (s3's only pipeline family at both corners): the flush's restore of CR from the committed copy behind M1's
+   CR write; a kept copy of flq for cr_q's enable, or the restore's select as a register made with flq. One path, s3 only.
+2. The double unit's r_dec -> r1_shc (s3 at -40, -0.281) and q_exc -> rkb (s1): the unit's operand pre-count, already ranked
+   second by TNS in section 194.
+3. fs_y -> op_y (s2): the select's own first hop (5.3 ns of routing, three levels).
