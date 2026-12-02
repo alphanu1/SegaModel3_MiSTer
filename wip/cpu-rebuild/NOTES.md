@@ -7639,21 +7639,26 @@ rest relaxed, the unit fitted at the 7.407 ns clock; slow 100, the unit's own wo
 | option | in the chip at 135, the unit's own worst, seeds 1 / 2 / 3 | alone at 135, seeds 1 / 2 / 3 (slow 100 / -40) | cycle cost against today's FP timing, Daytona 2 / Sega Rally 2 | ALMs alone |
 |---|---|---|---|---|
 | the reshaped eight stages (`ppc_fpu_sfn2`, Q0 = 1), no forward | beside v65: -0.380 / **+0.245** / -0.241 (the bar in synthesis too, `fits/probeG135m_s*`); **+0.495** / -0.418 / -0.102 (the bar in the fitter only, `probeG135f_s*`). Closes on one seed of three in each set | +1.289 / +1.166, +1.254 / +0.952, +0.575 / +0.226 | +3.96 % / +3.73 % (RTL runs on the replay bench, on file) | 1,123-1,126 |
-| seven stages (`ppc_fpu_sfn2`, Q0 = 0), no forward | **not run as an island at 135** | +0.749 / +0.623, +0.692 / +0.313, +0.479 / +0.125 | +2.43 % / +2.14 % (RTL runs, on file) | 1,127 |
+| seven stages (`ppc_fpu_sfn2`, Q0 = 0), no forward | beside v82: -0.174 / -0.008 / **+0.183** (the bar in synthesis too, `fits/probeG82h_s*`, tree `wt/pZ82g`; run 2026-12-02). Closes on one seed of three; three paths, one path, none failing | +0.749 / +0.623, +0.692 / +0.313, +0.479 / +0.125 | +2.43 % / +2.14 % (RTL runs, on file) | 1,127 |
 | seven stages with the forward as built (`ppc_fpu_sfn3`, fourth form) | beside v80: -1.135 / -1.147 / -1.189 (`fits/probeG80g_s*`). Closes on none | -0.222 / -0.578, -0.107 / -0.354, +0.124 / -0.177 (third form: -0.070 / -0.470, +0.698 / +0.644, -0.123 / -0.088) | +0.84 % / +0.61 % as a model figure only (the run on file is today's six-stage unit without its forward; here every other reader of a single result is a cycle later, so the true cost is above this and below the row above) | 1,515-1,522 (third form 1,597-1,601) |
 | ... with S6 keeping both outcomes of the rounding add (the rework of section 178) | **not built, not run** | not run | as the row above | my estimate +60 to +100 on the row above |
 
-- **What can be said from the fits.** The eight-stage unit is the only one measured in the chip that closes at all, on
-  one seed in three, with its misses 0.1 to 0.4 ns. The seven-stage unit without the forward has a third less in
-  hand alone than the eight-stage one (worst seed +0.125 against +0.226), so in the chip it would be expected no
-  better than the eight-stage row; that is an expectation, and it is three fits to replace it with a reading.
+- **What the fits say.** The seven-stage unit without the forward is as good in the chip as the eight-stage one, or
+  a little better: each closes on one seed of three, the seven-stage unit's two misses are 0.17 and 0.01 ns (its
+  amount's top bits, the end of S1's add) where the eight-stage unit's were 0.24 to 0.42. My expectation that it
+  would be no better than the eight-stage row was wrong on the side of caution: the stage it gives up is the
+  operands' register, and in the chip S1 from the harness's registers is not what limits it. So the cycle the
+  seven-stage form takes back (1.5 % of the frame on both games) costs nothing measurable at 135.
+  - Beside it in those three fits the integer pipeline's own worst was -0.301 / -0.655 / -0.555 (v82 without islands:
+    +0.114 / -0.676 / -0.255) and the double unit's island +0.176 / -0.723 / +0.496: the first run of the islands
+    with a wrong parameter on the harness was stopped before it fitted (the tree's copy of the harness had no Q0).
 - **For the rework I give no slack.** The forward's own sinks are 1.15 short now. Taking S7's result out from in front
   of them would bring those sinks toward the level of the rest of the unit, and in the island the rest of this unit
   is itself 0.3 to 0.9 short (the amount's top bits, R6's fields for the consumer, S2, S4). So the most the rework
   could reach is that level, which does not close. Closing would need those too.
-- **Cycle cost against in-chip slack, as measured:** 3.96 % / 3.73 % buys a unit that closes on one seed of three;
-  0.84 % / 0.61 % (model) is a unit 1.1 ns short. The step between them, seven stages without the forward at
-  2.43 % / 2.14 %, is the one row with no chip reading.
+- **Cycle cost against in-chip slack, as measured:** 3.96 % / 3.73 % and 2.43 % / 2.14 % each buy a unit that closes on
+  one seed of three; 0.84 % / 0.61 % (model) is a unit 1.1 ns short. Of the options that exist, seven stages without
+  the forward is the cheapest that closes.
 - Not in the table because it was not asked for and has no 135 island fit: today's six-stage unit (alone at 135:
   -0.59 to -1.09 on three stages, section 169).
 
