@@ -12,7 +12,7 @@ on the board, nothing committed. Nothing under `rtl/` or `cpu-rebuild/` edited.
 | `rtl/cf_fpu_fma.sv` | the double unit, used with MC = 1, PRE = 1 | `cpu-rebuild/proto/dfpre/ppc_fpu_fma.sv`, module renamed only |
 | `rtl/cf_fpu_sfn5.sv` | the single unit, used with Q0 = 0 (seven stages), other parameters at their defaults | `cpu-rebuild/proto/fpas/ppc_fpu_sfn5.sv`, module renamed only |
 | `rtl/cf_fpu_pre.sv` | an operand's exponent tests and leading-zero counts (PRE) | `cpu-rebuild/wt/pZ89c/rtl/cpu/ppc_fpu_pre.sv`, module renamed only |
-| `fpu/fpu_tb_top.sv`, `tb_fpu.cpp`, `ppc_fpu_ref.h` | the unit bench | `sim/fpu/`; the top instantiates `cf_fpu_units` (no EF ports), the C++ unchanged |
+| `fpu/fpu_tb_top.sv`, `tb_fpu.cpp`, `ppc_fpu_ref.h` | the unit bench | `sim/fpu/`; the top instantiates `cf_fpu_units` (no EF ports); tb_fpu.cpp gains a watchdog (below), nothing else |
 | `fpu/miter_top.sv`, `miter.cpp` | the miter against today's `ppc_fpu_fast` | new |
 | `fpu/cf_fpu_units.sdc` | the double unit's multi-clock lines for a full-chip SDC | rewritten from `cpu-rebuild/wt/pZ89c/Model3.sdc` |
 | `tools/fpub.sh`, `fpub_ref.sh`, `miter.sh`, `plant.sh`, `all.sh` | the runs | `fpub.sh` from `cpu-rebuild/tools/fpub.sh` |
@@ -137,7 +137,9 @@ check has teeth and the test stays needed for today's unit.
 
 RSQ, ORD and LAT were stopped by cf_fpu_fma's own `result port clash` $error (a sim check already in the unit). With
 that check not stopping the run (`NOSTOP=1`, +verilator+error+limit), so that only the benches' C++ checks count:
-NOSTOP_RESULTS. The miter cannot see ORD: it issues only where both units allow, and today's f_fast_ok (LS = 6) is
+RSQ 16 / 16 (unit bench) and 16 / 16 (miter), ORD 10 / 16 and 0 / 16,
+LAT 13 / 16 and 16 / 16. The unit bench catches them as `FAIL results lost` (a clash drops one of the two results);
+the miter as order errors and mismatches. Every fault is caught in at least 10 of 16 runs by at least one bench. The miter cannot see ORD: it issues only where both units allow, and today's f_fast_ok (LS = 6) is
 the stricter one in exactly the cycles the fault opens.
 
 ## quartus_map (Quartus Prime Lite 17.0.0 Build 595)
@@ -213,5 +215,8 @@ own R6a only.
   one more for the operand register). Reading cf_fpu_fma's hand-over (take waits on mc_busy) showed that with MC the
   f_* block alone keeps the order; the miter with the test off confirmed it (above). The rule now says the test is
   not needed and harmless if kept.
+- **The unit bench could hang.** With a planted clash a result is lost; in the directed phase tb_fpu then waits for
+  it for ever (its loop runs until every tag is back). My copy has a watchdog: no result for 100,000 cycles with tags
+  outstanding is `FAIL results lost`. The 3 x 400,000 runs above are with this copy (same counts as without it).
 - **A miter bias.** My first miter re-drew an op's route (fast / conversion / double) on every retry, so ops waiting on
   f_cvt_ok drifted to the double unit (5 % conversions against about 10 % meant). The route is now drawn once per op.
