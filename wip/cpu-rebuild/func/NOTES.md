@@ -8,7 +8,11 @@ nothing committed.
 
 ## Handover (kept current)
 
-**2026-12-02, start.** Read the plan below first. Nothing built yet.
+**2026-12-02, 23:50.** Built and benched in `rtl/ipipe.sv` (BUS = 1 parts; BUS = 0 is v89c exactly): the memory ports (section 1),
+group D (section 2), group F without the misaligned split (section 3). The wrapper `rtl/cf_cpu.sv` (cf_cpu with ppc_cpu's ports,
+cf_biu the arbiter) elaborates but has not run anything yet. The FP units block is done (`fpu/NOTES.md`; the double unit's
+13th cycle goes away by issuing it from RR, section 4). Next: the FP issue (`cf_fpx`), then the replay bench. Bench scripts:
+`tools/sim.sh`, `tools/simx.sh`, `tools/full.sh TAG RTL` (BUS = 0 against v89c's cycle counts, then the memory-port bench).
 
 ## The plan (2026-12-02)
 
@@ -53,3 +57,74 @@ ISB 1, WV 1, RPE 1.
 | rt_last, rt_cr, rt_xer, rt_ctr, rt_fpscr, rt_fpq, rt_fw_*, rt_dly, t_d* | out | benches only |
 
 ## Section log
+
+## 1. The memory ports (BUS = 1), 2026-12-02
+
+- `ipipe` gets two ports in ppc_cache_pkg's protocol, one a side (`im_*`, `dm_*`, a shared `m_rdata`), and cf_biu (in
+  `cf_cpu.sv`) puts them on ppc_cpu's one port as ppc_cpu's own arbiter does (one transaction at a time, the D side first).
+- Fetch side: F2's fill asks for the line at the critical word (`{f_pg_q, f2_pc[9:0], 00}`); each word goes into the
+  write registers as it comes (xw_we on im_rvalid; bm_r takes m_rdata), so the predecode and the RAM write are v89c's.
+- Data side: the fill asks at S_FS (not for dcbz's zeros); the words go into an eight-word MLAB (`dfb`) as they come and
+  from it into the write register when the store port lets it (a store leaving WB has the port first, so a word may
+  wait). The write-back of a cast-out buffer is one MC_LINE_WR, its beat shown from the buffer's MLAB.
+- Tags: the absent tag is the parameter INVT (FFFFF for the bench, F00FF in cf_cpu as today's RSV_TAG). Both caches are
+  swept after reset (the fetch side 256 cycles with nothing fetched, the data side 128 in that time) and at HID0[ICFI] /
+  [DCFI] (the data side's sweep holds issue behind the HID0 write's refetch).
+- The bench: tb75.cpp with `-DTBBUS` serves both ports in C++ from the backing memories the RTL had (the same aliasing),
+  with a random wait before each acknowledge (`TBBUS_LAT`, default up to 12) and random gaps between beats (`TBBUS_GAP`,
+  3), one beat a cycle on the shared data. With BUS = 1 every page is cacheable and copy-back in this bench (I and W are
+  taken out of the generator under TBBUS): its four physical pages are reached through many mappings, and an inhibited
+  mapping of a page another maps cacheable reads memory under a modified line, which is boundedly undefined (603e
+  3.6.4.1), not a fault the model can follow.
+
+## 2. Group D, 2026-12-02 (today's core's set, section 84 of cpu-rebuild's notes)
+
+- mfsr (the SR number in sh), mfsrin (rB in y), read on the SPR path as index 46 from a third copy of the segment
+  registers (`rsr`, MLAB, written with the other two); mtsrin (rB in y so the sum is rB, rS in the s slot; WB takes the
+  number from wb_ea[31:28] and the word from wb_sd). With BUS = 1 every mtsr / mtsrin refetches what follows (mfsr reads
+  in EX, so a write still in M1 / M2 / WB would not be seen otherwise); with translation on v89c already did.
+- BAT read-back (`batm`, MLAB, written with the BATs); HID0 (37), HID1 (38), IABR (39), EAR (40) as stored rows; TBL /
+  TBU (41 / 42 for both the read and the write numbers), counted on tb_tick and read in M1 as DEC is; PVR (43, PVRA or
+  PVRB by pvr_alt). The read / write classes by number (`sprc_r`, `sprc_w`) replace v89c's kept terms in BUS builds only.
+- tw / twi: TO's five conditions on EX's compare copies into m1_trap, the program exception from M2 with SRR1[14].
+- isync: a sync (the next instruction fetched again). sync, eieio, tlbsync: nothing (one memory port, in order).
+- MSR[IP] (BUS builds): the vectors at FFF0_0000; reset with MSR = 0x40 and the pc at RESET_PC.
+- Not built, as today's core has none: the privilege checks other than dcbi's, the other exceptions of section 84's list.
+
+## 3. Group F without the misaligned split, 2026-12-02
+
+- The page's I and W bits travel with the micro-TLB entries (du_i, du_wt; from the BAT, the PTE, the prefill).
+- A load or store to an I page, any access with HID0[DCE] = 0, a W store, and a miss under HID0[DLOCK] go to WB's new
+  state S_UC: once the D port has nothing older (no fill streaming, every cast-out buffer written back: in order, write-back
+  first) the word is read (MC_RD with the load's lanes) or written (MC_WR); a W store also writes the line it hit as it
+  leaves WB, without the dirty bit (uc_wt). The store is not posted (today's core posts single writes): a cycle cost on
+  I/O writes, to be measured on the replay.
+- Fetch: HID0[ICE] = 0, a cache-inhibited page or a miss under ILOCK reads one word (MC_RD) into the victim way with the
+  line's tag left invalid, then fetches it again from that way with the tag not looked at (fr_uc / f1_uc / f2_ucw).
+- HID0[NOOPTI] and HID0[DCE] = 0 make touches no-ops.
+- The snoop runs as a line thrown out on request by its page (S_EB finds the way, S_SN reads its dirty bit), once no fill
+  streams and every cast-out buffer is written back; a read as dcbst, a write as dcbf. A modified line's push goes out
+  whole before sn_ack, with the hold down (S_SW): no access of this CPU may come between the push and the other master's
+  access, which m3_bus grants at the acknowledge. A first form acknowledged after the pipeline had moved on: the bench
+  caught a line refilled and written between the push and the acknowledge. With DCE = 0 nothing is snooped.
+- A snooped write clears the reservation if it is to the reservation's set (the page is not carried to WB): a stwcx. can
+  fail where today's core would not; the architecture allows a reservation to be lost for other reasons. Not benched
+  (the bench's snooped writes keep away from the reservation's set).
+- Benched (tb75 TBBUS): 26 seeds with snoops (a read or write of a random line every few hundred cycles, held to its
+  acknowledge; at the acknowledge a read finds memory equal to the program's view, a write puts new words in memory and
+  in the model); ICE = 0 (every fetch a single word, 514,704 single reads in one seed), ILOCK, DLOCK (14,054 single reads
+  and 6,763 single writes in one seed): all pass. DCE = 0 is not a valid bench case: dcbz still makes a zero line in the
+  disabled cache, which a later single read does not see, exactly as the manual says (3.?, "cache operations are not
+  affected by disabling the cache, causing potential coherency errors").
+- Snoop latency on the bench: mean 15-19 clocks, longest 85-122 clocks from sn_req to sn_ack.
+- Not built: the misaligned split (section 84 puts it at 160 ALM in today's core); posting single writes; write-validate
+  (today's WV, a store miss in work RAM allocating without a read: a cycle item, to be measured on the replay).
+
+## 4. The double unit's 13th cycle (2026-12-02)
+
+cf_fpu_units' double path is 13 cycles from f_valid: the operand register the multi-clock first path needs, then the
+fma's 12. Today's core issues as the uop leaves EX, from EX's operand registers, into a one-clock first path. The FP issue
+gives a double op's f_valid in the issue cycle (RR into EX) with f_ad / f_bd / f_cd from RR's operand choice, so the
+operand register is loaded at the edge EX's registers load and the result comes 12 cycles after the op's EX cycle, as
+today. The single unit and the conversion port stay fed from EX's registers. Cost: the 53-bit pre-counts sit behind
+RR's FP operand choice in the issue cycle (for the closure track).

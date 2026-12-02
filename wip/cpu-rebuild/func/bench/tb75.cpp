@@ -83,6 +83,7 @@ struct Iss {
   bool mrec = false;  // (v49) ... a record form of multiply / divide
   int mdst = -1;      // (v49) the register a multiply / divide just wrote (the instruction before)
   bool resv = false;  // (v50) the reservation
+  uint32_t rsv_ea = 0;      // (cpu-func) its address (the bus bench's snoops keep away from its set)
   int clast = 0;      // (v50) the instruction before: 1 lwarx, 2 stwcx., 3 a byte-reversed load, 4 a byte-reversed store
   bool xpriv = false; uint32_t a_dsisr = 0, a_dar = 0;      // (v50) the program exception is a privileged one; the alignment exception's DSISR / DAR
   uint32_t msr = 0, srr0 = 0, srr1 = 0, sprg[4] = {};
@@ -149,7 +150,7 @@ struct Iss {
         case 662: ACC(ea & ~3u, true); for (int k = 0; k < 4; k++) mem[ix + k] = r[d] >> (8 * k); g_cov6[2]++; clast = 4; break;                                 // stwbrx
         case 918: ACC(ea & ~1u, true); mem[ix] = r[d]; mem[ix + 1] = r[d] >> 8; g_cov6[3]++; clast = 4; break;                                                // sthbrx
         case 20:  if (ea & 3) { algn(w, ea); g_cov6[8]++; return -1; }                                                                                     // lwarx
-                  ACC(ea, false); res = rd32(ix); wr = d; resv = true; g_cov6[4]++; clast = 1; break;
+                  ACC(ea, false); res = rd32(ix); wr = d; resv = true; rsv_ea = ea; g_cov6[4]++; clast = 1; break;
         case 150: if (ea & 3) { algn(w, ea); g_cov6[8]++; return -1; }                                                                                     // stwcx.
                   if (resv) { ACC(ea, true); for (int k = 0; k < 4; k++) mem[ix + k] = r[d] >> (24 - 8 * k); g_cov6[5]++; if (cl0 == 1) g_cov6[7]++; } else g_cov6[6]++;
                   setcr(0, (resv ? 2 : 0) | so); resv = false; clast = 2; break;
@@ -375,7 +376,11 @@ static std::vector<uint32_t> prog(int n) {
   p[i++] = I(14, 1, 0, 0); p[i++] = I(14, 2, 0, 32); p[i++] = X(2, 9, 0, 467); p[i++] = X(0, 0, 1, 306); p[i++] = I(14, 1, 1, 0x1000); p[i++] = 16u << 26 | 16u << 21 | ((-2 * 4) & 0xFFFC);
   for (int k = 0; k < 16; k++) { p[i++] = I(15, 1, 0, g_sr[k] >> 16); p[i++] = I(24, 1, 1, g_sr[k] & 0xFFFF); p[i++] = 31u << 26 | 1u << 21 | k << 16 | 210u << 1; }
   { p[i++] = I(14, 1, 0, 3); p[i++] = MT(1, 528);      /* (v57) Vs and Vp: the user-state window fetches from block 0 too */ p[i++] = I(15, 1, 0, 0x1234); p[i++] = I(24, 1, 1, 2); p[i++] = MT(1, 529);          // IBAT0: block 0 -> 0x12340000, valid, read / write
-    for (int b = 0; b < 2; b++) { uint32_t u = (g_bat[b] >> 5) << 17 | 3, l = b ? 1 : 2 | (R(3) == 0 ? (R(2) ? 0x20u : 0x40u) : 0);   /* (v50) DBAT0 now and then I or W */ p[i++] = I(15, 1, 0, u >> 16); p[i++] = I(24, 1, 1, u & 0xFFFF); p[i++] = MT(1, 536 + 2 * b); p[i++] = I(14, 1, 0, l); p[i++] = MT(1, 537 + 2 * b); } }
+    for (int b = 0; b < 2; b++) { uint32_t u = (g_bat[b] >> 5) << 17 | 3, l = b ? 1 : 2 | (R(3) == 0 ? (R(2) ? 0x20u : 0x40u) : 0);
+#ifdef TBBUS
+      l &= ~0x60u;
+#endif
+   /* (v50) DBAT0 now and then I or W */ p[i++] = I(15, 1, 0, u >> 16); p[i++] = I(24, 1, 1, u & 0xFFFF); p[i++] = MT(1, 536 + 2 * b); p[i++] = I(14, 1, 0, l); p[i++] = MT(1, 537 + 2 * b); } }
   { uint32_t sd = R(65536) << 16 | R(512); p[i++] = I(15, 1, 0, sd >> 16); p[i++] = I(24, 1, 1, sd & 0xFFFF); p[i++] = MT(1, 25); }      // SDR1
   { uint32_t off = R(256) * 4; g_off = off;      // one offset; r8 .. r10 on pages of the pool, r11 in a BAT's block (real mode: pages 0 .. 3)
     for (int k = 8; k < 12; k++) { uint32_t v = (g_real ? uint32_t(k - 8) : k == 11 ? g_bat[R(8) == 0] : g_pool[R(8)]) << 12 | off; p[i++] = I(15, k, 0, v >> 16); p[i++] = I(24, k, k, v & 0xFFFF); } }
@@ -394,8 +399,15 @@ static std::vector<uint32_t> prog(int n) {
       p[h++] = MF(0, 976); p[h++] = I(14, 1, 0, 0x1000); p[h++] = RL(1, 1, 0, 18, 19); p[h++] = RL(2, 0, 17, 31, 31); p[h++] = RL(3, 0, 18, 31, 31); p[h++] = X(2, 2, 3, 28);
       p[h++] = I(24, 1, 1, st ? 0x82 : 0x02); p[h++] = X(1, 1, 2, 444);
       // (v50) WIMG's I where EA bits 16 and 17 are both set, W where 18 and 19 are (each rotated to its place in RPA)
+#ifdef TBBUS
+      // (cpu-func) with the memory ports every page is cacheable and copy-back: the bench's four physical pages are reached
+      // through many mappings, and a cache-inhibited mapping of a page another maps cacheable reads memory under a modified
+      // line (boundedly undefined, 603e 3.6.4.1). I and W are benched elsewhere (the differential bench, the replay).
+      for (int k = 0; k < 8; k++) p[h++] = 0x60000000;
+#else
       p[h++] = RL(2, 0, 21, 26, 26); p[h++] = RL(3, 0, 20, 26, 26); p[h++] = X(2, 2, 3, 28); p[h++] = X(1, 1, 2, 444);
       p[h++] = RL(2, 0, 20, 25, 25); p[h++] = RL(3, 0, 19, 25, 25); p[h++] = X(2, 2, 3, 28); p[h++] = X(1, 1, 2, 444);
+#endif
       p[h++] = MT(1, 982); p[h++] = X(0, 0, 0, 978); p[h++] = RFI; } }
   // (v34) the injected fault's handler: plain rfi, or first a tlbie of the page it returns to (r0 kept in SPRG1)
   if (R(2)) p[0x80] = RFI; else { int h = 0x80; p[h++] = X(0, 17, 8, 467); p[h++] = X(0, 26, 0, 339); p[h++] = X(0, 0, 0, 306); p[h++] = X(0, 17, 8, 339); p[h++] = RFI; }
@@ -832,6 +844,19 @@ static std::vector<uint32_t> prog(int n) {
   for (i = 1000; i < 1024; i++) p[i] = 18u << 26 | (((0x248 - i) * 4) & 0x03FFFFFC);     // wrap to the start of the blocks
   return p;
 }
+#ifdef TBBUS
+// (cpu-func) the memory ports of a BUS = 1 build, served here as the backing memories were inside the RTL: the
+// instruction image (physical page 1 the second image, every other page the first) and four data pages (by the
+// physical page's low two bits). Each side is its own channel with a random wait before the acknowledge and random
+// gaps between beats (the first beat no earlier than the cycle after it); one beat a cycle on the shared m_rdata.
+static uint32_t g_imem[2048], g_dmem[4096];
+static int g_blat = 12, g_bgap = 3;      // the longest wait before an acknowledge, the longest gap between beats
+struct Chan { int ph = 0, wait = 0, cmd = 0, beat = 0, gap = 0; uint32_t addr = 0; };
+static Chan g_ci, g_cd;
+static long g_nfill[2], g_nco, g_nbeat, g_nsr[2], g_nsw, g_nsnp[2], g_nsnd;
+static int g_snp = 300;      // a snoop in 1 of g_snp cycles while none is out (TBBUS_SNP; 0 none)
+static bool g_sn_on = false, g_sn_inv = false; static uint32_t g_sn_pa = 0; static long g_sn_t0, g_sn_lat, g_sn_max;
+#endif
 int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
   uint64_t seed = argc > 1 ? strtoull(argv[1], 0, 0) : 1; long nret = argc > 2 ? atol(argv[2]) : 200000;
@@ -858,6 +883,12 @@ int main(int argc, char **argv) {
   int lway[128]; for (int s = 0; s < 128; s++) lway[s] = R(4);
   for (int i = 0; i < 2048; i++) { t->im_we = 1; t->im_wa = i; t->im_way = lway[(i & 1023) >> 3]; t->im_wd = p[i]; tick(); }
   t->im_we = 0;
+#ifdef TBBUS
+  for (int i = 0; i < 2048; i++) g_imem[i] = p[i];
+  { const char *e = getenv("TBBUS_LAT"); if (e) g_blat = atoi(e); e = getenv("TBBUS_GAP"); if (e) g_bgap = atoi(e); e = getenv("TBBUS_SNP"); if (e) g_snp = atoi(e); }
+  t->sn_req = 0; t->sn_inv = 0; t->sn_addr = 0;
+  t->im_ack = 0; t->im_rvalid = 0; t->dm_ack = 0; t->dm_wnext = 0; t->dm_rvalid = 0; t->m_rdata = 0;
+#endif
   for (int w = 0; w < 4; w++) for (int s = 0; s < 256; s++) { t->tg_we = 1; t->tg_i = 1; t->tg_way = w; t->tg_set = s; t->tg_d = 0x54321 + w; tick(); }   // every line starts absent: the fills bring the program in
   t->tg_we = 0; t->tg_i = 0;
   for (int w = 0; w < 4; w++) for (int s = 0; s < 128; s++) { t->tg_we = 1; t->tg_way = w; t->tg_set = s; t->tg_d = 0xFFFFF; tick(); }   // the D-cache starts empty
@@ -872,8 +903,54 @@ int main(int argc, char **argv) {
     if (!xint && R(3000) == 0) xint = true;          // the external interrupt: raised now and then, held until it is taken
     t->ext_int = xint; t->tb_tick = (cyc & 3) == 0;
     t->inj_miss = pm && R(pm) == 0; t->inj_exc = pe && R(pe) == 0; t->inj_n = R(4) ? R(3) : R(16);
+#ifdef TBBUS
+    {
+      t->im_ack = 0; t->im_rvalid = 0; t->dm_ack = 0; t->dm_wnext = 0; t->dm_rvalid = 0;
+      bool beat_used = false;
+      auto serve = [&](Chan &c, bool req, int cmd, uint32_t addr, bool isd, uint8_t &ack, uint8_t &rv, uint8_t *wn) {
+        if (c.ph == 0 && req) { c.ph = 1; c.wait = R(g_blat + 1); c.cmd = cmd; c.addr = addr; }
+        if (c.ph == 1) {
+          if (c.wait > 0) { c.wait--; return; }
+          ack = 1; c.beat = 0; c.gap = 0;
+          if (c.cmd == 3) {      // a single write: done at the acknowledge
+            uint32_t pa = c.addr, ix = ((pa >> 12) & 3) << 10 | ((pa >> 2) & 1023), be = t->dm_be, v = t->dm_wdata;
+            if (!isd) { std::printf("FAIL: a single write on the I port\n"); std::exit(1); }
+            for (int k = 0; k < 4; k++) if (be >> (3 - k) & 1) g_dmem[ix] = (g_dmem[ix] & ~(0xFF000000u >> 8 * k)) | (v & (0xFF000000u >> 8 * k));
+            g_nsw++; c.ph = 0; return;
+          }
+          if (c.cmd == 2) g_nsr[isd]++;
+          g_nfill[isd] += c.cmd == 0; g_nco += c.cmd == 1;
+          c.ph = 2; return;      // beats from the next cycle on
+        }
+        if (c.ph == 2) {
+          if (c.gap > 0) { c.gap--; return; }
+          uint32_t line = c.addr & ~31u, w = c.cmd == 0 ? (((c.addr >> 2) + c.beat) & 7) : c.cmd == 2 ? ((c.addr >> 2) & 7) : c.beat;
+          uint32_t pa = line | w << 2;
+          uint32_t ix = isd ? (((pa >> 12) & 3) << 10 | ((pa >> 2) & 1023)) : ((pa >> 12) == 1 ? 1024u : 0u) | ((pa >> 2) & 1023);
+          if (c.cmd == 0 || c.cmd == 2) { if (beat_used) return; beat_used = true; rv = 1; t->m_rdata = isd ? g_dmem[ix] : g_imem[ix]; }
+          else { *wn = 1; g_dmem[ix] = t->dm_wdata; }
+          g_nbeat++; c.beat++; c.gap = R(g_bgap + 1);
+          if (c.beat == 8 || c.cmd == 2) c.ph = 0;
+        }
+      };
+      // the snoop: another master's read or write of a line of the four pages, held until its acknowledge; a write keeps
+      // away from the reservation's set (the RTL knows the reservation's line by its set only: section 3 of NOTES)
+      if (!g_sn_on && g_snp && R(g_snp) == 0) {
+        g_sn_pa = R(4) << 12 | R(128) << 5; g_sn_inv = R(2);
+        if (g_sn_inv && ((g_sn_pa >> 5) & 127) == ((m.rsv_ea >> 5) & 127)) g_sn_inv = false;
+        g_sn_on = true; g_sn_t0 = cyc;
+      }
+      t->sn_req = g_sn_on; t->sn_inv = g_sn_inv; t->sn_addr = g_sn_pa >> 5;
+      serve(g_ci, t->im_req, t->im_cmd, t->im_addr, false, t->im_ack, t->im_rvalid, nullptr);
+      serve(g_cd, t->dm_req, t->dm_cmd, t->dm_addr, true, t->dm_ack, t->dm_rvalid, &t->dm_wnext);
+    }
+#endif
     tick(); cyc++;
-    if (t->rootp->ipipe__DOT__dbg_ci) { g_ci_ok = true; for (int k = 0; k < 8; k++) g_ci_w[k] = t->rootp->ipipe__DOT__dbg_ci_w[k]; }      // (v50)
+    if (t->rootp->ipipe__DOT__dbg_ci) { g_ci_ok = true; for (int k = 0; k < 8; k++) g_ci_w[k] = t->rootp->ipipe__DOT__dbg_ci_w[k];      // (v50)
+#ifdef TBBUS
+      if (!t->rootp->ipipe__DOT__dbg_ci_cb) { uint32_t pa = t->rootp->ipipe__DOT__dbg_ci_pa; for (int k = 0; k < 8; k++) g_ci_w[k] = g_dmem[((pa >> 12) & 3) << 10 | ((pa >> 2) & 1023) | k]; }
+#endif
+    }
     if (t->rt_v) {
       uint32_t pc = t->rt_pc << 2, w = 0;
       static uint32_t lpc[4], lin[4];
@@ -907,6 +984,21 @@ int main(int argc, char **argv) {
       if (pc >> 12) nfar++;
       ret++; lastret = cyc;
     }
+#ifdef TBBUS
+    // the snoop answered: a read finds memory as the program has written it (the line pushed if it was modified); a write
+    // then puts new words in memory, as the other master would, and the program must see them from here on
+    if (t->sn_ack) {
+      if (!g_sn_on) { std::printf("FAIL seed %llu cyc %ld: sn_ack with no snoop\n", (unsigned long long)seed, cyc); return 1; }
+      uint32_t ix = ((g_sn_pa >> 12) & 3) << 10 | ((g_sn_pa >> 2) & 1023), mx = ((g_sn_pa >> 12) & 3) << 12 | (g_sn_pa & 0xFE0);
+      for (int k = 0; k < 8; k++) {
+        uint32_t mv = m.rd32(mx + 4 * k);
+        if (!g_sn_inv && g_dmem[ix + k] != mv) { std::printf("FAIL seed %llu cyc %ld: snooped read of %08X word %d: memory %08X, program %08X\n", (unsigned long long)seed, cyc, g_sn_pa, k, g_dmem[ix + k], mv); return 1; }
+        if (!g_sn_inv && g_dmem[ix + k] != 0) g_nsnd++;
+        if (g_sn_inv) { uint32_t v = uint32_t(rng()); g_dmem[ix + k] = v; for (int j = 0; j < 4; j++) m.mem[mx + 4 * k + j] = v >> (24 - 8 * j); }
+      }
+      g_nsnp[g_sn_inv]++; g_sn_on = false; g_sn_lat += cyc - g_sn_t0; if (cyc - g_sn_t0 > g_sn_max) g_sn_max = cyc - g_sn_t0;
+    }
+#endif
     if (cyc - lastret > 2000) { std::printf("FAIL seed %llu: no retirement for 2000 cycles at ret %ld cyc %ld (model pc %08X)\n", (unsigned long long)seed, ret, cyc, m.pc); return 1; }
   }
   // drain: the committed special registers against the model need the pipeline's commits in step; compare after the
@@ -916,6 +1008,9 @@ int main(int argc, char **argv) {
     std::printf("FAIL seed %llu end: cr %08X/%08X lr %08X/%08X ctr %08X/%08X ca %d/%d xer %08X/%08X\n", (unsigned long long)seed, t->c_cr, m.cr, t->c_lr, m.lr, t->c_ctr, m.ctr, t->c_ca, m.ca, t->c_xer, m.xer()); return 1; }
   t->final();
   std::printf("PASS seed %llu: %ld retired in %ld cycles (%.3f a uop), %ld faults (injected %ld, DSI %ld, load miss %ld, store miss %ld, C %ld, ITLB miss %ld, ISI %ld, sc %ld, program %ld, external %ld, decrementer %ld, alignment %ld; %ld in far pages; misses timed %ld: %.1f clocks to the exception, %.1f from it to the retry [load %.1f, store %.1f, C %.1f, ITLB %.1f])\n", (unsigned long long)seed, ret, cyc, double(cyc) / ret, faults, nc[0], nc[1], nc[2], nc[3], nc[4], nc[5], nc[6], nc[7], nc[8], nc[9], nc[10], nc[11], nfar, mx_n, mx_n ? double(mx_d) / mx_n : 0.0, mx_n ? double(mx_h) / mx_n : 0.0, mx_nk[2] ? double(mx_hk[2]) / mx_nk[2] : 0.0, mx_nk[3] ? double(mx_hk[3]) / mx_nk[3] : 0.0, mx_nk[4] ? double(mx_hk[4]) / mx_nk[4] : 0.0, mx_nk[5] ? double(mx_hk[5]) / mx_nk[5] : 0.0);
+#ifdef TBBUS
+  std::printf("COVBUS seed %llu: I fills %ld, D fills %ld, cast-outs %ld, beats %ld, single reads I %ld D %ld, single writes %ld, snoops read %ld write %ld (words not zero read %ld; to the acknowledge mean %.1f, longest %ld clocks)\n", (unsigned long long)seed, g_nfill[0], g_nfill[1], g_nco, g_nbeat, g_nsr[0], g_nsr[1], g_nsw, g_nsnp[0], g_nsnp[1], g_nsnd, (g_nsnp[0] + g_nsnp[1]) ? double(g_sn_lat) / (g_nsnp[0] + g_nsnp[1]) : 0.0, g_sn_max);
+#endif
   std::printf("COV seed %llu: update loads %ld, update stores %ld (indexed %ld), lmw words %ld, stmw words %ld, lmw / stmw completed %ld, indexed byte / half %ld, addic. / addze / addme / subfze / subfme %ld\n", (unsigned long long)seed, g_cov[0], g_cov[1], g_cov[2], g_cov[3], g_cov[4], g_cov[5], g_cov[6], g_cov[7]);
   std::printf("COV59 seed %llu: SPR blocks %ld (d 1: %ld, 2: %ld, 3: %ld, 4: %ld; SPRG / SRR / DSISR / DAR %ld, DEC %ld, XER %ld, CR %ld, hashes %ld), DEC reads retired %ld, mtmsr EE %ld, TGPR %ld\n", (unsigned long long)seed, g_cov59[0], g_cov59[1], g_cov59[2], g_cov59[3], g_cov59[4], g_cov59[5], g_cov59[6], g_cov59[7], g_cov59[8], g_cov59[9], g_cov59[10], g_cov59[11], g_cov59[12]);
   std::printf("COV75G seed %llu: store-then-load blocks %ld (two stores %ld)\n", (unsigned long long)seed, g_cov75[0], g_cov75[1]);
