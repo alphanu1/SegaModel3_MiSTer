@@ -1,0 +1,123 @@
+--- proto/fpas/ppc_fpu_sfn5.sv	2026-12-02 12:53:45.755421056 +0000
++++ proto/fpcs/ppc_fpu_sfn5.sv	2026-12-02 21:38:04.340827763 +0000
+@@ -51,7 +51,9 @@
+   parameter bit GR   = 1'b1,          // (sfn5) S4's first group with a one found on T1 and on T2 apart, the sign's choice last
+   parameter bit SR   = 1'b1,          // (sfn5) S7 restructured: the rounding mode's two cases from S6, both fractions made, the special last
+   parameter bit SK   = 1'b1,          // (sfn5) S6's masks made for the count's own place from R5's dd, the tiny / far tests choosing last
+-  parameter bit GT   = 1'b1           // (sfn5) S5's dd > 0 / dd > 25 for every group's count in parallel, the group choosing last
++  parameter bit GT   = 1'b1,          // (sfn5) S5's dd > 0 / dd > 25 for every group's count in parallel, the group choosing last
++  parameter bit PC   = 1'b1,          // (NOTES 203) S3: the product straight into the add, its live gate chosen after it
++  parameter bit TR   = 1'b1           // (NOTES 203) S7: the increment's three outcomes finished apart, the increment choosing last
+ ) (
+   input  logic            clk,
+   input  logic            rst,
+@@ -373,8 +375,20 @@
+   wire [49:0] t1l = t1w[50:1], t2l = t2w[50:1];
+   wire [26:0] t1h0 = ax[75:49], t1h1 = ax[75:49] + 27'd1;
+   wire [26:0] t2h0 = aw[75:49] - 27'd1, t2h1 = aw[75:49];
+-  wire [75:0] t1  = {t1l[49] ? t1h1 : t1h0, t1l[48:0]};
+-  wire [75:0] t2  = {t2l[49] ? t2h1 : t2h0, t2l[48:0]};
++  // (NOTES 203, PC) the same adds from the ungated product, so the chain starts at the DSP's output register; with no live
++  // product T1 is the addend + effsub (an increment from R2's registers, beside them) and T2 the addend; the gate chooses
++  // in the carry select's LUT
++  wire [48:0] pr3 = {p2_q, 1'b0};
++  wire [50:0] t1v = {1'b0, pr3, r2_q.effsub} + {1'b0, ax[48:0], r2_q.effsub};
++  wire [50:0] t2v = {1'b0, aw[48:0], 1'b1} + {1'b0, ~pr3, 1'b1};
++  wire [49:0] t1m = t1v[50:1], t2m = t2v[50:1];
++  wire [75:0] t1n = ax + {75'd0, r2_q.effsub};
++`ifdef PC_BREAK
++  wire [75:0] t1  = !PC ? {t1l[49] ? t1h1 : t1h0, t1l[48:0]} : r2_q.pon ? {t1m[49] ? t1h1 : t1h0, t1m[48:0]} : ax;      // (planted: effsub's +1 left out with no product)
++`else
++  wire [75:0] t1  = !PC ? {t1l[49] ? t1h1 : t1h0, t1l[48:0]} : r2_q.pon ? {t1m[49] ? t1h1 : t1h0, t1m[48:0]} : t1n;
++`endif
++  wire [75:0] t2  = !PC ? {t2l[49] ? t2h1 : t2h0, t2l[48:0]} : r2_q.pon ? {t2m[49] ? t2h1 : t2h0, t2m[48:0]} : aw;
+   wire        neg3 = r2_q.effsub & t1[75];
+   exp_t pd3;
+   assign pd3 = exp_t'(-149) - r2_q.e0;
+@@ -730,19 +744,27 @@
+   wire zsign = r6_q.effsub ? (sd7.rmode == 2'b11) : r6_q.sign;
+   wire flip  = sd7.negr & ~(spc7 & sd7.sp_isnan);
+ 
+-  logic [63:0] res_k [2];
+-  logic [4:0]  cls_k [2], fprf_k [2];
+-  logic        ovf_k [2], ovfd_k [2], fr_k [2], fi_k [2];
++  logic [63:0] res_k [3];
++  logic [4:0]  cls_k [3], fprf_k [3];
++  logic        ovf_k [3], ovfd_k [3], fr_k [3], fi_k [3];
++  // (NOTES 203, TR) j = 0: as sfn2's k = 0 side with inc7 as it is; j = 1: k = 1. With TR the sides are the increment's three
++  // outcomes, each from registers: j = 0 no increment (k = 0), j = 1 increment without the carry (k = 0), j = 2 increment with
++  // the carry (k = 1); inc7 and the carry's kept test choose last
+   genvar k;
+-  generate for (k = 0; k < 2; k++) begin : g_fin
+-    wire   ovf     = ~spc7 & ~r6_q.zero & ~r6_q.tiny & (r6_q.ovf0 | (r6_q.ovf_at & (k == 1)));
++  generate for (k = 0; k < 3; k++) begin : g_fin
++    localparam int KK = TR ? (k == 2 ? 1 : 0) : k;      // the carry's side
++    wire   inc_j   = TR ? (k != 0) : inc7;
++    wire   c2_j    = inc_j & r6_q.d25;
++    wire   rz_j    = ~inc_j & r6_q.rtz;
++    wire [22:0] fr_j = !SR ? rr7[25:3] : inc_j ? fa1[25:3] : fa0[25:3];
++    wire   ovf     = ~spc7 & ~r6_q.zero & ~r6_q.tiny & (r6_q.ovf0 | (r6_q.ovf_at & (KK == 1)));
+     wire   ovf_dis = ovf & ~sd7.oe;
+     bexp_t bsel;
+-    assign bsel.v  = (ovf & sd7.oe) ? ((k == 1) ? r6_q.bo1.v : r6_q.bo0.v)
+-                                    : (c2 ? bnu2 : (k == 1) ? bnu1 : bnu0);
+-    wire   res_den = r6_q.tiny & ~sd7.ue & ~rzero7 & ~(r6_q.den_at & (k == 1));
++    assign bsel.v  = (ovf & sd7.oe) ? ((KK == 1) ? r6_q.bo1.v : r6_q.bo0.v)
++                                    : (c2_j ? bnu2 : (KK == 1) ? bnu1 : bnu0);
++    wire   res_den = r6_q.tiny & ~sd7.ue & ~rz_j & ~(r6_q.den_at & (KK == 1));
+     wire   flush   = sd7.ni & res_den;
+-    wire   den_c   = r6_q.tiny & ~sd7.ue & ~(r6_q.den_at & (k == 1)) & ~(ovf & sd7.oe);
++    wire   den_c   = r6_q.tiny & ~sd7.ue & ~(r6_q.den_at & (KK == 1)) & ~(ovf & sd7.oe);
+     logic [63:0] r;
+     logic [4:0]  c;
+     always_comb begin
+@@ -750,8 +772,8 @@
+                                       c = sd7.sp_isnan ? FPRF_QNAN : FPRF_PINF; end
+       else if (r6_q.zero)       begin r = {zsign, 63'd0};  c = FPRF_PZERO; end
+       else if (ovf_dis)         begin r = {r6_q.sign, ovf_mag};  c = to_inf ? FPRF_PINF : FPRF_PNORM; end
+-      else if (rzero7 || flush) begin r = {r6_q.sign, 63'd0};  c = FPRF_PZERO; end
+-      else                      begin r = {r6_q.sign, bsel.v, frac7, 29'd0};
++      else if (rz_j || flush)   begin r = {r6_q.sign, 63'd0};  c = FPRF_PZERO; end
++      else                      begin r = {r6_q.sign, bsel.v, fr_j, 29'd0};
+                                       c = den_c ? FPRF_PDEN : FPRF_PNORM; end
+       if (flip) r[63] = ~r[63];
+     end
+@@ -762,7 +784,7 @@
+                                     (c == FPRF_PZERO) ? FPRF_NZERO :
+                                     (c == FPRF_PDEN)  ? FPRF_NDEN  : FPRF_NNORM;
+     (* keep = 1 *) wire        ok = ovf;
+-    (* keep = 1 *) wire        rf = ~sd7.invalid & inc7 & ~ovf_dis & ~(SR & spc7);
++    (* keep = 1 *) wire        rf = ~sd7.invalid & inc_j & ~ovf_dis & ~(SR & spc7);
+     (* keep = 1 *) wire        xf = ~sd7.invalid & (inexact7 | ovf_dis);
+     assign res_k[k]  = rk;
+     assign cls_k[k]  = c;
+@@ -773,15 +795,22 @@
+     assign fi_k[k]   = xf;
+   end endgenerate
+ 
+-  wire [63:0] res7 = c1 ? res_k[1] : res_k[0];
+-  wire [4:0]  cls7 = c1 ? cls_k[1] : cls_k[0];
+-  wire        ovf7 = c1 ? ovf_k[1] : ovf_k[0];
+-  wire        ovd7 = c1 ? ovfd_k[1] : ovfd_k[0];
+-  wire [4:0]  fprf7 = c1 ? fprf_k[1] : fprf_k[0];      // (sfn2) each side's FPRF finished, chosen by the carry
++  // the side: sfn2's by the carry c1; with TR by the increment and the carry's kept test (c1 = inc7 & cc7)
++  wire        cc7 = ones7 & ~r6_q.d25;
++`ifdef TR_BREAK
++  wire [1:0]  sj7 = !TR ? {1'b0, c1} : inc7 ? 2'd1 : 2'd0;      // (planted: the carry's side never taken)
++`else
++  wire [1:0]  sj7 = !TR ? {1'b0, c1} : inc7 ? (cc7 ? 2'd2 : 2'd1) : 2'd0;
++`endif
++  wire [63:0] res7 = sj7 == 2'd2 ? res_k[2] : sj7 == 2'd1 ? res_k[1] : res_k[0];
++  wire [4:0]  cls7 = sj7 == 2'd2 ? cls_k[2] : sj7 == 2'd1 ? cls_k[1] : cls_k[0];
++  wire        ovf7 = sj7 == 2'd2 ? ovf_k[2] : sj7 == 2'd1 ? ovf_k[1] : ovf_k[0];
++  wire        ovd7 = sj7 == 2'd2 ? ovfd_k[2] : sj7 == 2'd1 ? ovfd_k[1] : ovfd_k[0];
++  wire [4:0]  fprf7 = sj7 == 2'd2 ? fprf_k[2] : sj7 == 2'd1 ? fprf_k[1] : fprf_k[0];
+ 
+   wire wr7 = ~(sd7.invalid & sd7.ve);
+-  wire fr7 = c1 ? fr_k[1] : fr_k[0];      // (sfn2)
+-  wire fi7 = c1 ? fi_k[1] : fi_k[0];
++  wire fr7 = sj7 == 2'd2 ? fr_k[2] : sj7 == 2'd1 ? fr_k[1] : fr_k[0];      // (sfn2; NOTES 203 the three sides)
++  wire fi7 = sj7 == 2'd2 ? fi_k[2] : sj7 == 2'd1 ? fi_k[1] : fi_k[0];
+ 
+   assign o_valid = r6_v;
+   assign o_tag   = sd7.tag;

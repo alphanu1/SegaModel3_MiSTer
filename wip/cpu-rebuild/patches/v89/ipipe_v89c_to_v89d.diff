@@ -1,0 +1,79 @@
+--- proto/ipipe89c/ipipe.sv	2026-12-02 17:41:15.726218122 +0000
++++ proto/ipipe89d/ipipe.sv	2026-12-02 21:41:31.324158705 +0000
+@@ -1,3 +1,5 @@
++// (v89d, on v89c: EX's mtcrf fields (exm_q) loaded with ex alone, EX's valid joined in cr_e: m2_stl -> issue -> exm_q left
++// the register's D. NOTES 203)
+ // (v89c, on v89b: EX's mtcrf by field (exm_q) and a copy of the flush for the CR (flq_c) as registers; M2's value for the
+ // operands made once (om_v) with each port's M2 select in its last LUT; the hash takeover's SPR matches in WB and M2 as
+ // registers (wsp_q, msp_q). NOTES 199)
+@@ -2532,14 +2534,14 @@
+   // for M1's zero detect; its readers take crl2_q, and cr_q takes it beside crn.)
+   logic [31:0] crn, crr;
+   logic [7:0]  cr_e, cr_m;
+-  (* dont_merge *) logic [7:0] exm_q;      // (v89c) EX holds a live mtcrf writing field f (loaded and cleared as ex_v is)
++  (* dont_merge *) logic [7:0] exm_q;      // (v89c) EX's uop is an mtcrf writing field f (v89d: loaded with ex alone; EX's valid in cr_e)
+   (* dont_merge *) logic       flq_c;      // (v89c) the flush, a copy for the CR alone
+   always_comb begin
+     for (int f = 0; f < 8; f++) begin
+ `ifdef FLC_BREAK
+-      cr_e[f] = exm_q[f];      // (planted: a flushed mtcrf in EX written)
++      cr_e[f] = exm_q[f] && ex_v;      // (planted: a flushed mtcrf in EX written)
+ `else
+-      cr_e[f] = exm_q[f] && !flq_c;
++      cr_e[f] = exm_q[f] && ex_v && !flq_c;
+ `endif
+       cr_m[f] = m1_v && m1_crw && m1_crf == 3'(f);
+     end
+@@ -2588,9 +2590,9 @@
+   always_ff @(posedge clk) if (!rst) for (int k = 0; k < 14; k++) if (c43[k]) begin
+     cov43[k] <= cov43[k] + 1; if (cov43[k] == 0 || cov43[k] == 99 || cov43[k] == 9999) $display("COV43 case %0d: %0d", k, cov43[k] + 1); end
+ `endif
+-  wire ex_m0 = exm_q[0] && !flq_c;      // mtcrf in EX writes field 0: it is younger than a record form in M1 (v89c: from registers)
++  wire ex_m0 = exm_q[0] && ex_v && !flq_c;      // mtcrf in EX writes field 0: it is younger than a record form in M1 (v89c: from registers)
+ `ifdef VERILATOR
+-  always_ff @(posedge clk) if (!rst) for (int f = 0; f < 8; f++) if (exm_q[f] != (ex_v && ex.mtc && ex_fxm[7 - f]) || flq_c != flq ||
++  always_ff @(posedge clk) if (!rst) for (int f = 0; f < 8; f++) if ((ex_v && exm_q[f] != (ex.mtc && ex_fxm[7 - f])) || flq_c != flq ||
+                                                                  cr_e[f] != (ex_live && ex.mtc && ex_fxm[7 - f]))
+     $fatal(1, "EX's mtcrf fields, the CR's flush copy or the field enables differ from v89b's");
+   // the cases the two are for: a live mtcrf in EX as a flush comes (killed by flq_c), and as a redirect clears EX in a hold
+@@ -3988,7 +3990,7 @@
+     if (cw_tld) dlru[cw_y[16:12]] <= !cw_way;
+ `endif
+     if (cw_tli) ilru[cw_y[16:12]] <= !cw_way;
+-    if (rst) begin ex_v <= 1'b0; m1_v <= 1'b0; m2_v <= 1'b0; wb_v <= 1'b0; redir_q <= 1'b0; exc_q <= 1'b0; tgc_q <= 1'b0; tgc_f <= 1'b0; flq <= 1'b0; flq_c <= 1'b0; exm_q <= '0; flq_d <= 1'b0; pw_st <= 1'b0;
++    if (rst) begin ex_v <= 1'b0; m1_v <= 1'b0; m2_v <= 1'b0; wb_v <= 1'b0; redir_q <= 1'b0; exc_q <= 1'b0; tgc_q <= 1'b0; tgc_f <= 1'b0; flq <= 1'b0; flq_c <= 1'b0; flq_d <= 1'b0; pw_st <= 1'b0;
+                    cr_q <= '0; ca_q <= 1'b0; lr_q <= '0; ctr_q <= '0; c_cr <= '0; c_ca <= 1'b0; c_lr <= '0; c_ctr <= '0;
+                    so_q <= 1'b0; ov_q <= 1'b0; cnt_q <= '0; c_so <= 1'b0; c_ov <= 1'b0; c_cnt <= '0; res_s <= 1'b0; c_res <= 1'b0; e_sp <= '0; c_sp <= '0; end
+     else begin
+@@ -4001,7 +4003,11 @@
+       if (run_b) begin
+         // RR -> EX (not the uop issued in the cycle the load in M2 turns out wrong: it goes back to the queue)
+         ex_v <= issue && !m2_hb; undo_q <= issue && m2_hb;
+-        for (int f = 0; f < 8; f++) exm_q[f] <= issue && !m2_hb && h.mtc && h_fxm[7 - f];
++`ifdef EXM_BREAK
++        for (int f = 0; f < 8; f++) exm_q[f] <= h.mtc && h_fxm[f];      // (planted: the fields in the wrong order)
++`else
++        for (int f = 0; f < 8; f++) exm_q[f] <= h.mtc && h_fxm[7 - f];
++`endif
+         begin logic ext_h, clz_h; ext_h = h.sx && !h.ld && !h.slow && !h.rot && !h.sz[1]; clz_h = h.sx && !h.ld && !h.slow && !h.rot && h.sz[1];
+ `ifdef EXK_BREAK
+           ex_kq <= {{16{ext_h}}, {8{ext_h}}}; ex_clzq <= {6{clz_h}};      // (planted: extsh's byte-1 gate as extsb's)
+@@ -4273,16 +4279,12 @@
+           2'd3: if (wb.msrw) msr_q <= wb_y;
+           default: ;
+         endcase
+-        ex_v <= 1'b0; m1_v <= 1'b0; m2_v <= 1'b0; exm_q <= '0;
++        ex_v <= 1'b0; m1_v <= 1'b0; m2_v <= 1'b0;
+         cr_q <= c_cr; ca_q <= c_ca; lr_q <= c_lr; ctr_q <= c_ctr; so_q <= c_so; ov_q <= c_ov; cnt_q <= c_cnt; e_sp <= c_sp;
+ `ifndef RSF_BREAK
+         res_s <= c_res;                                  // (v50)
+ `endif
+-`ifdef EXM_BREAK
+-      end else if (redir_q) ex_v <= 1'b0;      // (planted: EX's mtcrf fields not cleared on the redirect)
+-`else
+-      end else if (redir_q) begin ex_v <= 1'b0; exm_q <= '0; end
+-`endif
++      end else if (redir_q) ex_v <= 1'b0;
+     end
+   end
+ `ifdef VERILATOR

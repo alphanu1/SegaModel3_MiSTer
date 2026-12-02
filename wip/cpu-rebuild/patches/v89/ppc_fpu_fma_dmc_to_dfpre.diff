@@ -1,0 +1,25 @@
+--- wt/dmc/rtl/cpu/ppc_fpu_fma.sv	2026-11-28 13:50:37.534389492 +0000
++++ proto/dfpre/ppc_fpu_fma.sv	2026-12-02 17:02:01.651972386 +0000
+@@ -144,6 +144,7 @@
+   input  logic [TAGW-1:0] in_tag,
+   input  logic [10:0]     in_ka, in_kb, in_kc,   // PRE
+   input  logic [7:0]      in_dec,                // PRE: {has_a, has_b, has_c, subb, negr, cvt, cvtz, rsp} of in_op, decoded a cycle ahead (fma_dec)
++  input  logic            in_bn,                 // PRE: frB normalised (bnrm below: b_e0 & (single_e | ctl[5]) & ~cvt), made a cycle ahead (cpu-rebuild NOTES 199)
+ 
+   // the iterative unit's result, rounded here (enters at R4)
+   input  logic            inj_valid,
+@@ -311,7 +312,13 @@
+   wire single_e = (in_single & ~cvt) | rsp;
+   // frB only where it is normalised, see the header (a zero frB counts too:
+   // its value stays 0, and its exponent is then unused)
+-  wire       bnrm = b_e0 & (single_e | in_ctl[5]) & ~cvt;
++  wire       bnrm_i = b_e0 & (single_e | in_ctl[5]) & ~cvt;
++  // (cpu-rebuild, PRE, NOTES 199) made beside the operand registers: r_dec -> single_e -> bnrm was the front of the two-clock
++  // amount path's ten levels (the island's last family at -40 C)
++  wire       bnrm = PRE ? in_bn : bnrm_i;
++  // synthesis translate_off
++  always_ff @(posedge clk) if (PRE && !rst && in_valid && in_bn != bnrm_i) $fatal(1, "ppc_fpu_fma PRE: frB's normalise bit made ahead differs");
++  // synthesis translate_on
+   wire [1:0] na = cna;          // in groups of 16
+   wire [1:0] nc = cnc;
+   wire [5:0] nb = bnrm ? lzfb : 6'd0;

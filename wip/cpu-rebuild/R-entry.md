@@ -814,3 +814,33 @@ accesses under the page taken on trust; the board.
   S6 masks (SK) and S5's range tests per group (GT), each proved by miter: the unit closes on all six fits since.
   Believed until now: per-group copies of the selects (+130 ALM) would localise the family; read on the netlist they would
   not have touched its paths. The finished CPU's ALM line recounted from chip figures: about 1,250-1,305 free.
+- **The operand network's limit was its sources' first hop, and two of its sources could leave it (NOTES 195-198).** Read
+  with locations, the operand LUTs and registers sit together (0-1 LAB between them); the time was in the first hop from
+  the sources, WB's result 19-30 LABs away and M2's word 9-22, and four of the twelve worst families went through the TGPR
+  shadow. The shadow was taken off the read: MLAB rows 0-3 hold the bank MSR[TGPR] names, and a flush that changes the bit
+  swaps the rows with the four flip-flop words in its own cycle and the three after it (the change foretold by a register
+  made with exc_q; the old row read from a fourth MLAB copy; issue held through drain0_q while rows remain, which never
+  holds an issue because the fetch's first uop comes at c + 4). WB's value then reaches the operands in two LUTs. Zero
+  cycles (every bench run equal to v85), about 30 ALM less. A swap tried in RTL before (NOTES 137) needed an interlock
+  because it started a cycle late, after MSR had changed; this one starts in the flush's own cycle. A first hold form
+  (the drain made three) did cost cycles under a hold and was replaced. With the islands the operand family's TNS fell
+  from -3.12 to -0.88 ns over three seeds, and the pipeline's worst stayed where it was (-0.33 mean): the margin went to
+  the next blocks. Believed until now: the operand network had no zero-cycle form left (NOTES 194). Wrong turn: a copy
+  of M2's result register for the operands cost its own D path more than it gave.
+- **Four more families taken out, the floor moved again (NOTES 199-201).** flq -> cr_q (EX's mtcrf fields and a copy of the
+  flush as registers), the double unit's pre-count (frB's normalise bit made a cycle ahead beside the counts), M2's
+  select into y (M2's value made once, each port's select in its last LUT) and the hash takeover (the SPR matches as
+  registers). All zero cycles; tb_fpu and the whole pipeline bench equal. All four families are gone on all three
+  seeds and the double unit closes; the failing endpoints moved to one-seed families (the walk's page, exc_tgt_q,
+  il_pg, the front end, the single unit's S7 at -40). Bench gap found: a wrong-path mtcrf in EX at a redirect never
+  occurs on the bench (v85's as well).
+- **Decision (2026-12-02, night): the base is v89c.** Next a seed sweep (4-9), then the families failing on several of
+  nine seeds, fixed by their structure.
+- **Nine seeds of v89c, the families on several of them, and two single-unit forms (NOTES 203, 204).** No seed of nine
+  passes (best -0.235 / -0.274). Over nine seeds the families failing most widely were the single FP unit's S3 (the DSP
+  product into a 50-bit add, six seeds), op_y from M2's result (five), H3's byte choice (five), the single unit's S7 (four)
+  and the CR's logical bits (four). S3 with the product straight into the add (the gate after it) and S7 with the
+  increment's three outcomes finished apart were proved by miter (21 M results, 0 mismatches) and took their own families
+  out, but cost the unit +105 ALM, put the CPU's projection about 25 under the 1,200 line, and the five measured seeds were
+  worse on four. Not carried; the base stays v89c. Believed before: a family that fails on several seeds is a structural
+  limit whose removal lifts the mean; measured, removing two such families moved the margin as removing one-seed families did.

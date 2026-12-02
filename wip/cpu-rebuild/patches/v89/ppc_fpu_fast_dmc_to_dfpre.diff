@@ -1,0 +1,24 @@
+--- wt/dmc/rtl/cpu/ppc_fpu_fast.sv	2026-11-28 13:50:37.535293732 +0000
++++ proto/dfpre/ppc_fpu_fast.sv	2026-12-02 17:02:17.562295421 +0000
+@@ -236,13 +236,20 @@
+   end
+ 
+   logic [10:0] mh_ka, mh_kb, mh_kc;
++  // (cpu-rebuild NOTES 199) frB normalised, made beside the counts for PRE
++  wire  [7:0]  mh_dec = fma_dec(mh_op);
++`ifdef BN_BREAK
++  wire         mh_bn = mh_kb[10] & ((mh_single & ~mh_dec[2]) | mh_dec[0]) & ~mh_dec[2];      // (planted: ctl[5] left out)
++`else
++  wire         mh_bn = mh_kb[10] & (((mh_single & ~mh_dec[2]) | mh_dec[0]) | mh_ctl[5]) & ~mh_dec[2];
++`endif
+   ppc_fpu_pre #(.LZ(1'b0)) u_pka (.clk (clk), .x (mh_a), .k (mh_ka));
+   ppc_fpu_pre #(.LZ(1'b1)) u_pkb (.clk (clk), .x (mh_b), .k (mh_kb));
+   ppc_fpu_pre #(.LZ(1'b0)) u_pkc (.clk (clk), .x (mh_c), .k (mh_kc));
+   ppc_fpu_fma #(.TAGW(TAGW), .P1A(P1A), .P2(P2), .P3(P3), .P4A(P4A), .P5A(P5A), .P5(P5), .P6A(P6A), .P6(P6), .P7(P7), .SH4(DS == 2), .IT(DS == 3 && !MC), .MC(MC), .PRE(PRE)) u_fma (
+     .clk (clk), .rst (rst),
+     .in_valid (mh_iv), .in_op (mh_op), .in_single (mh_single), .in_ctl (mh_ctl),
+-    .in_a (mh_a), .in_b (mh_b), .in_c (mh_c), .in_tag (mh_tag), .in_ka (mh_ka), .in_kb (mh_kb), .in_kc (mh_kc), .in_dec (fma_dec(mh_op)),
++    .in_a (mh_a), .in_b (mh_b), .in_c (mh_c), .in_tag (mh_tag), .in_ka (mh_ka), .in_kb (mh_kb), .in_kc (mh_kc), .in_dec (mh_dec), .in_bn (mh_bn),
+     .inj_valid (inj_valid), .inj_next (inj_next), .inj_ready (inj_ready), .inj_special (inj_special),
+     .inj_payload (inj_payload), .inj_sign (inj_sign), .inj_q (inj_q), .inj_sticky (inj_sticky),
+     .inj_e (inj_e), .inj_e0c (inj_e0c), .inj_sden (inj_sden), .inj_cap (inj_cap), .inj_single (inj_single), .inj_ctl (inj_ctl), .inj_xx_en (inj_xx_en),

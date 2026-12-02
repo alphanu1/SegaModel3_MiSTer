@@ -1,0 +1,11 @@
+set_global_assignment -name FAMILY "Cyclone V"
+set_global_assignment -name DEVICE 5CSEBA6U23I7
+set_global_assignment -name TOP_LEVEL_ENTITY cf_fpu_units
+set_global_assignment -name SYSTEMVERILOG_FILE /home/ben/source/Mister_Cores/SegaModel3_MiSTer/rtl/cpu/ppc_fpu_pkg.sv
+set_global_assignment -name SYSTEMVERILOG_FILE /home/ben/source/Mister_Cores/SegaModel3_MiSTer/rtl/cpu/ppc_fpu_lzc.sv
+set_global_assignment -name SYSTEMVERILOG_FILE /home/ben/source/Mister_Cores/SegaModel3_MiSTer/rtl/cpu/ppc_fpu_div.sv
+set_global_assignment -name SYSTEMVERILOG_FILE /home/ben/source/Mister_Cores/SegaModel3_MiSTer/rtl/cpu/ppc_fpu_rsqe.sv
+set_global_assignment -name SYSTEMVERILOG_FILE /home/ben/source/Mister_Cores/SegaModel3_MiSTer/sm3-builds/cpu-func/rtl/cf_fpu_pre.sv
+set_global_assignment -name SYSTEMVERILOG_FILE /home/ben/source/Mister_Cores/SegaModel3_MiSTer/sm3-builds/cpu-func/rtl/cf_fpu_fma.sv
+set_global_assignment -name SYSTEMVERILOG_FILE /home/ben/source/Mister_Cores/SegaModel3_MiSTer/sm3-builds/cpu-func/rtl/cf_fpu_sfn5.sv
+set_global_assignment -name SYSTEMVERILOG_FILE /home/ben/source/Mister_Cores/SegaModel3_MiSTer/sm3-builds/cpu-func/rtl/cf_fpu_units.sv
