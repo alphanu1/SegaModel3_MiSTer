@@ -802,3 +802,15 @@ accesses under the page taken on trust; the board.
   operand registers' inputs (worst in 8, fails in 27): the head's shadow flag and file read fanning out through one shared
   select to five groups beside five consumers; the fix on paper is each group self-contained (about +130 ALM in the chip),
   not built. Believed until now: the operand side's limit was levels; the ranking says routing from shared selects.
+- **The operand family read node by node, and a third zero-cycle form on it measured (NOTES 193, 194).** The ranking's
+  reading of the operand family (one shared select fanning out to five groups) was wrong: in the fit's own path the time
+  was in the shadow-select LUT (fs_p[4] && ht_p) that the synthesis shared between en_p and 32 bits of the "others", and in
+  m2_val, which the synthesis rebuilt inside y's grouped term that v64 had written to avoid it. v88 made both inputs
+  registers (the shadow select loaded with the forward selects from a per-uop TGPR bit; y's M2 term from its own copy of
+  M2's register): zero cycles, +6 ALM, the whole bench equal to v85. Both families went; the operand registers still fail
+  on every seed at three levels with 5.1-6.0 ns of routing, and the pipeline read worse than without it. With v66 and v72
+  that is three forms that did what their paper said and did not close: the operand network at 135 is limited by its hops
+  (1.5-2 ns each around the operand registers), and what is left for it costs a cycle. Also measured: the single FP unit's
+  S6 masks (SK) and S5's range tests per group (GT), each proved by miter: the unit closes on all six fits since.
+  Believed until now: per-group copies of the selects (+130 ALM) would localise the family; read on the netlist they would
+  not have touched its paths. The finished CPU's ALM line recounted from chip figures: about 1,250-1,305 free.

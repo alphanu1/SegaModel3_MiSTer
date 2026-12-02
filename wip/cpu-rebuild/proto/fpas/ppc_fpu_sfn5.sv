@@ -50,7 +50,8 @@ module ppc_fpu_sfn5
   parameter bit KC   = 1'b1,          // (sfn5) S4's clamped anchor kc made in S3 (its add and both range tests), chosen in S4
   parameter bit GR   = 1'b1,          // (sfn5) S4's first group with a one found on T1 and on T2 apart, the sign's choice last
   parameter bit SR   = 1'b1,          // (sfn5) S7 restructured: the rounding mode's two cases from S6, both fractions made, the special last
-  parameter bit SK   = 1'b1           // (sfn5) S6's masks made for the count's own place from R5's dd, the tiny / far tests choosing last
+  parameter bit SK   = 1'b1,          // (sfn5) S6's masks made for the count's own place from R5's dd, the tiny / far tests choosing last
+  parameter bit GT   = 1'b1           // (sfn5) S5's dd > 0 / dd > 25 for every group's count in parallel, the group choosing last
 ) (
   input  logic            clk,
   input  logic            rst,
@@ -402,6 +403,11 @@ module ppc_fpu_sfn5
   assign k3s = r2_q.e0 + exp_t'(199);
   (* preserve *) logic [7:0] k3_v;
   (* preserve *) logic       k3_lo, k3_hi;
+  // (sfn5, GT) kc + 25 beside kc, its own add from E0 (k3s + 25 = E0 + 224), for S5's per-group test dd > 25
+  exp_t       k3t;
+  assign k3t = r2_q.e0 + exp_t'(224);
+  (* preserve *) logic [7:0] k3_v25;
+  always_ff @(posedge clk) k3_v25 <= k3t[7:0];
   always_ff @(posedge clk) begin
 `ifdef KC_BREAK
     k3_v <= k3s[7:0] ^ 8'd1;      // (planted: the anchor's low bit turned)
@@ -474,6 +480,7 @@ module ppc_fpu_sfn5
     logic            zero;
     exp_t            pd, k200, k54, kb;
     logic [7:0]      kc;
+    logic [7:0]      k25;             // (GT) kc + 25, clamped as kc is
     logic            sign, effsub;
     spr_t            spr;
     side_t           sd;
@@ -488,6 +495,12 @@ module ppc_fpu_sfn5
     r4_q.k54  <= r3_q.e0 - exp_t'(54);
     if (KC) r4_q.kc <= k3_lo ? 8'hE6 : k3_hi ? 8'd75 : k3_v;
     else    r4_q.kc <= (k199 < exp_t'(-26)) ? 8'hE6 : (k199 > exp_t'(75)) ? 8'd75 : k199[7:0];
+`ifdef GT_BREAK
+    if (KC) r4_q.k25 <= k3_lo ? 8'hFF : k3_hi ? 8'd100 : k3_v;      // (planted: kc taken for kc + 25)
+`else
+    if (KC) r4_q.k25 <= k3_lo ? 8'hFF : k3_hi ? 8'd100 : k3_v25;
+`endif
+    else    r4_q.k25 <= (k199 < exp_t'(-26)) ? 8'hFF : (k199 > exp_t'(75)) ? 8'd100 : k199[7:0] + 8'd25;
     r4_q.kb   <= r3_q.e0 + exp_t'(1096);
     r4_q.sign <= r3_q.sign;  r4_q.effsub <= r3_q.effsub;  r4_q.spr <= r3_q.spr;  r4_q.sd <= r3_q.sd;
   end
@@ -506,6 +519,28 @@ module ppc_fpu_sfn5
   exp_t dm1, dm26;
   assign dm1  = a5 + exp_t'({9'd0, lzl5}) - exp_t'(1);
   assign dm26 = a5 + exp_t'({9'd0, lzl5}) - exp_t'(26);
+  // (sfn5, GT) dd = 16 grp + c[grp] - kc, so dd > 0 is {g, c[g]} > kc and dd > 25 is {g, c[g]} > kc + 25: one compare a group
+  // from R4's registers (signed by the top bit turned, no signed cast), the group choosing last. r4_q.grp -> the count's
+  // 5:1 -> a5's add -> the three-input add -> its sign was five levels and two chains, -0.461 / -0.064 (probeG85s s1 / s2)
+  logic [4:0] gt0g, gt25g;
+  always_comb
+    for (int g = 0; g < 5; g++) begin
+      gt0g[g]  = {1'b1, 3'(g), r4_q.c[g]} > {~r4_q.kc[7], r4_q.kc[6:0]};
+      gt25g[g] = {1'b1, 3'(g), r4_q.c[g]} > {~r4_q.k25[7], r4_q.k25[6:0]};
+    end
+`ifdef GT2_BREAK
+  wire gt0_5  = r4_q.grp == 3'd0 ? gt0g[0]  : r4_q.grp == 3'd1 ? gt0g[0]  : r4_q.grp == 3'd2 ? gt0g[2]  : r4_q.grp == 3'd3 ? gt0g[3]  : gt0g[4];      // (planted: group 1 takes group 0's test)
+`elsif GT3_BREAK
+  wire gt0_5  = r4_q.grp == 3'd0 ? gt0g[0]  : r4_q.grp == 3'd1 ? gt0g[1]  : r4_q.grp == 3'd2 ? gt0g[2]  : r4_q.grp == 3'd3 ? gt0g[2]  : gt0g[4];      // (planted: group 3 takes group 2's test)
+`else
+  wire gt0_5  = r4_q.grp == 3'd0 ? gt0g[0]  : r4_q.grp == 3'd1 ? gt0g[1]  : r4_q.grp == 3'd2 ? gt0g[2]  : r4_q.grp == 3'd3 ? gt0g[3]  : gt0g[4];
+`endif
+`ifdef COVGT
+  int covgt[5];
+  always_ff @(posedge clk) if (!rst && r4_v) for (int g = 1; g < 5; g++) if (r4_q.grp == 3'(g) && gt0g[g] != gt0g[g-1]) begin
+    covgt[g] <= covgt[g] + 1; if (covgt[g] == 0 || covgt[g] == 999) $display("COVGT group %0d decides against group %0d: %0d", g, g - 1, covgt[g] + 1); end
+`endif
+  wire gt25_5 = r4_q.grp == 3'd0 ? gt25g[0] : r4_q.grp == 3'd1 ? gt25g[1] : r4_q.grp == 3'd2 ? gt25g[2] : r4_q.grp == 3'd3 ? gt25g[3] : gt25g[4];
   wire pd_in = (r4_q.pd >= 0) && (r4_q.pd <= exp_t'(74));
   wire pl_in = (r4_q.pd >= exp_t'(-1)) && (r4_q.pd <= exp_t'(73));
   wire [6:0] pdi = r4_q.pd[6:0];
@@ -529,7 +564,7 @@ module ppc_fpu_sfn5
     if (rst) r5_v <= 1'b0;
     else     r5_v <= r4_v;
     r5_q.m <= m5;  r5_q.lz <= lz5;  r5_q.tz <= tz5;  r5_q.dd <= dd5;  r5_q.zero <= r4_q.zero;
-    r5_q.gt0 <= ~dm1[EW-1];  r5_q.gt25 <= ~dm26[EW-1];
+    r5_q.gt0 <= GT ? gt0_5 : ~dm1[EW-1];  r5_q.gt25 <= GT ? gt25_5 : ~dm26[EW-1];
     r5_q.g_den <= g_den5;  r5_q.l_den <= l_den5;
     r5_q.pd <= r4_q.pd;  r5_q.k200 <= r4_q.k200;  r5_q.k54 <= r4_q.k54;  r5_q.kb <= r4_q.kb;
     r5_q.sign <= r4_q.sign;  r5_q.effsub <= r4_q.effsub;  r5_q.spr <= r4_q.spr;  r5_q.sd <= r4_q.sd;
