@@ -12,6 +12,7 @@ tools/sim75.sh $V v${V}hin 6 "-CFLAGS -DTB59H" 1
 tools/sim75k.sh $V v${V}_t59k_real 8 "-CFLAGS -DTBK_UK -CFLAGS -DTBK_ISI" 1
 tools/simx.sh $V $TB v${V}ev 16 "0 0 0 0 0 0 10 0" "-CFLAGS -DTB74R"
 tools/simx.sh $V $TB v${V}iev 16 "20 400 0 0 0 10 0 0" "-CFLAGS -DTB74R"
+tools/simx.sh $V $TB v${V}ist 16 "20 400 30 40 4 0 0" "-CFLAGS -DTB74R -GBTINJ=1'b1"      # (NOTES 191) an injected I-miss in one fetch in four with wrong BTB targets
 for f in $FL; do tools/sim75.sh $V v${V}_$f 8 "+define+$f"; done
-for t in v${V}_t59 v${V}_t59k v${V}bt v${V}real v${V}hin v${V}_t59k_real v${V}ev v${V}iev; do echo "$t: PASS $(grep -c PASS logs/sim_$t.txt), not $(grep -vc PASS logs/sim_$t.txt)"; done
+for t in v${V}_t59 v${V}_t59k v${V}bt v${V}real v${V}hin v${V}_t59k_real v${V}ev v${V}iev v${V}ist; do echo "$t: PASS $(grep -c PASS logs/sim_$t.txt), not $(grep -vc PASS logs/sim_$t.txt)"; done
 for f in $FL; do echo "$f: runs failing $(grep -c 'FAIL\|Fatal' logs/sim_v${V}_$f.txt) of 16"; done

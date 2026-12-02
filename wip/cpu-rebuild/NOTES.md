@@ -7,7 +7,7 @@ R172-R175, R188, R192-R196, R200, R201, R202, R204 (drafts); review140's notes, 
 
 ## Handover (kept current; last updated 2026-11-29 19:50: v49 probed (102: fails, over budget); v50 built (103))
 
-**Running state (2026-12-02, 11:15; read sections 186-189 first, then 181-185):** nothing is running. **v85 (`proto/ipipe85`) passes G1 and G3 at 135 on seed 2 (+0.040 / +0.278, hold +0.134; 187) and is the base. With the FP islands no fit of v84-v87 passes as a whole; the best seed by version -0.501 (v83), -0.351, -0.341, -0.164 (v86n s1), -0.293 (v87n s3). I stopped by the plan's rule and reported (188, 189): the decisions asked for are in 188's list (H3; the seed set; a margin item that moves the floor, the units' second operand register being the instruction's next item).** v86 / v87 are measured variants (one MRU copy back, -85 ALM; the injected wait and the MRU compares), not carried over v85 until a decision. The single unit is `proto/fpas/ppc_fpu_sfn5.sv` (AS, KC, GR), proved by miter against sfn2 (Q0 = 0). Earlier state (2026-12-02, 10:15): v87 (= v86 + the bench's injected wait loaded without F2's hit + the MRU bypass compares from registered addresses; `proto/ipipe87`, H3 out `ipipe87n`) is on the bench (`logs/full87.out`, tb 52 / 52 so far) and its island fits are running (`tools/q86.sh`, `logs/q87.txt`, `fits/probeG87i_s*`, `probeG87ni_s*`; trees `wt/pZ87i`, `wt/pZ87ni`). **v85 (`proto/ipipe85`) passes G1 and G3 at 135 on seed 2 (+0.040 / +0.278, hold +0.134; 187) and is the base; v86 (-85 ALM) does not pass alone (188).** With the FP islands no fit passes as a whole; the best seed moves -0.501 (v83), -0.351, -0.341, -0.164 (v86n s1). The single unit is `proto/fpas/ppc_fpu_sfn5.sv` (AS, KC, GR), proved by miter against sfn2 (Q0 = 0). H3 is held for the author: its cost changes sign with the netlist (186, 187). The map's ALM leaves MLABs out: keep the line with chip figures. Island files only from `tools/mkisl.py`; the probe SDC's island keepers name the unit's entity. Earlier state (2026-12-02, 08:50): v86 alone (H3 on / off) is fitting (`tools/q86.sh`, `fits/probeG86_s*`, `probeG86n_s*`); the sfn5 miter with the kc and group forms is running (`logs/mas5.txt`). **v85 (`proto/ipipe85`: v84 + the replay's start as kept terms) passes G1 and G3 at 135 on seed 2 (+0.040 / +0.278, hold +0.134; 187); it is the base.** With the FP islands no fit passes as a whole: nearest v85n (H3 off) seed 3, the pipeline clean and the single unit 0.252 short on one path. The single unit is now `proto/fpas/ppc_fpu_sfn5.sv` (AS: the amount by two adds; KC: kc a stage early; GR: S4's first group on T1 and T2 apart), each proved by miter against sfn2 (Q0 = 0). H3 on / off changes sign with the netlist (186, 187): held for the author. v86 = v85 with the MRU's early read in two copies, not three (-85 ALM in the chip; bench whole, cycles equal). Island files only from `tools/mkisl.py` (a `patch` of the island diff landed in a debug block once, 187), and the probe SDC's island keepers must name the unit's entity (`sfn5_top`). The map's ALM estimate leaves MLABs out: keep the line with chip figures. Earlier state (2026-12-02, 06:40): the twelve v85 gate fits are queued by `tools/q85.sh` (`logs/q85.txt`; `fits/probeG85g5_s*`, `probeG85ng5_s*`, `probeG85_s*`, `probeG85n_s*`, three at a time through fit140.sh's gate) and the map figures by `tools/pmapq.sh` (`logs/pmap85.txt`); the v85n bench is running (`logs/full85n.out`). **v84 (v83 + the MRU's early read and M2's flush as kept terms) is measured four ways (H3 on / off, alone / with the islands): no variant passes G3 (186); H3 off reads better alone (lean, not a measurement) and level with the islands; H3 stays held for the author. The MRU's two copies cost about 170 ALM (MLABs), not a few.** v85 = v84 + the replay's start from S_RUN as kept terms (bench whole, cycles equal to v84 on all 188 runs). The island fits of v85 carry `ppc_fpu_sfn5` (`proto/fpas`: the single unit's amount as two adds with the op's choice after them; miter 0 mismatches in 21 M results, planted AS / AS2 caught) in place of sfn2. Earlier state (2026-12-02, 04:40): **v83 (`proto/ipipe83`: v82 + the predecode's SPR classes held in shape) is the latest version: bench whole; alone at 135 -0.272 / -0.389 / -0.040 (v82 alone passes on seed 1 of six); with the FP islands its pipeline passes on seed 1 (+0.085) and fails on 2 and 3 (184).** The single FP unit is decided: seven stages, no forward (`ppc_fpu_sfn2`, Q0 = 0); as an island it closes on about one fit in four. The FP units' presence costs the pipeline about 0.4 ns through the synthesis (183); two registers on each operand across the boundary (185); no LogicLock under this licence. H3 (define FM2C takes it out) is the first to go if margin is short. Instruments added: `tools/isl.py`, `fam135p.py`, `fploc.py`, `pathnodes.tcl`, `gsta.sh` (a timing script under the three-job gate), `mkisl.py`. Earlier state (2026-12-01, 23:00): **v82 (`proto/ipipe82`: v65 + H1 the 32 KiB I-cache + H2 the return stack + H3 the store log's merge in one cycle + three margin items) passes G1 and G3 at 135 on seed 1 (+0.114 / +0.206, hold +0.140; 177); it is the base.** The bench is now `proto/ipipe75/tb75.cpp` / `tb75k.cpp` with TB74R (`tools/sim75.sh`, `sim75k.sh`, `full75.sh VER`, `lat75.sh VER`). The single FP unit with the early forward is `proto/fpef/ppc_fpu_sfn3.sv` (173; its third form, kept as `ppc_fpu_sfn3_c.sv`, closes alone at 135 on one seed of three; the island beside v80 is `wt/pZ80f`, `fits/probeG80g_s*`). Earlier state: **H1 is done: v73 (`proto/ipipe73`, v65 + the 32 KiB I-cache) passes G1 and G3 at 135 on seed 1 (+0.029 / +0.016, hold +0.128; 171); it is the base for H2 and H3.** **The goal
+**Running state (2026-12-02, 12:45; read sections 190-192 first, then 186-189):** nothing is running. Decided 2026-12-02: slack closes before anything moves on; the FP issue, group D and group F wait; rank the offenders and fix the highest by its structure, measured with the islands, seeds 1-3, H3 on as in v85. **Ranking (190): the single FP unit (S7) first; fix 1 (sfn5 SR, S7 restructured) built, proved and measured (191): S7 gone from the failures, the unit +0.407 on one seed; the pipeline is now the larger miss (-0.444, -0.237, -0.416). Fix 1b (S6's masks, SK) proved, not fitted. The next offender is the operand registers' inputs (192): designed on paper (each group self-contained: own select copies, own en / ot, own MLAB copy for x / xb / y / yb; about +130 ALM in the chip), not built.** The v85 island tree with the current unit is `wt/pZ85s` (copy sfn5 from `proto/fpas` for SK). The FRK bench gap is closed by the `ist` part in `tools/full85.sh`. Earlier state (2026-12-02, 11:15): nothing is running. **v85 (`proto/ipipe85`) passes G1 and G3 at 135 on seed 2 (+0.040 / +0.278, hold +0.134; 187) and is the base. With the FP islands no fit of v84-v87 passes as a whole; the best seed by version -0.501 (v83), -0.351, -0.341, -0.164 (v86n s1), -0.293 (v87n s3). I stopped by the plan's rule and reported (188, 189): the decisions asked for are in 188's list (H3; the seed set; a margin item that moves the floor, the units' second operand register being the instruction's next item).** v86 / v87 are measured variants (one MRU copy back, -85 ALM; the injected wait and the MRU compares), not carried over v85 until a decision. The single unit is `proto/fpas/ppc_fpu_sfn5.sv` (AS, KC, GR), proved by miter against sfn2 (Q0 = 0). Earlier state (2026-12-02, 10:15): v87 (= v86 + the bench's injected wait loaded without F2's hit + the MRU bypass compares from registered addresses; `proto/ipipe87`, H3 out `ipipe87n`) is on the bench (`logs/full87.out`, tb 52 / 52 so far) and its island fits are running (`tools/q86.sh`, `logs/q87.txt`, `fits/probeG87i_s*`, `probeG87ni_s*`; trees `wt/pZ87i`, `wt/pZ87ni`). **v85 (`proto/ipipe85`) passes G1 and G3 at 135 on seed 2 (+0.040 / +0.278, hold +0.134; 187) and is the base; v86 (-85 ALM) does not pass alone (188).** With the FP islands no fit passes as a whole; the best seed moves -0.501 (v83), -0.351, -0.341, -0.164 (v86n s1). The single unit is `proto/fpas/ppc_fpu_sfn5.sv` (AS, KC, GR), proved by miter against sfn2 (Q0 = 0). H3 is held for the author: its cost changes sign with the netlist (186, 187). The map's ALM leaves MLABs out: keep the line with chip figures. Island files only from `tools/mkisl.py`; the probe SDC's island keepers name the unit's entity. Earlier state (2026-12-02, 08:50): v86 alone (H3 on / off) is fitting (`tools/q86.sh`, `fits/probeG86_s*`, `probeG86n_s*`); the sfn5 miter with the kc and group forms is running (`logs/mas5.txt`). **v85 (`proto/ipipe85`: v84 + the replay's start as kept terms) passes G1 and G3 at 135 on seed 2 (+0.040 / +0.278, hold +0.134; 187); it is the base.** With the FP islands no fit passes as a whole: nearest v85n (H3 off) seed 3, the pipeline clean and the single unit 0.252 short on one path. The single unit is now `proto/fpas/ppc_fpu_sfn5.sv` (AS: the amount by two adds; KC: kc a stage early; GR: S4's first group on T1 and T2 apart), each proved by miter against sfn2 (Q0 = 0). H3 on / off changes sign with the netlist (186, 187): held for the author. v86 = v85 with the MRU's early read in two copies, not three (-85 ALM in the chip; bench whole, cycles equal). Island files only from `tools/mkisl.py` (a `patch` of the island diff landed in a debug block once, 187), and the probe SDC's island keepers must name the unit's entity (`sfn5_top`). The map's ALM estimate leaves MLABs out: keep the line with chip figures. Earlier state (2026-12-02, 06:40): the twelve v85 gate fits are queued by `tools/q85.sh` (`logs/q85.txt`; `fits/probeG85g5_s*`, `probeG85ng5_s*`, `probeG85_s*`, `probeG85n_s*`, three at a time through fit140.sh's gate) and the map figures by `tools/pmapq.sh` (`logs/pmap85.txt`); the v85n bench is running (`logs/full85n.out`). **v84 (v83 + the MRU's early read and M2's flush as kept terms) is measured four ways (H3 on / off, alone / with the islands): no variant passes G3 (186); H3 off reads better alone (lean, not a measurement) and level with the islands; H3 stays held for the author. The MRU's two copies cost about 170 ALM (MLABs), not a few.** v85 = v84 + the replay's start from S_RUN as kept terms (bench whole, cycles equal to v84 on all 188 runs). The island fits of v85 carry `ppc_fpu_sfn5` (`proto/fpas`: the single unit's amount as two adds with the op's choice after them; miter 0 mismatches in 21 M results, planted AS / AS2 caught) in place of sfn2. Earlier state (2026-12-02, 04:40): **v83 (`proto/ipipe83`: v82 + the predecode's SPR classes held in shape) is the latest version: bench whole; alone at 135 -0.272 / -0.389 / -0.040 (v82 alone passes on seed 1 of six); with the FP islands its pipeline passes on seed 1 (+0.085) and fails on 2 and 3 (184).** The single FP unit is decided: seven stages, no forward (`ppc_fpu_sfn2`, Q0 = 0); as an island it closes on about one fit in four. The FP units' presence costs the pipeline about 0.4 ns through the synthesis (183); two registers on each operand across the boundary (185); no LogicLock under this licence. H3 (define FM2C takes it out) is the first to go if margin is short. Instruments added: `tools/isl.py`, `fam135p.py`, `fploc.py`, `pathnodes.tcl`, `gsta.sh` (a timing script under the three-job gate), `mkisl.py`. Earlier state (2026-12-01, 23:00): **v82 (`proto/ipipe82`: v65 + H1 the 32 KiB I-cache + H2 the return stack + H3 the store log's merge in one cycle + three margin items) passes G1 and G3 at 135 on seed 1 (+0.114 / +0.206, hold +0.140; 177); it is the base.** The bench is now `proto/ipipe75/tb75.cpp` / `tb75k.cpp` with TB74R (`tools/sim75.sh`, `sim75k.sh`, `full75.sh VER`, `lat75.sh VER`). The single FP unit with the early forward is `proto/fpef/ppc_fpu_sfn3.sv` (173; its third form, kept as `ppc_fpu_sfn3_c.sv`, closes alone at 135 on one seed of three; the island beside v80 is `wt/pZ80f`, `fits/probeG80g_s*`). Earlier state: **H1 is done: v73 (`proto/ipipe73`, v65 + the 32 KiB I-cache) passes G1 and G3 at 135 on seed 1 (+0.029 / +0.016, hold +0.128; 171); it is the base for H2 and H3.** **The goal
 (decided 2026-12-01 evening): a closed 135 MHz core, one system clock (7.407 ns), on the current design, base v65.**
 G3: in the chip, rest relaxed, CPU paths at 135, setup >= 0 at both slow corners and hold >= +0.05 ns on at least one
 of seeds 1-3; all three reported; the full chip at 135 when cheap. The 140 bar is retired; the re-stage is dropped
@@ -8233,3 +8233,156 @@ its copy (`imru_r`) and the go chooses last. Same value every cycle (the MRU-rea
 - **I stop here and report** (the plan's rule: two versions, v86 and v87, after the last one that moved the whole by
   more than a few hundredths, and four rounds of the same method). Section 188's list for the author stands; v85 remains
   the version that passes G3 alone, on seed 2.
+
+## 190. The offenders ranked over every gate fit of v84-v87; the highest is the single FP unit, and in it S7 (2026-12-02)
+
+Decided 2026-12-02 (after 189): slack closes before anything moves on; the FP issue, group D and group F wait. Find the
+highest offender and make it better, by its structure, not another single-path kept term.
+
+**Method** (`tools/rank.py`; `logs/rank_isl.txt`, `rank_isl5.txt`, `rank_isl_st.txt`, `rank_isl5_st.txt`, `rank_alone.txt`).
+Every endpoint with negative slack at slow 100 in each fit's `probe_worst.txt` (one path an endpoint: slack, levels,
+routing, cell); slow -40 from `fail_sys_sn40.txt`. A family is (source register, sink register) with bits and duplicates
+folded; a block is the part of the design its sink belongs to. "Worst" = the number of fits whose worst path is in it;
+"fails" = the number of fits with any failing endpoint in it; TNS = the sum over failing endpoints of all those fits.
+The island set is all 24 island fits of v84-v87 (H3 on and off, seeds 1-3; v84's with sfn2, the rest with sfn5); the
+alone set is the 18 alone fits of v84-v86.
+
+**By block, with the FP islands (24 fits)**:
+
+| block | worst | fails | TNS (ns) | endpoints | worst (ns) |
+|---|---|---|---|---|---|
+| **the single FP unit, all stages** | **9** | **19** | -17.46 | 126 | -0.725 |
+| exception entry / commit (WB -> SRR1, the TLB LRU bits) | 2 | 8 | -24.31 | 130 | -0.595 |
+| fetch, other than the MRU (the I-cache's RAM addresses, tags, fill flags, pc) | 0 | 11 | -11.94 | 82 | -0.524 |
+| the double FP unit | 3 | 7 | -11.31 | 36 | -1.089 |
+| flush / replay / miss state | 0 | 7 | -8.45 | 58 | -0.541 |
+| operand registers (into) | 3 | 14 | -8.40 | 63 | -0.534 |
+| the store log's merge (H3, or FM1 with it off) | 0 | 9 | -7.59 | 43 | -0.505 |
+| M1 / M2 / WB data and control | 0 | 12 | -7.20 | 56 | -0.479 |
+| CR / XER bits (record forms, the compare, the carry) | 3 | 16 | -6.29 | 38 | -0.411 |
+| hold / head / issue | 0 | 10 | -4.21 | 31 | -0.423 |
+| D-cache arrays and their writes | 0 | 7 | -3.17 | 44 | -0.417 |
+| fetch: the MRU's early read | 2 | 5 | -2.64 | 7 | -1.053 |
+| the D-side lookup from EX (micro-TLB) | 2 | 9 | -2.44 | 11 | -0.644 |
+| multiply / divide | 0 | 4 | -0.87 | 7 | -0.276 |
+| predecode | 0 | 6 | -0.54 | 7 | -0.184 |
+
+The sfn5 fits alone (v85-v87, 18): the single unit worst in 6, fails in 13, TNS -12.40; next the exception entry (2 / 8 /
+-24.31, all of it two wide buses in two fits), the double unit (2 / 4 / -6.40), the CR bits (2 / 10), the operands (2 / 9),
+the MRU read (2 / 5), the lookup (2 / 9).
+
+**Alone (18 fits)**: operand registers (into) worst in 5, fails in 12, TNS -5.12; fetch (other) 3 / 9 / -3.99; the store
+log merge 2 / 5 / -3.39; hold / head 2 / 7; CR bits 2 / 8; multiply / divide 0 / 4 / -8.56 (one fit, 48 endpoints).
+
+**The families with the most TNS (islands)**: wb_exc -> dlru (32 bits, one fit, -8.95, 3 levels, 5.3 ns routing);
+run_e -> srr1_q (one fit, -8.87, 4 levels); q_q / q_tag -> rkb (the double unit, four fits each, to -1.089, 5-7 levels);
+g_m1.pm -> r3_q.t2 (the single unit's product into S3's add, two fits, 42 endpoints, 1 level and the chain); wb_ea / wb_v /
+m2_ea -> fb_sel (H3 or FM1); r_op -> r1_q.shh (gone since sfn5).
+
+**The single unit by stage, sfn5 fits (18)**: S7 (R6 -> the result and flags register) worst in 3, fails in 11, TNS -4.25,
+6-8 levels: r6_q.sd.special -> o_res (five fits, -0.725), r6_q.sign -> o_res / o_fl (seven, -0.398), r6_q.sd.rmode, r6_q.g,
+r6_q.d25 -> o_res; then S3 (the product into T2, 1 / 2 / -3.88), S4 (kc and the group: 2 / 2, gone with KC / GR), S6 (0 / 3,
+r5_q.gt0 / sd.special / lz -> r6_q.one / keep / x, 6 levels), S2 (0 / 3).
+
+**The highest offender is the single FP unit, and in it S7.** Across fits it is the worst path more often than any other
+block (9 of 24; 6 of 18 with sfn5) and fails in four fits of five. In S7 every failing path runs from one of R6's mode,
+sign, special or guard registers through the rounding increment into the 29-bit add of the fraction, then the result's
+priority and the carry's choice: the increment sits in front of the add.
+
+## 191. Fix 1: the single unit's S7 restructured (sfn5, parameter SR) (2026-12-02)
+
+**On paper first.**
+- *The cycle.* S7: R6 -> the result (64 bits), the flags and the class -> the output register (in the island the harness's;
+  in the core the result register the FP issue reads). What shares it: the rounding increment, the fraction's add (29
+  bits), the exponent candidates' choice (bsel), the five-way result priority (special, zero, overflow, flush to zero,
+  normal), FPRF, FR / FI / OX, and sfn2's final 2:1 by the rounding carry (c1) between two finished results.
+- *What is deep.* The increment inc7 is a function of seven registers (rmode's two bits, sign, special, g, x, lsb): two
+  levels. It gates the add's second input, so every path from those seven runs increment -> chain -> result priority ->
+  the carry's 2:1: six to eight levels. special also feeds the increment only to zero it, though a special result never
+  reads the fraction.
+- *The form.* (1) S6 registers two mode bits from R5's rmode and sign: rne (round to nearest) and rup (round away from
+  zero: +inf with a positive sign, -inf with a negative one). The increment is then one LUT of five registers (rne, rup,
+  g, x, lsb). S6's new logic is one LUT a bit from R5 registers, beside S6's existing paths (which start at lz, gt0, the
+  special flag): no S6 path is lengthened. (2) special leaves the increment; FR gets ~special explicitly (the only reader
+  that relied on the zeroed increment); c1 may now be 1 on a special, which only chooses between two copies of the same
+  special result (both sides' result, class, overflow and FI are equal when special: checked by the miter). (3) Both
+  fractions are made from registers: fa0 = z & keep (no add) and fa1 = fa0 + one (the add with no gate in front), and the
+  increment chooses between them after the chain.
+- *Levels after.* g / x / lsb / rne / rup -> inc7 (1) -> the fraction's 2:1 (2) -> the result priority (3-4) -> c1's 2:1
+  (4-5); special -> the priority (1-2) -> c1's 2:1; z / keep / one -> the chain -> the 2:1 -> the priority -> c1's 2:1.
+  Two levels off every family the ranking names, none added elsewhere.
+- *Cycles.* None: the same stages, the same latency, the same values (the miter is the proof).
+- *ALM.* Two registers in R6; the 2:1 on 23 fraction bits; the add loses its gate (about level): about +15 ALM in the
+  chip, inside the FP units' figure, no MLAB, no M10K.
+- **Proof** (`tools/mas.sh`, `logs/mas6.txt`): sfn5 with AS, KC, GR and SR against sfn2 (Q0 = 0), six seeds, 21.0 M results, **0
+  mismatches**. Planted SR_BREAK (-inf's sign taken as +inf's in rup) 16 of 16, about 474,000 mismatches a seed; SR2_BREAK
+  (always the incremented fraction) 16 of 16, about 1,480,000 a seed; both caught by the miter alone.
+- **Measured** (`wt/pZ85s`: v85 + the islands, sfn5 with AS / KC / GR / SR, H3 on as in v85; `fits/probeG85s_s1..3`):
+
+  | fit | the whole, slow 100 / -40 (failing) | the pipeline's own | single unit (slow 100) | double unit | hold |
+  |---|---|---|---|---|---|
+  | s1 | -0.461 (36) / -0.754 (29) | -0.444 / -0.446 | -0.461 (S5: r4_q.grp -> r5_q.gt0) | +0.601 | +0.101 |
+  | s2 | -0.237 (27) / -0.494 (8) | -0.237 / -0.063 | -0.064 (S5; -0.494 at -40, the same path) | +0.088 | +0.053 |
+  | s3 | -0.364 (13) / -0.416 (9) | -0.364 / -0.416 | **+0.407** | +0.534 | +0.122 |
+  | v85 + islands, sfn5 AS only (187), for comparison | | -0.595 / -0.459, pass / -0.101, -0.503 / -0.457 | +0.186, -0.406, +0.034 | +0.834, +0.318, +0.847 | |
+
+  **S7 fails in none of the three fits** (it failed in eleven of eighteen). The single unit's worst moved to S5 (lz's group ->
+  dd's sign tests, gt0 / gt25: five levels and two chains) on two seeds and the unit closes on the third with +0.407. The
+  pipeline (unchanged v85) is now the larger miss on every seed: -0.444, -0.237, -0.416. **No fit passes G3**; the gate's
+  reading is now the pipeline's.
+- **Fix 1b, built and proved, not fitted: S6's masks (sfn5 SK).** keep / one for the count's own place made from R5's dd
+  alone, the two fixed masks constant, the tiny / far tests (one LUT each from R5's registers) choosing last: three
+  levels where six were (the S6 family of 190). Miter 21.0 M results, 0 mismatches; planted SK_BREAK (d = 25's one a place
+  low) 16 of 16, the unit's own lookahead check (`logs/mas7.txt`). It is on in `proto/fpas` now; the next island tree
+  takes it.
+- **The bench gap of FRK_BREAK closed**: a new bench part (`v*ist`: an injected I-miss in one fetch in four with wrong BTB
+  targets, 16 seeds; added to `tools/full85.sh`) catches it 14 of 16 (`logs/sim_v87_FRK_st.txt`, the new check every
+  time) where the old parts caught it 2 of 16; v87 itself passes the part 16 of 16.
+
+## 192. The next offender: the operand registers' inputs; the fix on paper (not built) (2026-12-02)
+
+**The ranking again, all 45 fits** (`logs/rank_all45.txt`: the 24 island fits of v84-v87, v85 + SR's three, the 18 alone):
+the single unit (all stages) worst in 10, fails in 21; **the operand registers (into) worst in 8, fails in 27, TNS -18.8 ns**;
+the CR / XER bits 5 / 25; fetch (other) 4 / 21; hold / head 3 / 19; the MRU read 3 / 12; the double unit 3 / 7. With the
+single unit's S7 gone, the pipeline's operand inputs are the block that is worst most often and fails most often.
+
+**What the operand family is made of** (124 failing endpoints, 45 fits; `tools/rank.py` and the breakdown in the
+scratch of this session, by source):
+
+| source | endpoints | fits | TNS | worst | levels | routing / cell |
+|---|---|---|---|---|---|---|
+| the head (ht_a / hr_a / ht_b / hr_b / ht_s) | 60 | 17 | -8.89 | -0.460 | 3.9 | 4.71 / 2.23 |
+| M2's value (m2_word, m2_res) | 23 | 8 | -4.07 | -0.489 | 3.6 | 5.20 / 1.75 |
+| WB's value (wb_res) | 13 | 5 | -1.60 | -0.333 | 3.0 | 4.99 / 1.89 |
+| the register file's MLAB read | 8 | 4 | -1.60 | -0.534 | 4.0 | 4.75 / 2.38 |
+| the forward selects (fs_*) | 8 | 4 | -1.18 | -0.420 | 3.6 | 4.88 / 2.03 |
+
+By sink: op_x 30, op_xb 28, op_y 23, op_yb 12, op_xc 9, op_s 7, op_ya 6. The largest single source is **ht_a** (26
+endpoints): the "TGPR shadow" flag, which makes fsh_x, which makes **en_x, one kept 2-bit select shared by all five x
+groups** (x, xb, xc, xa, xm: 32 + 32 + 32 + 12 + 32 bits), and ot_x, one kept value shared by them too. The levels are three
+or four; the time is routing: one select and one MLAB word fan out to five groups that sit beside five different
+consumers (the ALU, the rotator, the compare, the lookup's adder, the DSPs).
+
+**The structure the paths ask for: each operand group self-contained beside its consumer.**
+- *The cycle.* RR (the issue cycle): the head's registers (hr_* the file's address, ht_* the shadow flag, fs_* / fsg / fx the
+  forward selects, all loaded a cycle ahead by the head's load code) -> the file's MLAB read and the forwards' AND-OR ->
+  the group's 4:1 -> the operand register. Shared with nothing else in the group; the head's load (the previous cycle)
+  gets more register loads.
+- *The form.* Per group g (x, xb, xc, xm, xa; y, yb, yc, ym, ya; s): its own copy of the select registers (fs_g, fsg_g,
+  fx_g, ht_g, `preserve`, loaded with the same D as today's), its own en_g and ot_g LUTs, and for the groups that fail on
+  the read (x, xb, y, yb; the others keep today's shared copy) its own MLAB copy of the file with its own copy of the
+  address register (hr_g). Each group's inputs then have a fan-out of its own 32 bits, and the fitter can put a group's
+  registers, its select copies and its MLAB beside its consumer.
+- *Levels.* Unchanged by construction (three to four); the routing a hop is what it buys: from one shared node feeding
+  160 LUTs across the pipeline to one node a group.
+- *Cycles.* None: the same registers loaded the same cycle with the same values.
+- *ALM, chip figures.* Four more MLAB copies of the 32 x 32 file (two MLABs each: about 80 ALM), about 60 more registers
+  (the select and address copies: about 30 ALM), the en / ot LUTs per group (about 20): **about +130 ALM in the chip**.
+  The line: v85 in the chip is 5,578-5,615; the projection kept with chip figures for what is built is about 1,400 free
+  (186: the map's figures leave MLABs out); +130 leaves about 1,270, above the 1,200 line but close. This is the point at
+  which the line has to be recounted from the chip for the whole projection before building.
+- *Proof planned.* Assertions that every group's select copies equal the originals every cycle and every group's
+  operand equals today's nx_*; planted faults on one copy's load (a select copy, an address copy, an MLAB copy's
+  write); the whole bench with the new `ist` part; cycles equal to v85.
+- **Not built in this session.** The next for the single unit is S5 (lz's group -> gt0 / gt25): the per-group candidates
+  of dd (g x 16 - kc + c[g]) made in parallel and chosen by the group last.

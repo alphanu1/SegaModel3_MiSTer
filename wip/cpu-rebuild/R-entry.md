@@ -793,3 +793,12 @@ accesses under the page taken on trust; the board.
   digit), and any change anywhere moves each seed by 0.1 to 0.6 ns; H3's cost changes sign between v84 and v85 and is not
   measurable at three seeds. Wrong turns: an island diff applied with `patch` landed in a debug block and pruned the units
   (three fits, recorded as v85 alone); the probe SDC named the single unit's old entity (caught before fitting).
+- **The offenders ranked, and the first fixed by its structure (NOTES 190-192).** Over the 24 island fits of v84-v87 the single
+  FP unit is the worst path in 9 and fails in 19; in it S7, where the rounding increment (seven registers, two levels) sat in
+  front of the fraction's add. Restructured (sfn5 SR): the mode's two cases registered in S6, the increment one LUT, both
+  fractions made from registers and chosen after the add, the special case out of the increment; same values (miter, 21 M
+  results, 0 mismatches; two planted faults 16 of 16). Beside v85 at 135, S7 fails in none of three fits and the unit
+  reads -0.461, -0.064, +0.407; the pipeline is then the larger miss on every seed. Over all 45 fits the next offender is the
+  operand registers' inputs (worst in 8, fails in 27): the head's shadow flag and file read fanning out through one shared
+  select to five groups beside five consumers; the fix on paper is each group self-contained (about +130 ALM in the chip),
+  not built. Believed until now: the operand side's limit was levels; the ranking says routing from shared selects.

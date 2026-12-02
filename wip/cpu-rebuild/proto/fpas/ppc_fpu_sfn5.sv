@@ -48,7 +48,9 @@ module ppc_fpu_sfn5
   parameter int PL   = 1,             // the alignment's mux levels made in S1 (1 or 2: 2 is slower)
   parameter bit AS   = 1'b1,          // (sfn5) the amount as two adds from the exponents, the op's choice after them
   parameter bit KC   = 1'b1,          // (sfn5) S4's clamped anchor kc made in S3 (its add and both range tests), chosen in S4
-  parameter bit GR   = 1'b1           // (sfn5) S4's first group with a one found on T1 and on T2 apart, the sign's choice last
+  parameter bit GR   = 1'b1,          // (sfn5) S4's first group with a one found on T1 and on T2 apart, the sign's choice last
+  parameter bit SR   = 1'b1,          // (sfn5) S7 restructured: the rounding mode's two cases from S6, both fractions made, the special last
+  parameter bit SK   = 1'b1           // (sfn5) S6's masks made for the count's own place from R5's dd, the tiny / far tests choosing last
 ) (
   input  logic            clk,
   input  logic            rst,
@@ -555,10 +557,29 @@ module ppc_fpu_sfn5
   // the rounding place in z = {00, n[74:48]}: LSB at bit 3 + d
   wire [28:0] z6 = {2'b00, n6[74:48]};
   logic [28:0] keep6, one6;
+  // (sfn5, SK) the masks for d = dd made from R5's dd alone, the two fixed ones constant, and the tiny / far tests (from R5's
+  // gt0, gt25, zero, special, UE: one LUT each) choosing last: r5_q.gt0 / sd.special -> tiny -> d's choice -> the masks
+  // -> r6_q.keep / one was six levels, S6's failing family in the island fits (NOTES 190, 192)
+  logic [28:0] kdd, odd;
   always_comb
     for (int i = 0; i < 29; i++) begin
-      keep6[i] = (6'(i) >= 6'd3 + {1'b0, d6});
-      one6[i]  = (6'(i) == 6'd3 + {1'b0, d6});
+      kdd[i] = (6'(i) >= 6'd3 + {1'b0, r5_q.dd[4:0]});
+      odd[i] = (6'(i) == 6'd3 + {1'b0, r5_q.dd[4:0]});
+    end
+`ifdef SK_BREAK
+  localparam logic [28:0] K0 = 29'h1FFF_FFF8, O0 = 29'h0000_0008, K25 = 29'h1000_0000, O25 = 29'h0800_0000;      // (planted: d = 25's masks a place low)
+`else
+  localparam logic [28:0] K0 = 29'h1FFF_FFF8, O0 = 29'h0000_0008, K25 = 29'h1000_0000, O25 = 29'h1000_0000;
+`endif
+  always_comb
+    for (int i = 0; i < 29; i++) begin
+      if (SK) begin
+        keep6[i] = sden6 ? (far6 ? K25[i] : kdd[i]) : K0[i];
+        one6[i]  = sden6 ? (far6 ? O25[i] : odd[i]) : O0[i];
+      end else begin
+        keep6[i] = (6'(i) >= 6'd3 + {1'b0, d6});
+        one6[i]  = (6'(i) == 6'd3 + {1'b0, d6});
+      end
     end
   wire lsb6 = sden6 ? r5_q.l_den : n6[51];
   wire g6   = sden6 ? r5_q.g_den : n6[50];
@@ -583,6 +604,7 @@ module ppc_fpu_sfn5
     logic        tiny, zero, ovf0, ovf_at, den_at;
     bexp_t       bn0, bn1, bn2, bu0, bu1, bu2, bo0, bo1;
     logic        sign, effsub;
+    logic        rne, rup;      // (sfn5, SR) round to nearest; round away from zero (toward the infinity of the result's sign)
     spr_t        spr;
     side_t       sd;
   } r6_t;
@@ -603,6 +625,12 @@ module ppc_fpu_sfn5
     r6_q.bo0 <= bx_of(bo6);
     r6_q.bo1 <= bx_of(bo6 + exp_t'(1));
     r6_q.sign <= r5_q.sign;  r6_q.effsub <= r5_q.effsub;  r6_q.spr <= r5_q.spr;  r6_q.sd <= r5_q.sd;
+    r6_q.rne <= r5_q.sd.rmode == 2'b00;
+`ifdef SR_BREAK
+    r6_q.rup <= (r5_q.sd.rmode == 2'b10 && !r5_q.sign) || (r5_q.sd.rmode == 2'b11 && !r5_q.sign);      // (planted: -inf's sign taken as +inf's)
+`else
+    r6_q.rup <= (r5_q.sd.rmode == 2'b10 && !r5_q.sign) || (r5_q.sd.rmode == 2'b11 && r5_q.sign);
+`endif
   end
 
   // ================================================================== S7
@@ -620,6 +648,11 @@ module ppc_fpu_sfn5
       default: inc7 = r6_q.sign & (g7 | x7);
     endcase
     if (spc7) inc7 = 1'b0;
+    // (sfn5, SR) the increment from R6's two mode bits, g, x and the LSB: one LUT; the special case is no longer in it (a
+    // special result does not read the fraction, and its FR is cleared below). r6_q.sd.special / r6_q.sign / rmode -> the
+    // increment -> the add -> the result was six to eight levels, the single unit's most frequent failing family in the
+    // island fits (eleven of eighteen; NOTES 190)
+    if (SR) inc7 = r6_q.rne ? (g7 & (x7 | lsb7)) : (r6_q.rup & (g7 | x7));
   end
   wire inexact7 = ~spc7 & (g7 | x7);
   wire rzero7   = ~inc7 & r6_q.rtz;
@@ -647,7 +680,14 @@ module ppc_fpu_sfn5
   wire [10:0] bnu0 = r6_q.bu ? r6_q.bu0.v : r6_q.far ? 11'd872 : r6_q.bn0.v;
   wire [10:0] bnu1 = r6_q.bu ? r6_q.bu1.v : r6_q.far ? 11'd873 : r6_q.bn1.v;
   wire [10:0] bnu2 = r6_q.bu ? r6_q.bu2.v : r6_q.far ? 11'd874 : r6_q.bn2.v;
-  wire [22:0] frac7 = rr7[25:3];
+  // (sfn5, SR) both fractions made from registers, the increment choosing between them last (it was at the add's input)
+  wire [28:0] fa0 = r6_q.z & r6_q.keep;
+  wire [28:0] fa1 = fa0 + r6_q.one;
+`ifdef SR2_BREAK
+  wire [22:0] frac7 = SR ? (inc7 ? fa1[25:3] : fa1[25:3]) : rr7[25:3];      // (planted: always the incremented fraction)
+`else
+  wire [22:0] frac7 = SR ? (inc7 ? fa1[25:3] : fa0[25:3]) : rr7[25:3];
+`endif
 
   wire to_inf = (sd7.rmode == 2'b00) || (sd7.rmode == 2'b10 && !r6_q.sign) ||
                 (sd7.rmode == 2'b11 && r6_q.sign);
@@ -687,7 +727,7 @@ module ppc_fpu_sfn5
                                     (c == FPRF_PZERO) ? FPRF_NZERO :
                                     (c == FPRF_PDEN)  ? FPRF_NDEN  : FPRF_NNORM;
     (* keep = 1 *) wire        ok = ovf;
-    (* keep = 1 *) wire        rf = ~sd7.invalid & inc7 & ~ovf_dis;
+    (* keep = 1 *) wire        rf = ~sd7.invalid & inc7 & ~ovf_dis & ~(SR & spc7);
     (* keep = 1 *) wire        xf = ~sd7.invalid & (inexact7 | ovf_dis);
     assign res_k[k]  = rk;
     assign cls_k[k]  = c;
