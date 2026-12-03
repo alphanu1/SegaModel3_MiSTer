@@ -8,11 +8,15 @@ nothing committed.
 
 ## Handover (kept current)
 
-**2026-12-02, 23:50.** Built and benched in `rtl/ipipe.sv` (BUS = 1 parts; BUS = 0 is v89c exactly): the memory ports (section 1),
-group D (section 2), group F without the misaligned split (section 3). The wrapper `rtl/cf_cpu.sv` (cf_cpu with ppc_cpu's ports,
-cf_biu the arbiter) elaborates but has not run anything yet. The FP units block is done (`fpu/NOTES.md`; the double unit's
-13th cycle goes away by issuing it from RR, section 4). Next: the FP issue (`cf_fpx`), then the replay bench. Bench scripts:
-`tools/sim.sh`, `tools/simx.sh`, `tools/full.sh TAG RTL` (BUS = 0 against v89c's cycle counts, then the memory-port bench).
+**2026-12-03, 01:30.** Built and benched: the memory ports (section 1), group D (2), group F without the misaligned split (3),
+the FP issue `rtl/cf_fpx.sv` with the units `rtl/cf_fpu_units.sv` (5; the double unit sent from RR so it keeps today's 12
+cycles, 4), the wrapper `rtl/cf_cpu.sv`. The differential bench `diff/` (6) runs today's ppc_cpu and cf_cpu on the same
+random program: identical on every program run so far after the fixes in section 6. The replay bench `rep/` (7) runs the
+new CPU on the game snapshots: the stub and the game's TLB-miss handlers run; frames are being compared. Builds:
+`diff/build.sh ref|new TAG`, `diff/run.sh SEED N MIX`, `diff/batch.sh`; `tools/rbuild.sh ref|new TAG HZ`,
+`tools/run1.sh TAG SNAP FRAMES OUT`. Integer bench: `tools/sim.sh`, `tools/full.sh TAG RTL` (BUS = 0 must equal v89c's cycles).
+Not yet: the misaligned split (group F), planted faults for the FP issue, a system-instruction mix in the differential
+bench (traps, sc, FP unavailable, alignment, mfsr / mtsrin, BAT read-back), the board build.
 
 ## The plan (2026-12-02)
 
@@ -128,3 +132,58 @@ gives a double op's f_valid in the issue cycle (RR into EX) with f_ad / f_bd / f
 operand register is loaded at the edge EX's registers load and the result comes 12 cycles after the op's EX cycle, as
 today. The single unit and the conversion port stay fed from EX's registers. Cost: the 53-bit pre-counts sit behind
 RR's FP operand choice in the issue cycle (for the closure track).
+
+## 5. The FP issue (cf_fpx), 2026-12-02 / 03
+
+- An FP instruction is a uop of the integer pipeline (uop_t fp, fk, fsg, fdw, p4, frc, fac): it issues, faults, flushes and
+  retires there. cf_fpx holds the FPR file (today's ppc_fpregfile), the FPSCR, the operand registers, the units, and a
+  result queue (eight entries) in program order: an entry is taken as an FPR / FPSCR writer issues, done when its value is
+  in (a unit's result by the entry's number as tag; the small unit's and the FPSCR instructions' in EX; a load's word as it
+  retires), committed as its uop leaves WB, killed by a flush before that. The head writes the FPR and applies the flags
+  (one a cycle, in program order), so nothing a flush drops is ever written and the FPSCR changes in order.
+- RR's hazard (fz, combinational into issue: a closure item): reads / writes of pending FPRs (the head's write this cycle
+  forwarded), a full queue, FPSCR readers and writers wait for an empty queue, nothing FP behind an FPSCR writer in flight,
+  one unsent unit op at a time (a hold register beside EX keeps an op its unit cannot take yet), and an Rc = 1 arithmetic op
+  serializes everything (its CR1 is written as it retires, from the FPSCR with its own flags: it waits in WB in S_DIV).
+- Units: unit ops go from EX's registers (or the hold register) as they leave EX; double-unit ops go from RR in their
+  issue cycle when nothing older waits, so cf_fpu_units' operand register loads where EX's does and the result comes 12
+  cycles after the op's EX cycle, today's timing (section 4). A double op sent from RR and then killed by the redirect that
+  drops EX's uop stays in the queue, killed, until its result comes (the commit point passes it): the first form took
+  its entry back and the result landed in the next op's entry (found by the differential bench).
+- FP loads and stores are word steps of the integer pipeline: a double is two (the second at EA + 4 by p4, its own add
+  beside the sum), an update form a step more. A store's word comes from cf_fpx's EX register (stfs converted, stfiwx the
+  low word). The alignment exception for an FP access not word-aligned, and for a double whose second word is on the next
+  page with translation on (today's core also lets a DBAT hit pass: here any such double faults; to check against
+  today's on a bench). FP unavailable (MSR[FP] = 0): 0x800 from M2.
+- Compares, mcrfs and the Rc = 1 moves / FPSCR instructions write their CR field in EX as an integer compare does.
+- Not built: FE0 / FE1 other than 00 (today's precise mode; the games run with 00); the FP store slot (a store's frS must
+  be written before it issues); the out-of-order write of a load behind an older unit op (here a load's FPR write waits
+  for the older results: a cycle item to measure on the replay).
+
+## 6. The differential bench (diff/), 2026-12-02 / 03
+
+- `dtb_top.sv` + `dtb.cpp`: one CPU (today's ppc_cpu, or cf_cpu with CPU_NEW) on a memory port served in C++ (32 MiB RAM,
+  1 MiB ROM; random waits and beat gaps; snooped reads now and then). `gen.py` makes a random program: a stub in ROM (caches
+  on, IBAT0 / DBAT0 cacheable over 0-8 MiB, DBAT1 inhibited over 8-16 MiB, DBAT2 write-through over 16-24 MiB, GPRs, FPRs,
+  FPSCR cleared, rfi into the program), then blocks of integer, memory (all three regions), CR / SPR, FP memory and FP
+  arithmetic (zeros, infinities, QNaN, SNaN, denormals, single values, ...), forward skips and CTR loops; at the end CR, LR,
+  CTR, XER and the FPSCR stored, the data stored back (dcbst), the halt. `cmp.py` compares the instructions retired, the
+  GPR writes, each FPR's writes, the FPSCR's values (as a subsequence: two updates in one cycle in one core show one value
+  fewer) and memory at the end. Mix `fpchk` puts mffs after every FP op (the FPSCR op by op).
+- Bugs it found in my RTL, all fixed: the FP decode function returned nothing; mtfsfi / mtfsb with Rc took CR1's field as
+  their FPSCR field; the queue's commit point did not pass killed entries; **a single write's data was muxed onto the
+  memory port while S_UC waited behind a cast-out, so the cast-out wrote the single write's word into a cacheable line**
+  (the integer bench could not see it: no I / W pages there); the double sent from RR (section 5); a redirect's kill left
+  the Rc = 1 serializer set.
+- Results: 454 of 454 programs identical (seeds 100-553, before the RR change); after it seeds 1-6 and 21-24 identical; the
+  full batch (2,500 programs, four settings) is in `runs/diff/batch_*`.
+
+## 7. The replay bench (rep/), 2026-12-03
+
+- cpu-rebuild's board-like bench (bench_brd) with the CPU chosen by CPU_NEW (cf_cpu, the same ports); its profiling of
+  today's core's internals is left out for the new CPU (every cycle counted as issue or other: only busy time, instructions
+  and the Real3D hash are compared). The stub (mtsr, BATs, SDR1, SPRGs, DAR / DSISR / EAR, tlbie, HID0, mtfsf, lfd, TB, DEC,
+  mtcrf, XER / LR / CTR / SRR0 / SRR1, rfi) runs on the new CPU.
+- First run: the game looped in its ITLB-miss vector: `ba 0x1FBC` at 0x1000 went to 0x2FBC. **The prototype took every b /
+  bc displacement from the branch's address (AA ignored).** Fixed in BUS builds (F2's target and the BTB check's base); not
+  a group of section 84's list, a gap of the prototype's decode against today's core.

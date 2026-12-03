@@ -125,7 +125,7 @@ module cf_cpu
   logic [29:0] rpc;
   logic [4:0]  rrd;
   logic [31:0] rval, ccr, clr, cctr, cxer, cmsr, csrr0, csrr1;
-  logic        cca;
+  logic        cca, rrfi;
 
   logic        f_en, f_idle;
   logic [4:0]  f_idx;
@@ -142,7 +142,7 @@ module cf_cpu
     .rt_v(rv), .rt_exc(rexc), .rt_we(rwe), .rt_cause(rcause), .rt_pc(rpc), .rt_rd(rrd), .rt_val(rval),
     .c_cr(ccr), .c_lr(clr), .c_ctr(cctr), .c_ca(cca), .c_xer(cxer),
     .rt_more(rmore), .c_msr(cmsr), .c_srr0(csrr0), .c_srr1(csrr1), .dec_wr, .dec_val,
-    .fw_en(f_en), .fw_idx(f_idx), .fw_val(f_val), .fpscr(f_fpscr), .fp_idle(f_idle));
+    .fw_en(f_en), .fw_idx(f_idx), .fw_val(f_val), .fpscr(f_fpscr), .fp_idle(f_idle), .rt_rfi(rrfi));
 
   // ------------------------------------------------------------ the memory port
   cf_biu u_biu (
@@ -154,9 +154,9 @@ module cf_cpu
 
   // ------------------------------------------------------------ the trace, as ppc_cpu's (a record a uop)
   assign rt_valid   = rv;
-  assign rt_last    = !rmore;
+  assign rt_last    = !rmore || rexc;      // (an exception record ends its instruction, as in ppc_cpu's trace)
   assign rt_pc      = {rpc, 2'b00};
-  assign rt_insn    = 32'd0;
+  assign rt_insn    = rrfi ? 32'h4C00_0064 : 32'd0;      // (only rfi is told apart: the replay bench's handler accounting)
   assign rt_gpr_we  = rwe && !rexc;
   assign rt_gpr     = rrd;
   assign rt_gpr_sh  = 1'b0;

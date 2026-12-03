@@ -251,7 +251,8 @@ module ipipe
   output logic [4:0]  fw_idx,
   output logic [63:0] fw_val,
   output logic [31:0] fpscr,
-  output logic        fp_idle
+  output logic        fp_idle,
+  output logic        rt_rfi           // (cpu-func) the uop retiring is rfi (the trace)
 );
   // (cpu-func) ppc_cache_pkg's commands, here so that the bench's file list needs no package
   localparam logic [1:0] MC_LINE_RD = 2'd0, MC_LINE_WR = 2'd1, MC_RD = 2'd2, MC_WR = 2'd3;
@@ -1035,7 +1036,11 @@ module ipipe
 `else
   localparam logic [1:0] DCLS = 2'd3;
 `endif
-  wire  [29:0] f2_btgt = f2_pc + (f2_pb[3] ? {{6{f2_w[25]}}, f2_w[25:2]} : {{16{f2_w[15]}}, f2_w[15:2]});
+  // (cpu-func) BUS builds: b / bc with AA = 1 (ba, bla, bca, bcla) go to the displacement itself (the Model 3 games' TLB-miss
+  // vectors are ba to their handlers); v89c took every displacement from the branch's address
+  wire         f2_aa   = BUS && (f2_pb[3] ^ f2_pb[2]) && f2_w[1];
+  wire  [29:0] f2_bas  = f2_aa ? 30'd0 : f2_pc;
+  wire  [29:0] f2_btgt = f2_bas + (f2_pb[3] ? {{6{f2_w[25]}}, f2_w[25:2]} : {{16{f2_w[15]}}, f2_w[15:2]});
   // (v59) d.we and d.imm each as a flat function of the word, beside the case (whose values are kept for the check):
   // the case's priority took 7 LUTs to d.we and d.imm (probeZ57 s1 +0.004, probeZ58 s2 f2_w -> d.imm -0.34 on 12
   // endpoints). d.we: the opcode's set (one LUT), op 31's XO set, nothing for the exception's carrier; no opcode that
@@ -1236,7 +1241,7 @@ module ipipe
           10'd4:   begin d2.ua = 1; d2.ub = 1; d2.tr = 1; d2.cmps = 1; end
           10'd595: begin d2.we = 1; d2.sprd = 1; d2.sprn = 6'd46; d2.srk = 2'd1; d2.sh = {1'b0, f2_w[19:16]}; d2.cls = 2'd2; end
           10'd659: begin d2.we = 1; d2.ub = 1; d2.sprd = 1; d2.sprn = 6'd46; d2.srk = 2'd2; d2.cls = 2'd2; end
-          10'd242: begin d2.ub = 1; d2.us = 1; d2.mmw = 2'd1; d2.srk = 2'd3; end
+          10'd242: begin d2.ub = 1; d2.us = 1; d2.mmw = 2'd1; d2.srk = 2'd3; d2.sz = 2'd2; end      // (sz: rS whole in the s slot, not a byte's copies)
           10'd371: begin d2.we = 1; d2.sprn = sprx(f2_w[20:11]); d2.sprd = d2.sprn == 6'd41 || d2.sprn == 6'd42; d2.cls = 2'd2; d2.il2 = !d2.sprd; end
           10'd598, 10'd854, 10'd566: ;
           10'd210: begin d2.rb = fd; d2.ub = 1; d2.mmw = 2'd1; d2.srn = f2_w[19:16]; end                                       // mtsr
@@ -1631,8 +1636,8 @@ module ipipe
 `endif
   always_ff @(posedge clk) d <= d2;
   wire [29:0] te_b = f2_pb[3] ? {{6{f2_w[25]}}, f2_w[25:2]} : {{16{f2_w[15]}}, f2_w[15:2]};
-  wire [29:0] te_z = f2_pc ^ te_b ^ f2_btt;
-  wire [29:0] te_g = (f2_pc & te_b) | ((f2_pc | te_b) & ~f2_btt);
+  wire [29:0] te_z = f2_bas ^ te_b ^ f2_btt;
+  wire [29:0] te_g = (f2_bas & te_b) | ((f2_bas | te_b) & ~f2_btt);
   always_ff @(posedge clk) f3_teq <= te_z == {te_g[28:0], 1'b0};
 `ifdef VERILATOR
 `ifndef TEQ_BREAK
@@ -2594,7 +2599,11 @@ module ipipe
   // issued in this cycle is taken back (undo_q), and the load, now in WB, gets its word there (from the four words
   // kept with it for a wrong way; by a replayed lookup for a miss). A store writes from WB, by the compared way.
   // (cpu-func) an FP double's second step: EA + 4 (its own add beside the sum, chosen by the uop's p4)
+`ifdef FP4_BREAK
+  wire [31:0] ea = sum[31:0];      // (planted: a double's second word at EA, the arrays' index still + 4)
+`else
   wire [31:0] ea = (FP && ex.p4) ? sum[31:0] + 32'd4 : sum[31:0];
+`endif
   logic [1:0]  rp_q;                        // replay: 0 the EA from EX, 1 WB's, 2 M1's
   logic        rp_on_q;
   logic [31:0] rpl_ea_q;
@@ -2950,6 +2959,8 @@ module ipipe
   wire         m1_cbs = m1_cb && !m1_tch;              // dcbst, dcbf, dcbz, dcbi
   wire         m1_ic  = u_ic(m1);
   // (cpu-func, group F) a single access (cache-inhibited page or HID0[DCE] = 0) or a write-through store: WB's path (S_UC)
+  wire         m1_ma  = BUS && m1_v && (m1.ld || m1.st) && !m1.fp && u_cb(m1) == 2'd0 && !m1.crk[1] && !m1.srn[1] &&
+                        ((m1.sz == 2'd2 && m1_ea[1:0] != 2'd0) || (m1.sz == 2'd1 && m1_ea[0]));      // (cpu-func) the misaligned split
   wire         m1_unc = BUS && lk_v && (!h_dce || (lk_any && (du_i[lk_ue] || (!lk_ld && du_wt[lk_ue]))));
 `ifdef ALG_BREAK
   wire         m1_alg = m1_ea[1:0] != 2'd0 && (u_lr(m1) || u_sc(m1));      // (planted: lmw / stmw not word-aligned not caught)
@@ -3007,7 +3018,7 @@ module ipipe
 `endif
 `endif
   // (cpu-func, group D) a trap whose condition holds (made in EX, m1_trap / m2_trap): the program exception, SRR1[14]
-  logic m1_trap, m2_trap;
+  logic m1_trap, m2_trap, m2_ma;
   wire m2_fpu = FP && m2.fp && !msr_q[13];      // (cpu-func) FP unavailable (0x800)
   wire [3:0] m2_cause = irq_take ? (int_q ? 4'd9 : 4'd10) : m2.xf ? (m2.xc ? 4'd6 : 4'd5) : m2.sc ? 4'd7 : m2_fpu ? 4'd12 : (m2.ill || m2.il2 || m2_trap) ? 4'd8 : m2_alg ? 4'd11 : 4'd0;
   wire m2_fault = m2_v && ((m2_exc && (m2.ld || m2.st)) || m2.xf || m2.sc || m2.ill || m2.il2 || m2_trap || m2_fpu || irq_take || m2_alg);      // (v50) 11: alignment
@@ -3075,7 +3086,11 @@ module ipipe
 `endif
 `endif
   always_comb begin
+`ifdef SRN_BREAK
+    cw_sr = cw_go && wb.mmw == 2'd1; cw_srn = wb.srn;                                       // (planted: mtsrin writes SR 0)
+`else
     cw_sr = cw_go && wb.mmw == 2'd1; cw_srn = wb.srk == 2'd3 ? wb_ea[31:28] : wb.srn;      // (cpu-func) mtsrin: rB's top four bits
+`endif
     cw_tld = cw_go && wb.mmw == 2'd2 && !wb.ti; cw_tli = cw_go && wb.mmw == 2'd2 && wb.ti; cw_tie = cw_go && wb.mmw == 2'd3;
     cw_bat = cw_go && wb.spw && wb.sprn[4]; cw_bn = wb.sprn[3:0];
 `ifdef WAY_BREAK
@@ -3289,7 +3304,7 @@ module ipipe
   // the divider's registers. (An interrupt taken in its place leaves the divider to finish unread: the next divide
   // starts it again.)
   wire m2_dv = m2.md[1];
-  wire m2_fw = FP && m2_v && m2.fp && m2.frc && !m2.ld && !m2.st && !m2.fk[5] && !irq_take;      // (cpu-func) an Rc = 1 FP arithmetic op waits in WB for its result (S_DIV)
+  wire m2_fw = FP && m2_v && m2.fp && m2.frc && !m2.ld && !m2.st && !m2.fk[5] && !m2_fault;      // (not one that faults: FP unavailable, ISI, illegal)      // (cpu-func) an Rc = 1 FP arithmetic op waits in WB for its result (S_DIV)
   wire m2_dw = (m2_v && m2_dv && !irq_take && dv_run) || m2_fw;      // (v52) dv_run is dv_busy && !dv_now, from a register
   wire m2_hb = m2_bad || m2_dw;                         // the hold falls for the next cycle
 `ifdef DSP_BREAK
@@ -3356,6 +3371,19 @@ module ipipe
   // uop in M1 is read again (S_RN), the one in M2 is made to replay, and the hold rises (S_FIX) while the rest of the
   // line streams in. A lookup of a word of that line not yet written is not good and waits for it.
 
+  // (cpu-func, group F) the misaligned split: an integer load or store not aligned to its size (a half at an odd address, a
+  // word not on a word) is not good in M2 and done in WB (S_UC): its line, and the next if it reaches a second word, written
+  // back and thrown out as dcbf does (phases 0 and 1: a lookup each, by the replay; phase 2 the lookup again, so M1's is
+  // current), then each word read or written alone on its lanes, the value put together from them. ma_ea is the phase's
+  // word; the page walk takes it (wt_ea) so that the second word is translated on its own page.
+  logic        wb_ma, ma_2, uc_k;
+  logic [1:0]  ma_ph;
+  logic [19:0] ma_pa0, ma_pa1;
+  logic [31:0] ma_w0;
+  wire  [31:0] ma_ea = {wb_ea[31:2] + {29'd0, ma_ph == 2'd1}, 2'b00};
+  wire  [31:0] wt_ea = (BUS && wb_ma) ? ma_ea : wb_ea;
+  wire         ma_on = BUS && wb_ma;
+
   // ------------------------------------------------------------------------- (v25) the data MMU, 603e chapter 5
   // As the manual has it (D-58, D-88): four DBATs, sixteen segment registers, a 64-entry two-way DTLB (set EA[15-19]).
   // A BAT hit takes precedence over the page (5.1.3, 5.3). The page: the segment register EA[0-3] selects; a
@@ -3394,7 +3422,7 @@ module ipipe
       if (cw_gok && bw_q[8 + 2 * e]) begin db_bepi[e] <= cw_y[31:17]; db_bl[e] <= cw_y[12:2]; db_v[e] <= cw_y[1]; db_vp[e] <= cw_y[0]; end
       if (cw_gok && bw_q[9 + 2 * e]) begin db_brpn[e] <= cw_y[31:17]; db_pp[e] <= cw_y[1:0]; db_at[e] <= {cw_y[6] | cw_y[5], cw_y[6] | cw_y[5] | cw_y[3]}; db_iw[e] <= {cw_y[5], cw_y[6]}; end
     end
-    dt0_q <= dtlb0[wb_ea[16:12]]; dt1_q <= dtlb1[wb_ea[16:12]]; dt0_r <= dt0_q; dt1_r <= dt1_q;      // (v35) the output registered: WB's address stands for cycles before S_TB
+    dt0_q <= dtlb0[wt_ea[16:12]]; dt1_q <= dtlb1[wt_ea[16:12]]; dt0_r <= dt0_q; dt1_r <= dt1_q;      // (v35) the output registered: WB's address stands for cycles before S_TB
   end
   function automatic logic bat_match(input logic [14:0] ea_hi, input logic [14:0] bepi, input logic [10:0] bl, input logic valid);
     bat_match = valid && (ea_hi[14:11] == bepi[14:11]) && (((ea_hi[10:0] ^ bepi[10:0]) & ~bl) == 11'd0);
@@ -3408,8 +3436,8 @@ module ipipe
   logic [1:0]  t_c0, t_c1;
   always_ff @(posedge clk) begin
     // S_TA's edge: the segment register and the BATs' compares
-    t_srq_m <= dsr[wb_ea[31:28]]; t_srq <= t_srq_m;      // (v37) as the fetch side's: probeZ35 seed 3 had this memory as a block RAM and its output register in front of the fault's logic
-    for (int b = 0; b < 4; b++) t_bh[b] <= bat_match(wb_ea[31:17], db_bepi[b], db_bl[b], bvld(db_v[b], db_vp[b]));
+    t_srq_m <= dsr[wt_ea[31:28]]; t_srq <= t_srq_m;      // (v37) as the fetch side's: probeZ35 seed 3 had this memory as a block RAM and its output register in front of the fault's logic
+    for (int b = 0; b < 4; b++) t_bh[b] <= bat_match(wt_ea[31:17], db_bepi[b], db_bl[b], bvld(db_v[b], db_vp[b]));
     // S_TB's edge: the entries against the VSID and EA[4-14]; the BAT that hit (the lowest, if the program set up two)
     // (v57) in two registers: the compares first (t_c0 / t_c1, with the entries' low parts beside them), the hit and the
     // entry a cycle later. Every input is held from WB's first cycle (S_WAIT) on, and S_TA comes at least four cycles
@@ -3420,8 +3448,8 @@ module ipipe
 `else
     begin
 `endif
-    t_c0 <= {dt0_r[62] && dt0_r[61:38] == t_srq[23:0], dt0_r[37:27] == wb_ea[27:17]}; t_d0 <= dt0_r[26:0];
-    t_c1 <= {dt1_r[62] && dt1_r[61:38] == t_srq[23:0], dt1_r[37:27] == wb_ea[27:17]}; t_d1 <= dt1_r[26:0];
+    t_c0 <= {dt0_r[62] && dt0_r[61:38] == t_srq[23:0], dt0_r[37:27] == wt_ea[27:17]}; t_d0 <= dt0_r[26:0];
+    t_c1 <= {dt1_r[62] && dt1_r[61:38] == t_srq[23:0], dt1_r[37:27] == wt_ea[27:17]}; t_d1 <= dt1_r[26:0];
     end
     begin
       logic h0, h1;
@@ -3431,7 +3459,7 @@ module ipipe
     t_bany <= |t_bh; t_bpp <= '0; t_bpa <= '0; t_bat <= '0; t_biw <= '0;
     for (int b = 3; b >= 0; b--) if (t_bh[b]) begin
       t_bpp <= db_pp[b]; t_bat <= db_at[b]; t_biw <= db_iw[b];
-      t_bpa <= {(db_brpn[b] & ~{4'd0, db_bl[b]}) | (wb_ea[31:17] & {4'd0, db_bl[b]}), wb_ea[16:12]};
+      t_bpa <= {(db_brpn[b] & ~{4'd0, db_bl[b]}) | (wt_ea[31:17] & {4'd0, db_bl[b]}), wt_ea[16:12]};
     end
   end
   // S_TC: the outcome, from registers
@@ -3449,7 +3477,7 @@ module ipipe
 `else
     key = t_dkey; rd_ok = 1'b1; wr_ok = 1'b1;      // (v56) Kp : Ks by MSR[PR]
 `endif
-    t_fault_c = 1'b0; t_cause = 3'd0; t_wok = 1'b1; t_pa = wb_ea[31:12]; t_at = 2'b01; t_iw = 2'b00;
+    t_fault_c = 1'b0; t_cause = 3'd0; t_wok = 1'b1; t_pa = wt_ea[31:12]; t_at = 2'b01; t_iw = 2'b00;
     if (!msr_dr) ;
     else if (t_bany) begin
       rd_ok = t_bpp != 2'b00; wr_ok = t_bpp == 2'b10; t_pa = t_bpa; t_wok = wr_ok; t_at = t_bat; t_iw = t_biw;
@@ -3605,8 +3633,18 @@ module ipipe
   wire        wb_fw  = FP && wb.fp && wb.frc && !wb.ld && !wb.st && !wb.fk[5];
   wire        dv_end = sh_q[S_DIV] && (wb_fw ? fpw_rdy : !dv_run);
   // (cpu-func, group F) the single access's end: its word in (a load) or its write taken (a store)
-  wire        uc_end = sh_q[S_UC] && uc_rq && (wb.ld ? dm_rvalid : dm_ack);
-  wire        uc_go  = BUS && sh_q[S_RDC] && !rl_ist && rl_pv && (!wb.st || rl_wok) && !r_alg && !wb_ev && !wb_tch && !wb_dz && (rl_unc || (h_dlock && rl_hit == 4'd0));      // (v49) the divider's last cycle (or done): the hold rises (v52: from a register)
+  // (cpu-func) a word of S_UC done; the access done (the split's last word)
+  wire        uc_wd_done = sh_q[S_UC] && uc_rq && (wb.ld ? dm_rvalid : dm_ack);
+  wire        uc_end = uc_wd_done && !(ma_on && ma_2 && !uc_k);
+  // the split's lanes and words: the access's bytes o .. o + s - 1 across the two words {w0, w1}
+  wire [31:0] ma_ea4 = {wb_ea[31:2] + 30'd1, 2'b00};
+  wire [7:0]  ma_lm  = (wb.sz == 2'd2 ? 8'hF0 : 8'hC0) >> wb_ea[1:0];      // the access's lanes over the two words
+  wire [3:0]  ma_l0  = ma_lm[7:4], ma_l1 = ma_lm[3:0];
+  wire [31:0] ma_sv  = wb.sz == 2'd2 ? wb_sd : {16'd0, wb_sd[15:0]};      // the store's value (wb_sd as sdal made it)
+  wire [63:0] ma_sd  = (wb.sz == 2'd2 ? {ma_sv, 32'd0} : {ma_sv[15:0], 48'd0}) >> (8 * wb_ea[1:0]);
+  wire [63:0] ma_ld  = {uc_k ? ma_w0 : m_rdata, uc_k ? m_rdata : 32'd0} << (8 * wb_ea[1:0]);
+  wire [31:0] ma_lv  = wb.sz == 2'd2 ? ma_ld[63:32] : {{16{wb.sx && ma_ld[63]}}, ma_ld[63:48]};
+  wire        uc_go  = BUS && !ma_on && sh_q[S_RDC] && !rl_ist && rl_pv && (!wb.st || rl_wok) && !r_alg && !wb_ev && !wb_tch && !wb_dz && (rl_unc || (h_dlock && rl_hit == 4'd0));      // (v49) the divider's last cycle (or done): the hold rises (v52: from a register)
   // (v50) a byte-reversed load leaving WB's paths takes one more cycle there, S_BRV (the hold rises with it)
 `ifdef BRX_BREAK
   wire        wb_brv = 1'b0;                              // (planted: WB's paths without the reverse)
@@ -3794,7 +3832,7 @@ module ipipe
 `endif
     if (sh_q[S_BRV]) begin wb_sl = swp(wb_res, wb.sz[1]); wb_slw = 1'b1; end      // (v50)
     if (dv_end) begin wb_sl = dv_q; wb_slw = 1'b1; end
-    if (BUS && uc_end && wb.ld) begin wb_sl = alignx(m_rdata, wb_al); wb_slw = 1'b1; end      // (cpu-func) a single read's word                               // (v49) the quotient, in the divider's last cycle
+    if (BUS && uc_end && wb.ld) begin wb_sl = ma_on ? ma_lv : alignx(m_rdata, wb_al); wb_slw = 1'b1; end      // (cpu-func) a single read's word                               // (v49) the quotient, in the divider's last cycle
     if (sh_q[S_FIX] && wb.ld) begin wb_slw = 1'b1; wb_sl =
 `ifdef BRV_WB10
       z1(({32{wb_hit[0]}} & wb_dq4[0]) | ({32{wb_hit[1]}} & wb_dq4[1]) | ({32{wb_hit[2]}} & wb_dq4[2]) | ({32{wb_hit[3]}} & wb_dq4[3]), wb.sz);
@@ -3816,9 +3854,10 @@ module ipipe
 `endif
   // (v59) each state's entries, as the case below takes them
   always_comb begin
-    logic pvok, rdc_go, fixc, vdz, cbf, eic, fwc, ucg;
+    logic pvok, rdc_go, fixc, vdz, cbf, eic, fwc, ucg, mrd, mrh;
     pvok = rl_pv && (!wb.st || rl_wok); rdc_go = !rl_ist && pvok && !r_alg;
-    ucg = BUS && !wb_ev && !wb_tch && !wb_dz && (rl_unc || (h_dlock && rl_hit == 4'd0));      // (cpu-func) S_UC: also a miss under DLOCK
+    ucg = BUS && !ma_on && !wb_ev && !wb_tch && !wb_dz && (rl_unc || (h_dlock && rl_hit == 4'd0));      // (cpu-func) S_UC: also a miss under DLOCK
+    mrd = sh_q[S_RDC] && rdc_go && ma_on; mrh = mrd && ma_ph != 2'd2 && rl_hit != 4'd0;      // (cpu-func) the split's phases
 `ifdef TWG_BREAK
     fixc = rl_hit != 4'd0 && !wb_dz;
 `else
@@ -3835,8 +3874,8 @@ module ipipe
     sh_n[S_RUN] = (sh_q[S_RUN] && !(m2_bad || m2_dw || ev_go)) || (sh_q[S_FIX] && !wb_brv) || sh_q[S_BRV] || (sh_q[S_DIV] && dv_end) || (sh_q[S_UC] && uc_end && !wb_brv) ||
                   (sh_q[S_ICX] && !ic_blk && !wb_brv) || (sh_q[S_FM2] && !wb_brv);
     sh_n[S_FIX] = (sh_q[S_RUN] && m2_bad && !u_ic(m2) && !m2_miss && !m2_stl) || (sh_q[S_ICX] && ic_blk) || (sh_q[S_TC] && t_fq) || sh_q[S_RN] ||
-                  (sh_q[S_RDC] && !rl_ist && pvok && (r_alg || (!ucg && (wb_ev ? rl_hit == 4'd0 : fixc))));
-    sh_n[S_UC]  = (sh_q[S_RDC] && rdc_go && ucg) || (sh_q[S_UC] && !uc_end);
+                  (sh_q[S_RDC] && !rl_ist && pvok && (r_alg || (!ma_on && !ucg && (wb_ev ? rl_hit == 4'd0 : fixc))));
+    sh_n[S_UC]  = (sh_q[S_RDC] && rdc_go && ucg) || (mrd && ma_ph == 2'd2) || (sh_q[S_UC] && !uc_end);
     sh_n[S_BRV] = (sh_q[S_FIX] || sh_q[S_FM2] || (sh_q[S_ICX] && !ic_blk) || (sh_q[S_UC] && uc_end)) && wb_brv;
     sh_n[S_DIV] = (sh_q[S_RUN] && !m2_bad && m2_dw) || (sh_q[S_DIV] && !dv_end);
     sh_n[S_IC]  = sh_q[S_RUN] && m2_bad && u_ic(m2);
@@ -3849,24 +3888,24 @@ module ipipe
     sh_n[S_FM2] = sh_q[S_RUN] && m2_bad && !u_ic(m2) && !m2_miss && m2_stl;
 `endif
     sh_n[S_WAIT] = (sh_q[S_RUN] && m2_bad && !u_ic(m2) && m2_miss) || (sh_q[S_WAIT] && !(wcnt_q == 0 && !wb_wait)) || (sh_q[S_RDC] && rl_ist) ||
-                   (sh_q[S_TC] && !t_fq);
+                   (sh_q[S_TC] && !t_fq) || (mrd && ma_ph != 2'd2 && rl_hit == 4'd0) || (sh_q[S_EC] && vt_q == INVT && ma_on) || (sh_q[S_EW] && ma_on);
     sh_n[S_RDA] = sh_q[S_WAIT] && wcnt_q == 0 && !wb_wait;
     sh_n[S_RDB] = sh_q[S_RDA];
 `ifdef EVF_BREAK
-    sh_n[S_RDC] = sh_q[S_RDB];
-    sh_n[S_EA]  = (sh_q[S_RUN] && !m2_bad && !m2_dw && ev_go) || (sh_q[S_RDC] && rdc_go && wb_ev && rl_hit != 4'd0);
+    sh_n[S_RDC] = sh_q[S_RDB] || (mrh && dfl_act);
+    sh_n[S_EA]  = (sh_q[S_RUN] && !m2_bad && !m2_dw && ev_go) || (sh_q[S_RDC] && rdc_go && wb_ev && rl_hit != 4'd0) || (mrh && !dfl_act);
 `else
-    sh_n[S_RDC] = sh_q[S_RDB] || (sh_q[S_RDC] && rdc_go && wb_ev && rl_hit != 4'd0 && dfl_act);
-    sh_n[S_EA]  = (sh_q[S_RUN] && !m2_bad && !m2_dw && ev_go) || (sh_q[S_RDC] && rdc_go && wb_ev && rl_hit != 4'd0 && !dfl_act);
+    sh_n[S_RDC] = sh_q[S_RDB] || (sh_q[S_RDC] && rdc_go && wb_ev && rl_hit != 4'd0 && dfl_act) || (mrh && dfl_act);
+    sh_n[S_EA]  = (sh_q[S_RUN] && !m2_bad && !m2_dw && ev_go) || (sh_q[S_RDC] && rdc_go && wb_ev && rl_hit != 4'd0 && !dfl_act) || (mrh && !dfl_act);
 `endif
     sh_n[S_TA]  = sh_q[S_RDC] && !rl_ist && !pvok;
     sh_n[S_TB]  = sh_q[S_TA];
     sh_n[S_TC]  = sh_q[S_TB];
-    sh_n[S_FB]  = (sh_q[S_RDC] && rdc_go && !wb_ev && !fixc && !ucg) || (sh_q[S_FB] && (dfl_act || (vdz && !cbf)));
+    sh_n[S_FB]  = (sh_q[S_RDC] && rdc_go && !ma_on && !wb_ev && !fixc && !ucg) || (sh_q[S_FB] && (dfl_act || (vdz && !cbf)));
     sh_n[S_CO]  = (sh_q[S_FB] && !dfl_act && vdz && cbf) || (sh_q[S_CO] && ck_q != 4'd8) || (sh_q[S_EC] && vt_q != INVT && !eic && cbf);
     sh_n[S_FS]  = (sh_q[S_FB] && !dfl_act && !vdz) || (sh_q[S_CO] && ck_q == 4'd8 && !ev_m) || (sh_q[S_FS] && wbk_act);
     sh_n[S_FW]  = (sh_q[S_FS] && !wbk_act) || (sh_q[S_FW] && !fwc);
-    sh_n[S_RN]  = (sh_q[S_FW] && fwc) || (sh_q[S_EC] && vt_q == INVT) || sh_q[S_EW];
+    sh_n[S_RN]  = (sh_q[S_FW] && fwc) || (sh_q[S_EC] && vt_q == INVT && !ma_on) || (sh_q[S_EW] && !ma_on);
     sh_n[S_EB]  = sh_q[S_EA];
     sh_n[S_SN]  = sh_q[S_EB] && sn_ev;
     sh_n[S_EC]  = (sh_q[S_EB] && !sn_ev) || sh_q[S_SN] || (sh_q[S_EC] && vt_q != INVT && !eic && !cbf);
@@ -3997,7 +4036,7 @@ module ipipe
                         fb_sel[b] <= mh[0] ? 2'd1 : mh[1] ? 2'd2 : mh[2] ? 2'd3 : 2'd0;
                       end end
         sh_q[S_FM2]:  st_q <= wb_brv ? S_BRV : S_RUN;
-        sh_q[S_WAIT]: if (wcnt_q == 0 && !wb_wait) begin st_q <= S_RDA; rp_q <= 2'd1; rp_on_q <= 1'b1; rpl_ea_q <= wb_ea; end
+        sh_q[S_WAIT]: if (wcnt_q == 0 && !wb_wait) begin st_q <= S_RDA; rp_q <= 2'd1; rp_on_q <= 1'b1; rpl_ea_q <= ma_on ? ma_ea : wb_ea; end
                 else if (wcnt_q != 0) wcnt_q <= wcnt_q - 4'd1;
         sh_q[S_RDA]:  begin st_q <= S_RDB; rp_q <= 2'd2; rpl_ea_q <= m1_ea; co_set <= wb_ea[11:5]; co_way <= dvic_q; end
         sh_q[S_RDB]:  begin st_q <= S_RDC; rp_q <= 2'd0; rp_on_q <= 1'b0; rl_h4 <= m1_h4; rl_ha <= m1_ha; rl_hb <= m1_hb; rl_pv <= lk_pv; rl_wok <= lk_wok; rl_ist <= inj_m || lk_nf;
@@ -4019,6 +4058,15 @@ module ipipe
                   if (rl_ist) st_q <= S_WAIT;
                   else if (!(rl_pv && (!wb.st || rl_wok))) st_q <= S_TA;
                   else if (r_alg) st_q <= S_FIX;
+                  else if (ma_on) begin
+                    if (ma_ph == 2'd0) ma_pa0 <= lpa_q; else if (ma_ph == 2'd1) ma_pa1 <= lpa_q;
+                    if (ma_ph == 2'd2) begin st_q <= S_UC; uc_rq <= 1'b0; uc_k <= 1'b0; end
+                    else if (rl_hit != 4'd0 && dfl_act) st_q <= S_RDC;
+                    else if (rl_hit != 4'd0) begin st_q <= S_EA;
+                      ev_m <= 1'b1; ev_k <= 2'd0; rp_q <= 2'd1; rp_on_q <= 1'b1; rpl_ea_q <= {20'd0, ma_ea[11:5], 5'd0};
+                      co_set <= ma_ea[11:5]; co_way <= {rl_hit[3] | rl_hit[2], rl_hit[3] | rl_hit[1]}; end
+                    else begin st_q <= S_WAIT; wcnt_q <= 4'd0; ma_ph <= (ma_ph == 2'd0 && ma_2) ? 2'd1 : 2'd2; end
+                  end
                   else if (BUS && !wb_ev && !wb_tch && !wb_dz && (rl_unc || (h_dlock && rl_hit == 4'd0))) begin st_q <= S_UC; uc_rq <= 1'b0; end
                   else if (wb_ev) begin
                     // (the line is thrown out only with the fill unit free, as a bench request is: a line still being filled,
@@ -4049,9 +4097,14 @@ module ipipe
         // also writes the line it hit as it leaves WB (not dirty)
         sh_q[S_UC]:   begin
                   if (!uc_rq && !dfl_act && !wbk_act && cb_v == 2'b00) begin
-                    uc_rq <= 1'b1; dm_req <= 1'b1; dm_cmd <= wb.ld ? MC_RD : MC_WR; dm_addr <= {lpa_q, wb_ea[11:2], 2'b00};
-                    dm_be <= wb.ld ? (wb.sz == 2'd2 ? 4'hF : wb.sz == 2'd1 ? (wb_ea[1] ? 4'b0011 : 4'b1100) : (4'b1000 >> wb_ea[1:0])) : wb_lane;
+                    uc_rq <= 1'b1; dm_req <= 1'b1; dm_cmd <= wb.ld ? MC_RD : MC_WR;
+                    if (ma_on) begin dm_addr <= uc_k ? {ma_pa1, ma_ea4[11:2], 2'b00} : {ma_pa0, wb_ea[11:2], 2'b00}; dm_be <= uc_k ? ma_l1 : ma_l0; end
+                    else begin
+                      dm_addr <= {lpa_q, wb_ea[11:2], 2'b00};
+                      dm_be <= wb.ld ? (wb.sz == 2'd2 ? 4'hF : wb.sz == 2'd1 ? (wb_ea[1] ? 4'b0011 : 4'b1100) : (4'b1000 >> wb_ea[1:0])) : wb_lane;
+                    end
                   end
+                  if (uc_wd_done && !uc_end) begin uc_k <= 1'b1; uc_rq <= 1'b0; ma_w0 <= m_rdata; end      // the split's first word done
                   if (uc_end) st_q <= wb_brv ? S_BRV : S_RUN;
                 end
         sh_q[S_TA]:   st_q <= S_TB;
@@ -4059,7 +4112,7 @@ module ipipe
         sh_q[S_TC]:   if (t_fq) st_q <= S_FIX;      // (v50) the fault, or a touch's no-op (v55: from S_TB's registers)
                 else begin
                   st_q <= S_WAIT; wcnt_q <= 4'd0;
-                  du_v[du_rr] <= 1'b1; du_pg[du_rr] <= wb_ea[31:12]; du_pa[du_rr] <= t_paq; du_w[du_rr] <= t_wokq; du_rr <= du_rr + 2'd1; du_t[du_rr] <= msr_pr;
+                  du_v[du_rr] <= 1'b1; du_pg[du_rr] <= wt_ea[31:12]; du_pa[du_rr] <= t_paq; du_w[du_rr] <= t_wokq; du_rr <= du_rr + 2'd1; du_t[du_rr] <= msr_pr;
                   du_wi[du_rr] <= t_atq[1]; du_wg[du_rr] <= t_atq[0]; du_i[du_rr] <= t_iwq[1]; du_wt[du_rr] <= t_iwq[0];
                 end
         // the miss: the fill unit free; then the victim's copy if it is dirty and a buffer is free
@@ -4105,7 +4158,8 @@ module ipipe
         // (cpu-func) the snoop's push out whole before its acknowledge, the hold down meanwhile: no access of this CPU may
         // come between the push and the other master's access, which m3_bus grants at the acknowledge
         sh_q[S_SW]:   if (cb_v == 2'b00 && !wbk_act) begin st_q <= S_EW; sn_ack <= 1'b1; sn_st <= 3'd4; end
-        sh_q[S_EC]:   if (vt_q == INVT) begin st_q <= S_RN; rp_q <= 2'd2; rp_on_q <= 1'b1; rpl_ea_q <= m1_ea; if (!BUS || sn_ev) evp_q <= 1'b0; if (sn_ev) begin sn_ack <= 1'b1; sn_st <= 3'd4; end end
+        sh_q[S_EC]:   if (vt_q == INVT && ma_on) begin st_q <= S_WAIT; rp_q <= 2'd0; rp_on_q <= 1'b0; wcnt_q <= 4'd0; ma_ph <= (ma_ph == 2'd0 && ma_2) ? 2'd1 : 2'd2; end
+                else if (vt_q == INVT) begin st_q <= S_RN; rp_q <= 2'd2; rp_on_q <= 1'b1; rpl_ea_q <= m1_ea; if (!BUS || sn_ev) evp_q <= 1'b0; if (sn_ev) begin sn_ack <= 1'b1; sn_st <= 3'd4; end end
 `ifdef CBI_BREAK
                 else if (!dty_q) st_q <= S_EI;                                  // (planted: dcbi copies its line out, as dcbf)
 `else
@@ -4113,7 +4167,8 @@ module ipipe
 `endif
                 else if (cb_v != 2'b11 && !wbk_act) begin st_q <= S_CO; ck_q <= 4'd0; cob_q <= cb_v[0]; rp_q <= 2'd1; rp_on_q <= 1'b1; rpl_ea_q <= {20'd0, co_set, 5'd0}; end
         // (the tag is written an edge after S_EI; M1's lookup is read again an edge after that)
-        sh_q[S_EW]:   begin st_q <= S_RN; rp_q <= 2'd2; rp_on_q <= 1'b1; rpl_ea_q <= m1_ea; end
+        sh_q[S_EW]:   if (ma_on) begin st_q <= S_WAIT; wcnt_q <= 4'd0; ma_ph <= (ma_ph == 2'd0 && ma_2) ? 2'd1 : 2'd2; end
+                else begin st_q <= S_RN; rp_q <= 2'd2; rp_on_q <= 1'b1; rpl_ea_q <= m1_ea; end
         sh_q[S_EI]:   begin st_q <= sn_ev ? S_SW : S_EW; if (!BUS || sn_ev) evp_q <= 1'b0;
                       dtw_we <= ev_k != 2'd1; dtw_way <= co_way; dtw_set <= co_set; dtw_d <= INVT;      // (v50) dcbst: the line stays, clean
                       ddw_we <= 1'b1; ddw_way <= co_way; ddw_set <= co_set; ddw_d <= 1'b0; end
@@ -4250,6 +4305,7 @@ module ipipe
     // (cpu-func, group F) into S_UC: a single access hits nothing; a write-through store keeps the way it hit (its line is
     // written as it leaves WB, not marked dirty: uc_wt)
     if (uc_go) wb_hit <= rl_ic ? 4'd0 : rl_hit;
+    if (BUS && sh_q[S_RDC] && ma_on && ma_ph == 2'd2) wb_hit <= 4'd0;      // (the split writes no line: both were thrown out)
     if (rst) uc_wt <= 1'b0; else if (uc_go) uc_wt <= wb.st; else if (st_go) uc_wt <= 1'b0;
     // (v52) wb_res: its WB-side writers are chosen first into wb_sl (below); M2's value or wb_sl goes in last
     if (rst || (sh_q[S_FS] && !wbk_act) || sh_q[S_EI]) sl_v <= '0;
@@ -4370,7 +4426,11 @@ module ipipe
         // EX -> M1: the speculative special registers
         m1_v <= ex_live; m1 <= ex;
         // (cpu-func, group D) tw / twi: TO's five conditions on EX's compare copies (LT, GT signed; EQ; LT, GT unsigned)
+`ifdef TWU_BREAK
+        m1_trap <= ex.tr && ((ex.bo[4] && c_lt) || (ex.bo[3] && c_gt) || (ex.bo[2] && c_eq));      // (planted: tw's unsigned conditions left out)
+`else
         m1_trap <= ex.tr && ((ex.bo[4] && c_lt) || (ex.bo[3] && c_gt) || (ex.bo[2] && c_eq) || (ex.bo[1] && op_xc < op_yc) || (ex.bo[0] && op_yc < op_xc));
+`endif
 `ifndef STF_BREAK
         m1.st <= ex.st && ex_sok;                  // (v50) a stwcx. without the reservation: no lookup, no store
 `endif
@@ -4461,7 +4521,7 @@ module ipipe
         m2_alg <= m1_alg; m2_chk <= (lk_v && !m1_alg && !(m1_tch && lk_pv && lk_wg) && !(BUS && m1_tch && (h_noopti || !h_dce))) || m1_ic;
 `endif
         m2_ld <= lk_ld; m2_ldp <= lk_ld && !m1_cb;
-        m2_ist <= inj_m || lk_nf || m1_cbs || m1_ic || m1_unc; m2_stl <= stl && lk_ld && !m1_cb; m2_exc <= inj_e && !m1_ic; 
+        m2_ist <= inj_m || lk_nf || m1_cbs || m1_ic || m1_unc || m1_ma; m2_ma <= m1_ma; m2_stl <= stl && lk_ld && !m1_cb; m2_exc <= inj_e && !m1_ic; 
 `ifdef B1Z_BREAK
         m2_lb1 <= lk_ld;      // (planted: a byte load's byte 1 not zeroed)
         m2_wm <= {{24{lk_ld}}, {8{lk_ld}}};
@@ -4485,7 +4545,12 @@ module ipipe
 `else
         bw_q <= (m2.spw && m2.sprn[4]) ? 16'd1 << m2.sprn[3:0] : 16'd0;
 `endif
-        wb_we <= m2.we && !m2_fault; wb_rd <= m2.rd; wb_ea <= m2_ea;      // (v52) wb_res above
+        wb_we <= m2.we && !m2_fault; wb_rd <= m2.rd; wb_ea <= m2_ea; wb_ma <= m2_ma && !m2_fault;
+`ifdef MA2_BREAK
+        ma_ph <= 2'd0; ma_2 <= 1'b0;                                                       // (planted: the split's second word never taken)
+`else
+        ma_ph <= 2'd0; ma_2 <= (m2.sz == 2'd2 && m2_ea[1:0] != 2'd0) || (m2.sz == 2'd1 && m2_ea[1:0] == 2'd3);
+`endif      // (v52) wb_res above
         wb_st <= m2.st && !m2_fault && m2_v && !exc_q && u_cb(m2) == 2'd0; wb_exc <= m2_fault; wb_cause <= m2_cause;      // (v50) dcbz / dcbi write no data
 `ifdef BRF_BREAK
         wb_hit <= hit; wb_sd <= m2_fx ? sdal(wb_res, m2.sz, 1'b0) : m2_sd;      // (planted: the retaken data of stwbrx / sthbrx not reversed)
@@ -4753,13 +4818,22 @@ module ipipe
     if (cw_bat) batm[cw_bn] <= cw_y;
     if (cw_sr) rsr[cw_srn] <= cw_y;
   end
-  assign dm_wdata = (BUS && sh_q[S_UC] && uc_rq) ? wb_sd : cbm[{wbk_b, wbk_k[2:0]}];      // (S_UC waits for a write-back to end before its own request)      // (cpu-func) the cast-out's next beat (the MLAB read as it stands)
+  assign dm_wdata = (BUS && sh_q[S_UC] && uc_rq) ? (ma_on ? (uc_k ? ma_sd[31:0] : ma_sd[63:32]) : wb_sd) : cbm[{wbk_b, wbk_k[2:0]}];      // (S_UC waits for a write-back to end before its own request)      // (cpu-func) the cast-out's next beat (the MLAB read as it stands)
 `ifdef SNDBG
   always_ff @(posedge clk) if (!rst && (sn_st != 0 || sn_req)) begin
     if (sh_q[S_EB] && sn_ev) $display("SN %0t EB set %0d tags %05X %05X %05X %05X page %05X", $time, co_set, tq_w[0], tq_w[1], tq_w[2], tq_w[3], sn_addr[31:12]);
     if (sh_q[S_EC] && sn_ev) $display("SN %0t EC vt %05X way %0d dty %b evk %0d", $time, vt_q, co_way, dty_q, ev_k);
     if (sn_ack) $display("SN %0t ACK", $time);
   end
+`endif
+`ifdef VERILATOR
+  // (cpu-func) integer accesses not aligned to their size (group F's misaligned split, not built): counted, the first few shown
+  int ma_n = 0;
+  always_ff @(posedge clk) if (!rst && run_d && m1_v && (m1.ld || m1.st) && !m1.fp && u_cb(m1) == 2'd0 &&
+                               !m1.crk[1] && !m1.srn[1] && ((m1.sz == 2'd2 && m1_ea[1:0] != 2'd0) || (m1.sz == 2'd1 && m1_ea[0]))) begin
+    ma_n <= ma_n + 1; if (ma_n < 8) $display("MISALIGNED %0s pc %08X ea %08X size %0d", m1.ld ? "load" : "store", {m1.pc, 2'b00}, m1_ea, m1.sz);
+  end
+  final $display("COVMA integer accesses not aligned %0d", ma_n);
 `endif
 `ifdef DWDBG
   int dw_c = 0;
@@ -4794,7 +4868,7 @@ module ipipe
     assign fw_en = 1'b0; assign fw_idx = 5'd0; assign fw_val = 64'd0; assign fpscr = 32'd0; assign fp_idle = 1'b1;
   end endgenerate
   assign rt_cause = wb_cause;
-  assign rt_more = wb.more; assign c_msr = msr_q; assign c_srr0 = srr0_q; assign c_srr1 = srr1_q; assign dec_val = dec_q;
+  assign rt_more = wb.more; assign rt_rfi = wb.rfi; assign c_msr = msr_q; assign c_srr0 = srr0_q; assign c_srr1 = srr1_q; assign dec_val = dec_q;
   always_ff @(posedge clk) dec_wr <= !rst && run_e && wb_v && !wb_exc && wb.spw && wb.sprn == 6'd34;
   assign c_xer = {c_so, c_ov, c_ca, 22'd0, c_cnt};
   assign rt_v = wb_v && run_e; assign rt_exc = wb_exc; assign rt_we = wb_we; assign rt_pc = wb.pc; assign rt_rd = wb_rd; assign rt_val = wb_res;
