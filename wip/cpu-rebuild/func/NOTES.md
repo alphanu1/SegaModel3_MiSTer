@@ -8,7 +8,7 @@ nothing committed.
 
 ## Handover (kept current)
 
-**2026-12-03, night handover (sections 23-26; read this first).**
+**2026-12-03, night handover (sections 23-27; read this first).**
 - **Goal now: timing closure** (the author): the complete CPU in the full chip at 135 MHz, nothing relaxed, setup >= 0 at
   both slow corners and hold >= +0.05 on at least one of seeds 1-3. Loop: the worst CPU family of the last fit -> a
   zero-cycle form -> the proof -> seeds 1-3 -> a NOTES entry. Stop only for: a form that needs a cycle (beyond the
@@ -18,9 +18,12 @@ nothing committed.
   (rtl/frz/*_c3.sv; section 25). Proved (1,292 of 1,300 to the end; 8 tlbx are today's assertion). Replays at 200
   +13.1 % / +10.7 % against today's (b1 +13.7 / +11.9). Chip rc3_s1..3: CPU -4.572 / -3.957 / -4.842 (s100), -4.492 /
   -3.889 / -4.973 (-40); chip 41,020-41,081 ALM (over the line by 310-371); hold +0.099 or better.
-- **c4** (section 26: the small unit split, the selects with the issue last, the slot's busy as a register): equal to c3
-  in cycles on 12 programs; its proof round (logs/proof_c4.txt) and fits rc4_s1..3 (cpu-func-brd/fits) were running at
-  this handover. Next: read rc4's families (cpu-ref/tools/row.py, tools/grp.py), write section 27, go on with the loop.
+- **c4** (sections 26-27: the small unit split, the selects with the issue last, the slot's busy as a register): zero
+  cycles against c3 (replays to the cycle); proved but for the sys mix (running at this handover: logs/big_c4.txt).
+  rc4_s1..3: CPU -4.101 / -3.734 / -4.096 (s100), -4.258 / -4.081 / -4.042 (-40); hold +0.056 or better; chip 40,939-
+  41,028 (over the line by 229-318). Next in the loop (section 27, on paper): sw_a's candidate compares with h_ld last;
+  o_wr out of RR's choice select; the store word's conversion to EX; then TLBX's families (du_age, lk_bat) and the long
+  route ex.inv_x -> lk_ea. The area ledger is section 27's last table.
 - **Reference row** (section 24, bar off, same tree): today's CPU -3.73 to -4.38 (11.13-11.79 ns); b1 -4.74 to -5.49
   (12.14-12.90 ns); b1 alone (a record) -5.003 / -5.560, 13,362 ALM alone.
 - **Area is the open stop condition**: c3's chip is over 40,710 by 310-371 and no zero-cycle offset is in hand (pend_c
@@ -1603,7 +1606,7 @@ so gen.py's asv, fsw, bwp and slot blocks are all in).
   its FPR's write) 16 (fpchk) and 16 (all), CFS (a forward select made for the wrong candidate) 16 and 16, SLW (any
   result to come taken as frS's) 14 (all), SLB (a second slotted store let in) 16 (all), SLC (stfs's word not converted
   at the capture) 15 (all), MC3C (the multiply's class left at 2) 14 (int); carried onto c3: FBY 16, APD 16, BWW 16,
-  ASV 16, FCR 16, FST 16, AQS 16 (fpchk), FSW 16 (all), BWP (all) still running when this was written (each program runs to the 300 s limit: a hang; logs/plant.txt). SLW's first form (a result in the store's own
+  ASV 16, FCR 16, FST 16, AQS 16 (fpchk), FSW 16 (all), BWP 16 (all; each program runs to the 300 s limit: the reader of the lost write never issues). SLW's first form (a result in the store's own
   cycle taken as one to come) was 0 of 16, and is unobservable by construction: a result in the store's own cycle is
   forwarded, so the store is not pending and the slot is not asked; replaced.
 - **Replays** (runs/c3, runs/c3_135; logs/acct_c3_*): busy at 200 MHz Daytona 2 0.7748 against today's 0.6850 (+13.1 %;
@@ -1682,3 +1685,44 @@ diagnostic. Each step: the worst family of the last fit, a zero-cycle form, the 
   cycles around a flush.
 - Proof round: tools/proof.sh c4 rtl/frz/ipipe_c4.sv 17001 rtl/frz/cf_fpx_c4.sv (logs/proof_c4.txt), running when this
   was written. Fits rc4_s1..3 (src cpu-ref/src/c4) launched behind it.
+
+## 27. c4 in the chip, and the area ledger (2026-12-03, night)
+
+**Proof of c4** (logs/proof_c4.txt): differential all, int, fpchk, pg, tlb 200 of 200, tlbs 100 of 100, tlbx 92 of 100
+(the same eight seeds as c3, today's assertion), sys running when this was written (logs/big_c4.txt); tb75 as c3 (BUS = 0
+sets at v89c's cycle counts, memory-port 51 / 16 / 16, ev / iev / ist 16); **replays to the cycle c3's** (2,693,676 /
+1,938,186 busy cycles a frame at 200; 4 of 4 and 3 of 3 Real3D frames on Daytona 2). c4 is zero-cycle against c3.
+
+**The chip** (rc4_s1..3, measured):
+
+| fit | chip ALM | gap to 40,710 | LABs | CPU ALM | CPU setup s100 / s-40 / f100 / f-40 | against c3 (s100 / s-40) | failing s100 / s-40 | CPU hold, four corners |
+|---|---:|---:|---:|---:|---|---|---|---|
+| rc4_s1 | 41,028 | +318 | 4,191 | 12,952 | -4.101 / -4.258 / +1.485 / +2.277 | +0.47 / +0.23 | 3,954 / 3,411 | +0.249 / +0.171 / +0.137 / +0.082 |
+| rc4_s2 | 40,939 | +229 | 4,186 | 12,957 | -3.734 / -4.081 / +1.362 / +2.327 | +0.22 / -0.19 | 3,945 / 3,408 | +0.244 / +0.113 / +0.140 / +0.079 |
+| rc4_s3 | 41,021 | +311 | 4,185 | 12,973 | -4.096 / -4.042 / +0.760 / +1.827 | +0.75 / +0.93 | 4,300 / 3,731 | +0.253 / +0.096 / +0.133 / +0.056 |
+
+- Better than c3 on five readings of six, worse on one (s2 at -40 by 0.19). Against today's (refT): +0.28 / -0.01 /
+  -0.15 at slow 100 (seed 1 now ahead of today's seed 1), +0.08 / -0.44 / -0.37 at -40. Not closed: 3.7-4.3 ns short.
+- What leads now (tools/grp.py):
+  - s1: h.ld -> sw_a (10 levels, -4.10): the slot's "frS comes in the next three cycles" still takes the candidate
+    through h_ld before its compares (c4 moved the other selects, not this one; the same form fixes it).
+  - s2: ma_ph -> du_age (12 levels, -3.73), rpl_ea_q -> lk_bat (-3.51): TLBX's families (section 14).
+  - s3: ex.inv_x -> lk_ea (2 levels, -4.10, 8 endpoints: a long route into the lookup's address register), the units'
+    out_flags.wr -> mv_q (7 levels, -3.63, 71 endpoints: the forward's o_wr in the select of RR's choice into the small
+    unit's value register) and -> s_l3 (-3.46).
+  - On every seed: fw_a -> sd_q (the store word made in RR, 10 levels, -3.25 / -3.45), fw_a -> mv_q (-3.00 / -3.38),
+    h.ld -> oc (the operand registers' load, 7 levels, -2.99), the tag RAM -> vt_q (-3.15 / -3.41).
+- Next forms, on paper (none built): sw_a's compares made for both candidates with h_ld last (as c4's other selects);
+  o_wr out of the operand choice's select (the result's write enable as a register beside the output register: wr is
+  made in the units' last stage, so a bit of the output register, three-clock for the double unit); the store word's
+  conversion (stfs) moved to EX from a registered RR choice, as c4 did for the small unit; then TLBX's families.
+
+**Area ledger** (chip ALM, the gap to 40,710; measured unless marked):
+
+| step | chip ALM (s1 / s2 / s3) | gap to 40,710 | the step |
+|---|---|---|---|
+| b1, the bar on (cB1) | 40,517 / 40,675 / 40,553 | -193 / -35 / -157 | |
+| b1, the bar off (refB) | 39,529 / 40,490 / 40,564 | -1,181 / -220 / -146 | the bar off |
+| c3 | 41,020 / 41,024 / 41,081 | +310 / +314 / +371 | +410 to +530 against b1 (s2 / s3: +534 / +517): E1-E7, the slot, the multiply's cycle |
+| c4 | 41,028 / 40,939 / 41,021 | +318 / +229 / +311 | -85 to +8 against c3 |
+| the rule: about 1,200 free at the end | 39,510 | | about 1,430-1,520 still to come out after closure |
