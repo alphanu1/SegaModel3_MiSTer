@@ -1751,7 +1751,14 @@ module cf_fpu_fma
   assign out_sv = out_flags_sv;
   // (c5) the next result's write enable, from registers: the fast port's flags (its units' output registers) or the
   // double unit's side data (r6_q.sd, which stands for the op's three clocks to out_*)
-  assign out_wr_nx = x_valid ? x_flags.wr : wr8;
+  // (c6) without the conversion's invalid (cvt_inv: r7_q.cvt_big is the round's, three clocks deep): with the core's C1 the
+  // double unit takes no fctiw / fctiwz, so cvt8 is 0; c5 took wr8 whole and put that chain into a one-clock path (rc5:
+  // n2q -> fwo_*, 10-11 levels, about +65 ALM in the unit)
+  wire        wr8_nx = ~(sd8.invalid & sd8.ve) & ~(sd8.zdiv & sd8.ze);
+  assign out_wr_nx = x_valid ? x_flags.wr : wr8_nx;
+`ifdef VERILATOR
+  always_ff @(posedge clk) if (!rst && r7_v && !x_valid && wr8_nx != wr8) $fatal(1, "cf_fpu_fma: the next result's write enable without cvt_inv differs (a conversion in the double unit)");
+`endif
 
   // synthesis translate_off
   // MC's rule, checked: no data register is loaded twice within three clocks (R8: by this unit's own results)

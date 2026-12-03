@@ -133,6 +133,10 @@ package ipk;
     // (c6) the single unit's route as the decode knows it (fpu_fast_route's op part): [4] always (frsqrte), [3] the op may go
     // when single, [2:0] the operands it tests (frA frB frC). RR's route is then these bits and the operands' single bits
     logic [4:0]  frt;
+    // (c7) the FP issue's decode of the uop (cf_fpx's k_* of it), made here so the head's hazard reads registers: the
+    // FPRs it reads (A or S, B, C), writes an FPR, an FPSCR reader / writer that waits for an empty queue, a compare, a
+    // unit op, the divider's, fctiw / fctiwz, frsp
+    logic [9:0]  fzd;
   } uop_t;
   // (v50) group C in srn's four bits, which only mtsr uses (as its segment number): no field added to the uop. On a load or
   // a store: [0] byte-reversed, [1] lwarx / stwcx. (stwcx. is a store with cmp: CR0 is written as a compare's field),
@@ -937,6 +941,35 @@ module ipipe
   // bo / bi mtfsf's FM, mcrfs's crfS). A double's access is two word steps (fdw; the second at EA + 4, p4); an update form
   // a step more (crk 1: rA = EA). Compares, mcrfs and the Rc = 1 moves and FPSCR instructions write their CR field in EX as
   // a compare does (cmp; crf 1 for Rc); an arithmetic op with Rc = 1 has frc (CR1 as it retires, after its result).
+  // (c7) cf_fpx's k_rd, k_fpr, k_fsy, the compare, k_unit, the divider and k_cvt's two parts, for an FP uop
+  function automatic logic [9:0] fzd_of(input uop_t u);
+    logic [2:0] r; logic [3:0] o; logic un, fpr, fsy, cmp;
+    o = u.fk[3:0];
+    if (u.ld) r = 3'b000;
+    else if (u.st) r = 3'b100;
+    else case (u.fk[5:4])
+      2'd0: case (fma_op_t'(o))
+              FMA_ADD, FMA_SUB: r = 3'b110;
+              FMA_MUL:          r = 3'b101;
+              FMA_MADD, FMA_MSUB, FMA_NMADD, FMA_NMSUB: r = 3'b111;
+              default:          r = 3'b010;
+            endcase
+      2'd1: r = o[1:0] == 2'(DIV_DIV) ? 3'b110 : 3'b010;
+      2'd2: case (misc_op_t'(o[2:0]))
+              MSC_FCMPU, MSC_FCMPO: r = 3'b110;
+              MSC_FSEL:             r = 3'b111;
+              MSC_MFFS:             r = 3'b000;
+              default:              r = 3'b010;
+            endcase
+      default: r = fs_op_t'(o[2:0]) == FS_MTFSF ? 3'b010 : 3'b000;
+    endcase
+    cmp = !u.ld && !u.st && u.fk[5:4] == 2'd2 && (o[2:0] == 3'(MSC_FCMPU) || o[2:0] == 3'(MSC_FCMPO));
+    fpr = !u.st && (u.ld || u.fk[5:4] != 2'd3) && !cmp;
+    fsy = !u.ld && !u.st && (u.fk[5:4] == 2'd3 || (u.fk[5:4] == 2'd2 && (o[2:0] == 3'(MSC_MFFS) || u.frc)));
+    un  = !u.ld && !u.st && !u.fk[5];
+    fzd_of = {r, fpr, fsy, cmp, un, un && u.fk[4], un && !u.fk[4] && (fma_op_t'(o) == FMA_CTIW || fma_op_t'(o) == FMA_CTIWZ),
+              un && !u.fk[4] && fma_op_t'(o) == FMA_RSP};
+  endfunction
   function automatic uop_t fpdec(input logic [31:0] w, input uop_t u0);
     uop_t u; logic [5:0] op; logic [9:0] xo; logic [4:0] x5; logic ok;
     u = u0; op = w[31:26]; xo = w[10:1]; x5 = w[5:1]; ok = 1'b1;
@@ -987,6 +1020,7 @@ module ipipe
         FMA_MADD, FMA_MSUB, FMA_NMADD, FMA_NMSUB: u.frt = 5'b01111;
         default:                                  u.frt = 5'b00000;
       endcase
+    u.fzd = fzd_of(u);
     if (!ok) begin u = u0; u.ill = 1'b1; end
     fpdec = u;
   endfunction

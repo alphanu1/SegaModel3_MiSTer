@@ -218,11 +218,6 @@ module cf_fpu_units
     .o_valid (sf_v), .o_tag (sf_tag), .o_res (sf_res), .o_flags (sf_flags)
   );
 
-  ppc_fpu_rsqe #(.TAGW(TAGW), .QA(RQA), .QC(RQC), .DLY(RDLY)) u_rsqe (
-    .clk (clk), .rst (rst),
-    .in_valid (f_valid & f_fast & is_rsq), .in_ctl (f_ctl), .in_b (f_b), .in_tag (f_tag),
-    .o_valid (rq_v), .o_tag (rq_tag), .o_res (rq_res), .o_flags (rq_flags)
-  );
 
   // the conversion port (CV): its results join the fast port's at the double unit's output register
   logic            cv_v;
@@ -296,6 +291,33 @@ module cf_fpu_units
       dr_dec <= pk_dec; dr_bn <= pk_bn;
     end
   end
+
+  // (c6) with C1 the estimate pipe starts a cycle later from the double unit's operand registers (dr_b, dr_ctl, dr_tag:
+  // loaded from the same port in the issue cycle whenever no double op is in its two cycles, which a fast op's issue
+  // implies) and has one delay register less at its end: the same latency, and RR's choice no longer runs into its first
+  // stage (rc5: by_b / fwo_b -> rr_b -> ra_q, 9-11 levels, -3.77 ns, the lead on seed 2)
+  logic rq_iv;
+  always_ff @(posedge clk) rq_iv <= !rst && f_valid && f_fast && is_rsq;
+  generate if (C1 && RDLY >= 1) begin : g_rqd
+    ppc_fpu_rsqe #(.TAGW(TAGW), .QA(RQA), .QC(RQC), .DLY(RDLY - 1)) u_rsqe (
+      .clk (clk), .rst (rst),
+`ifdef RQD_BREAK
+      .in_valid (rq_iv), .in_ctl (dr_ctl), .in_b (dr_a), .in_tag (dr_tag),      // (planted: frA's register taken)
+`else
+      .in_valid (rq_iv), .in_ctl (dr_ctl), .in_b (dr_b), .in_tag (dr_tag),
+`endif
+      .o_valid (rq_v), .o_tag (rq_tag), .o_res (rq_res), .o_flags (rq_flags)
+    );
+    // synthesis translate_off
+    always_ff @(posedge clk) if (!rst && f_valid && f_fast && is_rsq && dbl_b) $fatal(1, "cf_fpu_units c6: frsqrte issued with the double unit's operand registers held");
+    // synthesis translate_on
+  end else begin : g_rq
+    ppc_fpu_rsqe #(.TAGW(TAGW), .QA(RQA), .QC(RQC), .DLY(RDLY)) u_rsqe (
+      .clk (clk), .rst (rst),
+      .in_valid (f_valid & f_fast & is_rsq), .in_ctl (f_ctl), .in_b (f_b), .in_tag (f_tag),
+      .o_valid (rq_v), .o_tag (rq_tag), .o_res (rq_res), .o_flags (rq_flags)
+    );
+  end endgenerate
 
   // synthesis translate_off
   // (simulation) the counts of the zero the registers start from: cf_fpu_fma checks its exponent sums against the

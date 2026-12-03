@@ -1777,3 +1777,55 @@ candidates against the ages by age_e. Plants: FPW (the result's arrival not wait
 rc1_blk, 16 of 16 with it), FRT (frC's bit not tested), DAH (a hit does not age: the LRU changes only which entry a miss
 replaces, so it shows in cycles, not results; observed with qchk against c5's cycles). Quick check: 18 programs (fpchk,
 all, sys, int, tlb, pg, 17001-17003) SAME and equal to c4 to the cycle.
+
+### 28.2 c5 in the chip (rc5_s1..3, measured) and its proof
+
+| fit | chip ALM | gap to 40,710 | CPU ALM | CPU setup s100 / s-40 / f100 / f-40 | against c4 (s100 / s-40) | failing s100 / s-40 | CPU hold, four corners |
+|---|---:|---:|---:|---|---|---|---|
+| rc5_s1 | 41,175 | +465 | 13,115 | -3.442 / -3.623 / +1.423 / +2.363 | +0.66 / +0.64 | 4,064 / 3,379 | +0.370 / +0.191 / +0.179 / +0.110 |
+| rc5_s2 | 41,231 | +521 | 13,177 | -3.765 / -3.645 / +1.231 / +2.234 | -0.03 / +0.44 | 3,760 / 3,292 | +0.254 / +0.208 / +0.178 / +0.106 |
+| rc5_s3 | 41,217 | +507 | 13,141 | -3.614 / -3.733 / +1.522 / +2.584 | +0.48 / +0.31 | 3,670 / 3,116 | +0.255 / +0.144 / +0.147 / +0.103 |
+
+Worst of three: s100 -4.101 -> -3.765, s-40 -4.258 -> -3.733. rc5_s2's chip has a hold
+failure outside the CPU (-0.300 at slow 100; the CPU's own hold is +0.106 or better).
+- **Area: the CPU +163 / +219 / +168 against c4, over the step's 150.** By entity (tools/ent2.py, new): the double
+  unit +60 to +73, the rest of the units +17 to +51, cf_fpx's own +8 to +10, ipipe's own +34 to +100 (its RTL did not
+  change: the store word's shift now sits in front of m1_sd, and the issue's copies). The cause I can name: f_wr1 took
+  wr8 whole, and wr8 has the conversion's invalid (cvt_inv, from r7_q.cvt_big, the round's chain three clocks deep);
+  in a one-clock path to fwo_* Quartus rebuilt that chain (rc5_s2: n2q -> fwo_*, 10-11 levels, -3.38). With C1 the
+  double unit takes no fctiw, so the term is 0 there. Also ppc_fpu_ldst's PIPE copy of frS (64 registers) was not
+  merged with fa_q (c5map: +10 registers net where -54 was expected), and fsel's choice in EX adds a 64-bit 2:1.
+- Proof (logs/proof_c5.txt): differential 1,300 programs from 18001: all, int, fpchk, pg, tlb 200, tlbs and sys 100,
+  tlbx 93 of 100; the seven are today's core stopping on its own assertion (ppc_core.sv 4753), each identical up to
+  there (tools/dchk.sh, new). tb75 as c4 (BUS = 0 sets at v89c's cycle counts; 51 / 16 / 16; ev / iev / ist 16).
+  Latency loops as c4 (u4 9, u8 17, u4a 33, u8a 57, DTLB miss 36). Replays to the cycle c4's; Daytona 2 Real3D 4 of 4
+  and 3 of 3.
+- What leads (tools/grp.py): s1 fwo_b -> the estimate pipe's first stage (ra_q, -3.44) and wb_ea -> du_age (-3.40);
+  s2 by_b -> ra_q (-3.77), n2q -> fwo_* (-3.38); s3 wb_ea -> du_age (-3.61), then -2.7 to -2.8: rpl_ea_q -> lk_bat,
+  fwo_c -> s_l3 (the issue), o_p -> sw_a (11 levels), e_p / wb_ma -> wb_res.
+
+### 28.3 c6 as built (c5 + 28.1 + the area taken back + two more forms)
+- f_wr1 without cvt_inv (wr8_nx: the side data's invalid and zero divide alone); a check in the unit that it equals
+  wr8 on every double result (it fires if a conversion ever reaches the double unit).
+- stfs's split written out in cf_fpx with fa_q as the value: RR's case, shift and 873 bit (8 registers), EX's shift.
+- The estimate pipe from the double unit's operand registers (dr_b, dr_ctl, dr_tag), a cycle later, with one delay
+  register less at its end (RDLY 2 -> 1): same latency. dr_* load in every cycle no double op holds them, and a fast
+  op's issue implies that (a check). Takes RR's choice out of the pipe's first stage and drops its own 64-bit input.
+- The slot's compare by numbers: each unit op's FPR against the two candidates (8 x 2 compares from registers), then
+  read at the three numbers to come, so the numbers' adds and the compares run side by side (check against c5's form).
+- c6map: 11,545 registers (c5 11,743). Quick check: 18 programs equal to c4 to the cycle, every check silent.
+- Plants: FPW, FRT, STC (stfs's exponent bits one place off), SWM (the fourth cycle's result left out of the slot's
+  compare), RQD (the estimate pipe given frA's register), DAH (tlb / tlbs: 7 of 8 programs change in cycles, results
+  the same: the LRU only moves which entry a miss replaces).
+- c6's plants (logs/plant.txt, fpchk 19001 on): FPW 16, FRT 16, STC 16, RQD 16 of 16; SWM 0 of 16 in results and 16 of
+  16 in cycles (qchk against c4: leaving the fourth cycle out only loses a slot, the store then waits as before).
+
+### 28.4 c7a (built while c6 fitted): EX's FP registers load when EX is free
+fa_q, fb_q, fc_q (simulation), the small unit's test record and value (mt_q, mv_q), the FPSCR instruction's (fs_new_q,
+fs_cr1_q, fs_crf_q) and stfs's case (st_*) load at every edge where EX is free (empty, or its uop leaving: !ex_v ||
+ex_go, registers through one LUT), not on the issue. They take RR's values at the uop's issue edge and keep them while EX
+holds it, as before; at other free edges they take the head's values, which nothing reads (EX is empty after). An undo
+reloads them at the uop's issue again. So the issue (fz -> issue, the head's FP selects and the route) leaves about 200
+enables (rc4_s3: out_flags.wr -> ... -> fa_q 71, fb_q 63, mv_q 71). Zero area. Quick check 16 programs equal to c4 to
+the cycle, the EX checks (small unit, FPSCR instruction, store word against EX's one-part forms) silent. Plant EXE
+(loaded while EX holds its uop) 16 of 16 (fpchk 19001).

@@ -297,6 +297,17 @@ module cf_fpx
 
   // ------------------------------------------------------------ EX's operands and the units
   logic [63:0] fa_q, fb_q;      // (c1) EX's: the conversion port's and the divider's operands alone
+  // (c7) EX's FP registers (fa_q, fb_q, the small unit's test record and value, the FPSCR instruction's, stfs's case)
+  // load whenever EX is free at this edge (empty, or its uop leaving), not on the issue: they then hold RR's values at
+  // the uop's issue edge and keep them while EX holds it, as before, and the issue (fz -> issue, from the head's FP
+  // selects) leaves their enables (rc4 / rc5: out_flags.wr / fwo_* -> ... -> the issue -> fa_q, fb_q, mv_q, mt_q, about
+  // 200 endpoints)
+`ifdef EXE_BREAK
+  wire         en_x = 1'b1;      // (planted: loaded while EX holds its uop)
+`else
+  wire         en_x = !ex_v || ex_go;
+`endif
+  always_ff @(posedge clk) if (en_x) begin fa_q <= rr_a; fb_q <= rr_b; end
   logic        ex_sent;                  // EX's uop went to its unit from RR
   logic        ok_fast, ok_cvt, ok_cvt1, ok_dbl, d_busy, d_inj;
   logic        divblk, inj_d, f_last;    // f_* ops blocked by a divide; d_inj_req a cycle ago; an f_* op went in last cycle
@@ -306,9 +317,14 @@ module cf_fpx
   logic [2:0]  n_p, r_p, ex_nt;
   (* ramstyle = "MLAB, no_rw_check" *) logic [FLW+64:0] qm_c [8];      // the small unit's value, flags and single bit, an FPSCR instruction's new FPSCR
   wire  [FLW+64:0] cr_w = qm_c[r_p];
-  wire           h_unit = k_unit(h);
-  wire           h_cvt  = k_cvt(h, fpscr_q[5]);
-  wire           h_div  = h_unit && h.fk[4];
+  // (c7) the head's decode from the uop's own bits (h.fzd, made by the decode): registers, not k_* of h.fk
+`ifdef FZD_BREAK
+  wire           h_unit = h.fzd[3] && !h.fk[4];      // (planted: the divider's ops not taken as unit ops)
+`else
+  wire           h_unit = h.fzd[3];
+`endif
+  wire           h_cvt  = h.fzd[1] || (h.fzd[0] && !fpscr_q[5]);
+  wire           h_div  = h.fzd[2];
   wire           h_rrk  = h_unit && !h.fk[4] && !h_cvt && !h.cont;      // sent from RR: the single unit, the estimate pipe, the double unit
   // (c6) from the decode's route bits (h.frt) and the operands' single bits: one LUT an operand, one for the AND (c5:
   // fast_n of h.fk, two levels an operand)
@@ -413,8 +429,28 @@ module cf_fpx
   // stfs's conversion split where ppc_fpu_ldst's PIPE splits it: its case, shift and frS (= fa_q: Quartus merges the two)
   // into registers as the uop issues, the shift and the word's choice in EX from them (rc4: fw_a -> RR's choice -> the
   // conversion -> sd_q, 7-10 levels, -3.45 ns)
+  // (c6) written out here with fa_q as the value (c5 used ppc_fpu_ldst's PIPE form, whose own 64-bit copy of frS Quartus
+  // did not merge with fa_q): RR's exponent tests into three small registers, the shift and the case in EX
   logic [31:0] stfs_w;
-  ppc_fpu_ldst #(.PIPE(1'b1)) u_stfs (.clk, .lfs_word(32'd0), .lfs_dbl(), .stfs_dbl(rr_a), .stfs_en(iss), .stfs_word(stfs_w));
+  logic [1:0]  st_cs;
+  logic [4:0]  st_sh;
+  logic        st_873;
+  wire  [10:0] st_e = rr_a[62:52];
+  always_ff @(posedge clk) if (en_x) begin
+    st_cs  <= (st_e > 11'd896 || rr_a[62:0] == 63'd0) ? 2'd0 : (st_e >= 11'd874) ? 2'd1 : 2'd2;
+    st_sh  <= 5'(11'd897 - st_e);
+    st_873 <= st_e == 11'd873 && rr_a[51:0] != 52'd0;
+  end
+  wire  [52:0] st_dn = {1'b1, fa_q[51:0]} >> st_sh;
+  always_comb case (st_cs)
+`ifdef STC_BREAK
+    2'd0:    stfs_w = {fa_q[63:62], fa_q[57:28]};      // (planted: the exponent's bits taken one place off)
+`else
+    2'd0:    stfs_w = {fa_q[63:62], fa_q[58:29]};
+`endif
+    2'd1:    stfs_w = {fa_q[63], 8'd0, st_dn[51:29]};
+    default: stfs_w = {fa_q[63], 30'd0, st_873};
+  endcase
 `ifdef FST_BREAK
   wire [31:0] sd_x = ex.fsg ? stfs_w : (ex.fdw && ex.p4) ? fa_q[63:32] : fa_q[31:0];      // (planted: stfd's words swapped)
 `else
@@ -423,7 +459,7 @@ module cf_fpx
   // their registers: EX's view of them
   logic [3:0]  fs_cr1_q, fs_crf_q;
   logic [31:0] fs_new_q;
-  always_ff @(posedge clk) if (iss) begin
+  always_ff @(posedge clk) if (en_x) begin
     mt_q <= mt_n; mv_q <= mv_n;
     fs_new_q <= fs_new; fs_cr1_q <= fs_cr1; fs_crf_q <= fs_crf;
   end
@@ -445,25 +481,25 @@ module cf_fpx
   ppc_fpu_ldst #(.PIPE(1'b0)) u_lfs (.clk, .lfs_word(wb_w), .lfs_dbl(lfs_d), .stfs_dbl(64'd0), .stfs_en(1'b1), .stfs_word());
 
   // ------------------------------------------------------------ RR's hazard
-  wire [2:0] rdm = k_rd(h);
+  wire [2:0] rdm = h.fzd[9:7];
   wire h_wr  = h.fp && !h.st && !h.cont;
   // (CMPO) 0: a compare waits in RR until no unit op is outstanding, as today's core has it (fs_idle), so the FPSCR's
   // values change in program order. 1: it does not wait; its flags are applied as it retires and an older unit result
   // written later leaves FPCC alone (sup_on): the FPSCR is the same wherever an instruction can read it, but its
   // values in between come in another order than today's, which the differential bench's FPSCR list does not accept
   localparam bit CMPO = 1'b0;
-  wire h_cmp = h.fp && !h.ld && !h.st && h.fk[5:4] == 2'd2 && (h.fk[2:0] == 3'(MSC_FCMPU) || h.fk[2:0] == 3'(MSC_FCMPO));
+  wire h_cmp = h.fzd[4];
   wire f_none = u_none && n_p == r_p && !w_v && !ex_upend;      // nothing FP is outstanding
   always_comb begin
     fz = 1'b0;
     if (rca_on) fz = 1'b1;                                           // an Rc = 1 arithmetic op serializes everything
     else if (h.fp && !h.cont) begin
       if ((rdm[2] && pd_a && !(h.st && sl_ok1)) || (rdm[1] && pd_b) || (rdm[0] && pd_c)) fz = 1'b1;      // (c2) a store's frS may come to the slot
-      if (k_fpr(h) && pd_w) fz = 1'b1;
+      if (h.fzd[6] && pd_w) fz = 1'b1;
 `ifndef FSW_BREAK
       if (fsw_on) fz = 1'b1;      // (FSW_BREAK planted: FP ops issued behind an FPSCR writer)
 `endif
-      if (k_fsy(h) && !f_none) fz = 1'b1;
+      if (h.fzd[5] && !f_none) fz = 1'b1;
       if (!CMPO && h_cmp && !(u_none && !ex_upend)) fz = 1'b1;
       if (h_unit && !h_can) fz = 1'b1;
     end
@@ -646,7 +682,23 @@ module cf_fpx
 `elsif SWC_BREAK
   wire         sw_n = swc_f(ha_n, sv2, sv3, sv4, sr2, sr3, sr4);                             // (planted: the compare made for the head that stays, whatever loads)
 `else
-  wire         sw_n = h_ld ? swc_f(n_fa, sv2, sv3, sv4, sr2, sr3, sr4) : swc_f(ha_n, sv2, sv3, sv4, sr2, sr3, sr4);
+  // (c6) each number's FPR compared with the two candidates first (8 x 2 compares from registers), then read at the three
+  // numbers to come: the numbers' adds (o_n, dn2..dn4) and the compares side by side (rc5_s3: o_p -> dn* -> rdl[dn*] ->
+  // the compares -> sw_a, 11 levels)
+  logic [QN-1:0] smn, smh;
+  always_comb for (int j = 0; j < QN; j++) begin smn[j] = !u_k[j] && rdl[j] == n_fa; smh[j] = !u_k[j] && rdl[j] == ha_n; end
+`ifdef SWM_BREAK
+  wire         sw_n = h_ld ? (o_due[2] && smn[dn2]) || (o_due[3] && smn[dn3]) : (o_due[2] && smh[dn2]) || (o_due[3] && smh[dn3]);      // (planted: the fourth cycle's result left out)
+`else
+  wire         sw_n = h_ld ? (o_due[2] && smn[dn2]) || (o_due[3] && smn[dn3]) || (o_due[4] && smn[dn4])
+                           : (o_due[2] && smh[dn2]) || (o_due[3] && smh[dn3]) || (o_due[4] && smh[dn4]);
+`endif
+  // synthesis translate_off
+`ifndef SWM_BREAK
+  always_ff @(posedge clk) if (!rst && sw_n != (h_ld ? swc_f(n_fa, sv2, sv3, sv4, sr2, sr3, sr4) : swc_f(ha_n, sv2, sv3, sv4, sr2, sr3, sr4)))
+    $fatal(1, "cf_fpx c6: the slot's compare by numbers differs");
+`endif
+  // synthesis translate_on
 `endif
   always_ff @(posedge clk) sw_a <= sw_n;
   // (c4) a slotted store has not yet moved into WB: a register (c3 made it from the stages' valids, which put m2_v ->
@@ -732,7 +784,6 @@ module cf_fpx
       end
       // issue: EX's operand registers; a number for the WB side's writer; the pending bit
       if (iss) begin
-        fa_q <= rr_a; fb_q <= rr_b;
         ex_sent <= rr_go;
         if (h_wr) begin
           if (!h_unit) begin ex_nt <= n_p; n_p <= n_p + 1'b1; end
@@ -798,7 +849,7 @@ module cf_fpx
   end
   // (c1, simulation) every register made a cycle ahead against b1's form of it made in the cycle
   logic [63:0] fc_q;
-  always_ff @(posedge clk) if (iss) fc_q <= rr_c;
+  always_ff @(posedge clk) if (en_x) fc_q <= rr_c;
   function automatic logic pr_b1(input logic [4:0] r);
     pr_b1 = pend[r] && !(o_live && o_tag == r) && !(w_v && w_wf && w_rd == r);
   endfunction
@@ -834,6 +885,10 @@ module cf_fpx
       if (ex.fk[4] && {fs_new_q, fs_cr1_q, fs_crf_q} != {c_fs_new, c_fs_cr1, c_fs_crf}) $fatal(1, "cf_fpx c1: an FPSCR instruction made in RR differs from EX's");
     end
     if (ex_v && ex.fp && ex.st && !ex.frc && sd_x != c_sd) $fatal(1, "cf_fpx c5: the store word made in two parts differs from EX's in one");
+    // (c7) the decode's hazard bits against cf_fpx's own functions of the uop
+    if (h_v && h.fp && (h.fzd[9:7] != k_rd(h) || h.fzd[6] != k_fpr(h) || h.fzd[5] != k_fsy(h) || h.fzd[3] != k_unit(h) ||
+        h_cvt != k_cvt(h, fpscr_q[5]) || h.fzd[4] != (h.fp && !h.ld && !h.st && h.fk[5:4] == 2'd2 && (h.fk[2:0] == 3'(MSC_FCMPU) || h.fk[2:0] == 3'(MSC_FCMPO)))))
+      $fatal(1, "cf_fpx c7: the decode's hazard bits differ from k_* of the head");
     // (c6) the route from the decode's bits against fast_n of the op
     if (h_v && h.fp && !h.ld && !h.st && h.fk[5:4] == 2'd0 && rr_sgl != fast_n(fma_op_t'(h.fk[3:0]), h.fsg, rr_sa, rr_sb, rr_sc))
       $fatal(1, "cf_fpx c6: the route from the decode's bits differs from fast_n");
