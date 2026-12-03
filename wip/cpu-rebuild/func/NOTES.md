@@ -24,7 +24,11 @@ registers; "a load may use the page" made in M1), tested on 30 programs and the 
   bench's order around a snooped write, section 13); BUS = 0 on f22 all nine sets at v89c's cycle counts, f25's round
   in logs/full_f25.txt (was running when this was written: read its last lines); planted faults in logs/plant.txt
   (every one at 8 of 16 or more on some mix: DTF and SSM need the mix `tlbx`, UDM the form UDM0_BREAK).
-- Timing (section 14): the BUS = 1 form in the probe at 135 MHz (tools/pfit.sh, tree wt/pT with rtl/frz/ipipe_f22.sv,
+- Timing result (section 14, three seeds each, slow 100 C): old form -0.61 to -0.64; TLBX as first built -2.46 to -2.87;
+  f26w -1.35 to -1.92 and 430 ALM smaller than the old form. Six zero-cycle forms for what leads are listed there,
+  none built. f26w is the copy to carry on from once it has had the whole round (big.sh, fullbus.sh, full.sh, the
+  replays): it is not rtl/ipipe.sv yet.
+- Timing method (section 14): the BUS = 1 form in the probe at 135 MHz (tools/pfit.sh, tree wt/pT with rtl/frz/ipipe_f22.sv,
   macro PT_TLBX0 for the old form; wt/pT2 holds f26w). fits/pT1_s1..3 TLBX, pT0_s1..3 the old form, pT2_s1..3 f26w.
 - gen.py's mixes now: all, int, fpchk, sys, pg, tlb, tlbs, tlbx (section 12; seeds under 4000 / 5000 / 7000 / 9500 keep
   the older programs). A program of tlbx (seed 9606) stops **today's core** on its own assertion ("the shared merge
@@ -533,7 +537,8 @@ frame's first words, placed by speed, not a difference in what is written (at 13
 
 **Proof of f25.** Differential bench, seeds 8001 on (logs/big_f25.txt): all 200 of 200, int 200, fpchk 200, pg 200, tlb
 200, tlbs 100 of 100; sys: see the Handover. tb75 memory-port sets (logs/fullbus_f25.txt): 51 of 52, 16 of 16 (slow
-bus), 16 of 16 (evictions and snoops). **The one failure (seed 14, ROTF 0) is the bench's order, not the RTL's**: a
+bus), 16 of 16 (evictions and snoops). **The one failure (seed 14, ROTF 0) I read as the bench's order, not the RTL's (traced on f25; not reproduced on
+f20, whose timing does not land there, so this is an argument and not a measurement)**: a
 snooped write hits the very line a load has just read; the load is in WB with its word when the snoop starts, and
 retires after the acknowledge, where the model already has the snoop's words. In the system the other master's write
 comes after the acknowledge and the load came before it. v89c's flow is the same (the uop that leaves M2 as an
@@ -559,3 +564,65 @@ what each would take:
 | - | front end | -101 k (-4.3 %) | -17 k (-1.0 %) | the new front end is ahead of today's |
 
 The DTLB miss round trip (25 today's, 36 now) is items 1 (the fill's path), 3 (mfspr into its reader) and 5.
+
+## 14. The timing cost: the BUS = 1 pipeline in the probe at 135 MHz (2026-12-03)
+
+**Method.** The closure track's probe holds the pipeline in its bench form (BUS = 0), where none of this exists. So the
+probe here is the form the system builds: `wt/pT` (a copy of cpu-rebuild's wt/pZ89c, the 135 MHz tree) with
+rtl/cpu/cf_ipipe.sv = the pipeline and a cf_probe that sets BUS = 1, FP = 0 and feeds the memory ports from registers of
+the mixing register (the FP islands are not in it). `tools/pfit.sh TREE NAME SEED [MACROS]` (cpu-rebuild's prbm.sh and
+fit140.sh copied as tools/pfit.sh and tools/fit135.sh, fits under cpu-func/fits): the whole chip at 135 MHz, dual,
+release, the rest relaxed, cpu-rebuild's probe.tcl and fam.py read in place. PT_TLBX0 builds TLBX = 0 from the same file.
+**This is the first fit of the BUS = 1 form at all**: its own floor is part of the result.
+
+| fit | RTL | setup slow 100 / -40 C, seeds 1, 2, 3 (ns) | failing endpoints (slow 100) | hold | ALM (whole chip) |
+|---|---|---|---|---|---|
+| pT0 | f22 with TLBX = 0 (the page guess, f20's form) | -0.630 / -0.644, -0.639 / -0.773, -0.611 / -0.657 | 99, 63, 90 | +0.18, +0.28, +0.18 | 34,124, 34,106, about the same |
+| pT1 | f22, TLBX as first built | -2.754 / -3.080, -2.462 / -2.465, -2.866 / -3.342 | 1,304, 915, 912 | +0.31, +0.35, +0.34 | 34,202, 34,211, 34,210 |
+
+- The old form itself is 0.6 to 0.8 ns short at 135 in this probe (the bench form's best seeds were -0.24). Its worst
+  are the group D / F additions, not the lookup: wb.sprn -> isw_act / dtw_d (the HID0 sweep), run_e / wb_ea -> fb_sel
+  (the store log), the tag RAM -> vt_q / co_way, wb.srk -> pf_* (the prefill).
+- **TLBX as first built costs about 2 ns and about 90 ALM, +1 M10K.** Its families, all mine:
+  1. wb_ea / msr_q / du_pg -> du_age, du_pg, du_pa, du_* (-2.0 to -2.9, 5-8 levels, 250 endpoints): the entry written
+     as the hold falls, through M2's / WB's address mux, the "page has an entry already" compare and the outcome.
+  2. op_xc / op_xa / rpl_ea_q -> lk_pv (-2.1 to -2.8, 7-8 levels): the BAT compare, then its number, its PP, then
+     "a load may use the page".
+  3. op_xc / rpl_ea_q -> lk_bat, lk_bn (-1.5 to -2.3, 6 levels): the BAT compare (behind the address add's 32-bit
+     chain), the replay's choice, the OR and the priority.
+- **f26w** (rtl/frz/ipipe_f26w.sv, tree wt/pT2) takes out 1 and 2 with no cycle: the entry is written in S_FIX's cycle
+  from the outcome's registers and WB's address (the uop in M1 is checked against the victim at that same edge);
+  "a load may use the page" is made in M1 from the lookup's registers. Its fits are the table's next row (below).
+- Family 3 needs the compare's form changed. Two forms, neither built:
+  (a) exact for any BL: the EA's upper 15 bits as two sums made from registers, x + y and x + y + 1, each compared
+  under BL against the four BEPIs, the carry out of the low 17 bits choosing between them in the last LUT. The
+  long chain then ends in one LUT, and the compare is behind a 15-bit add only. About +50 ALM.
+  (b) for the legal BL values only (a run of ones from the low end, the only ones the manual defines): today's
+  carry-free bit tests for both carries into the lowest compared bit, and that carry from an 11-bit chain of its own
+  for each BAT in which the compared bits are made to propagate. No add in front of the compare at all.
+  (a) is the one to build first: it keeps today's behaviour for every BL.
+
+**f26w's fits** (pT2, the same method):
+
+| fit | RTL | setup slow 100 / -40 C, seeds 1, 2, 3 (ns) | failing endpoints (slow 100) | hold | ALM (whole chip) |
+|---|---|---|---|---|---|
+| pT2 | f26w (f25 + the entry written in S_FIX, "may use the page" in M1) | -1.347 / -1.551, -1.923 / -2.231, -1.491 / -1.702 | 655, 858, 978 | +0.33, +0.14, +0.35 | 33,683, 33,668, 33,684 |
+
+- Half of TLBX's cost is back: f26w is 0.7 to 1.5 ns behind the old form where the first build was 1.8 to 2.7 behind.
+  **It is 430 ALM smaller than the old form** (33,680 against 34,115): the walk's states and their registers, the
+  second operand's page compare and the guess's fix are gone.
+- What leads now, each with a zero-cycle form that is not built:
+  1. wb_ea / m2_ea -> du_pg, du_pa, du_*, du_age (-1.2 to -1.9, 5-9 levels, 100-plus endpoints): still the "page has
+     an entry already" compare (four 20-bit compares on the walk's address mux) in front of the write enable of
+     every field. Form: that compare made the cycle before into one register, and S_TC's write from WB's address.
+  2. lk_bat -> m2_oka (-1.29, 7 levels): the page's choice in M1 is now too deep in front of the tag compare for a
+     BAT (its number -> BRPN and BL by number -> the EA's bits under BL -> the compare). Form: the BAT's page base and
+     mask chosen as the lookup's registers load (two registers of 15 bits), so M1 has one level as for an entry.
+  3. op_xa -> lk_bat (-1.33) and the BAT compare: the form of (a) above.
+  4. m2_hwa -> ex_v (-1.35, 5 levels, 6.5 ns of routing): UDM's term. The hold's part of it is as before (issue and
+     not the hold); h_dm2 is one more input. Form: h_dm2 folded into the kept LUT with M2's qualifiers.
+  5. the tag RAM -> vt_q (-1.3; -0.64 in the old form): MFA's kept tag and the snoop's way share its input now.
+  6. the segment register's MLAB -> x_c0 (-1.38): the VSID compare behind the MLAB's read. Form: the read registered
+     at the lookup (the EA's top four bits are the adder's last; or read by both candidates and chosen late).
+- So, side by side at this point: **speed +11.5 points of the 25.5 / +8.6 of the 21.9 recovered; timing 0.7 to 1.5 ns
+  worse than the old form in this probe, with the six forms above not yet built; area 430 ALM better.**
