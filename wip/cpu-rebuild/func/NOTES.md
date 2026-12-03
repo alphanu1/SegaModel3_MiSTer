@@ -8,6 +8,28 @@ nothing committed.
 
 ## Handover (kept current)
 
+**2026-12-03, afternoon handover (sections 18-20; read this first).**
+- **The chip places with the FP issue's new form** (rtl/cf_fpx.sv = rtl/frz/cf_fpx_a1.sv: the queue's values in MLABs, the
+  pending test for three FPRs, the route from one bit an operand; rtl/ipipe.sv = f27). cA1_s1..3: chip 40,938 / 40,878 /
+  40,862 ALM, LABs 4,186 / 4,183 / 4,182 of 4,191, M10K 548; the CPU 12,947 / 12,936 / 12,876 (was 14,237). Today's
+  reference is now all1_s1 (the CPU 13,528, the chip 41,417; t7_s1 predates the conversion port). **Line: chip 40,710,
+  CPU 12,128: still 150-230 / 750-820 over.**
+- **Timing in that fit: the CPU -8.5 to -9.6 ns** (a jammed fit). The lead path is the queue head's value through RR's
+  bypass into the units' first stage in the issue cycle: a real one-cycle path (section 19, with the ten worst groups
+  and five forms on paper). **Next to build: section 19's form 1** (the head's value a cycle ahead in a register;
+  +130-170 ALM), then a chip fit.
+- a1 is proved (section 18) except one planted fault: ASV (a forward's single bit not taken) is not caught by the
+  bench, 0 of 48; a simulation check in the file covers it. To do: a directed block in gen.py, then ASV again.
+- f27's tb75 and latency loops passed in the same round.
+- Area left: section 20. The zero-cycle list is nearly empty (about -25 measured); the rest are decisions (the double
+  unit +470 over today's, the bar 165, the hold register about 150 with a cycle cost).
+- Decided and recorded: mtsrin then mfsrin of one segment register gives the new value (the manual's sequential model;
+  PEM 2.3.17's synchronisation is about translation context). Today's returning the old value is today's bug. Known
+  difference in the bench: sys seeds 10098 and 13064.
+- Tools: area/amap.sh (the CPU alone, map and fit), area/vq.py (the netlist priced by what each LUT feeds), area/g_*.txt,
+  area/pxrun.sh. tools/csum.py takes fit names (cA1_s1), not paths.
+
+
 **2026-12-03, midday handover (sections 15-17; read this first, then the decisions below).**
 - **The chip does not fit with the complete new CPU** (section 16): 42,841 ALM needed of 41,910, 4,314 LABs of 4,191,
   seeds 1-3 (cpu-func-brd/fits/cF26w_s1..3). The CPU is 14,237 ALM in the chip against today's 13,287: the non-FP
@@ -805,3 +827,208 @@ registers and one more input on the data RAMs' write enable. BUS = 0 builds v89c
   called clean either. Daytona 2's stream did not move in any run so far. The differential bench is the proof of
   function.** Section 13's reading of the 23 words ("the next frame's first words, placed by speed") was right about
   the cause and wrong about the content: the stream's words differ after that point.
+
+## 18. Area: the CPU priced by function, and the FP issue's first reduction (cf_fpx a1) (2026-12-03)
+
+**Method.** `area/amap.sh NAME [IPIPE] [FPX] [UNITS] [fit]`: cf_cpu (CF_FP) synthesised on its own with the chip's synthesis
+settings, the post-map netlist written out (quartus_cdb --vqm), and with `fit` a fit alone (every pin virtual) for the
+ALMs by entity. `area/vq.py CPU.vqm PREFIX [-g GROUPS]` prices the netlist: every register under its own name, every LUT
+under the registers, memories and ports its fan-out reaches (shared out equally), so a register bank carries its own
+input muxes. Groups: area/g_fpx.txt, area/g_ip.txt. The alone fit's ALM figures are larger than the chip's (the CPU alone
+15,018, in the chip 14,237) and are for comparing forms only; the chip's figure comes from cfit.sh. Today's core the
+same way: area/today (ppc_cpu, main's HEAD).
+
+**A correction to section 16's reference.** sys140/fits/t7_s1 (the CPU 13,287) was built before the conversion port went
+into main (c5d4783, 2026-11-26: "conversions on their own port, the double unit's front iterative"); its ppc_core has
+no CVL. Today's main in the chip is sys140/fits/all1_s1: **the CPU 13,528 ALM, the chip 41,417**, with ppc_fpu_fast 4,196
+= double 2,035 (the iterative front), single 1,151, conversion port 457, divide 291, rsqrte 232. So:
+- **The conversion unit (427) is not larger than today's**: today's has the same block at 457. Against t7 it looked new
+  because t7 ran conversions on the double unit.
+- **rsqrte, 338 against 214 (t7) / 232 (all1)**: the same module. About 55 ALM is the synthesis bar (the fit without the bar,
+  cF26wnb_s1, has it at 273: 232 ALUTs against 364 with the bar); the rest is one more delay stage (DLY = 2, the single
+  unit being seven stages: 348 registers against 273) and a deeper side memory (624 bits against 320).
+- **The block that is larger than today's is the double unit: 2,508 against 2,035.** The multi-clock form keeps the
+  pipelined front's adders and shifter; today's iterative front shares them over its three cycles (cpu-rebuild NOTES:
+  2,814 against 2,135 alone, "+680", a to-do there: "whether the front's two-clock groups can share adders as IT
+  does"). That is +470 in the chip, and the largest single item left on the FP side.
+
+**cf_fpx's own logic by function** (base: f27 with rtl/frz/cf_fpx_f27.sv = the file of section 16; at map 2,826 LUT cells
+and 1,247 registers; in the chip 2,377 ALM, 4,002 ALUTs, 1,256 registers):
+
+| function | LUT cells | registers | today's core |
+|---|---:|---:|---|
+| the result queue's values (q_res: three writers at three indexes, the head's 8:1 read) | 874 | 512 | none: a result is written to the FPR file as it comes (wb_fdat_q, ms_res_q, dq_a / dq_b: 256 registers, a few LUTs) |
+| the queue's flags (q_fl) | 83 | 184 | none |
+| the queue's control (taken, done, killed, committed, FPR numbers, pointers, tags) | 226 | 122 | pend 149 LUTs + 32 registers, part of hd_fz |
+| into the units: RR's three-way choice (FPR file, the head's write, a unit's result), the sender's choice (RR, EX's registers, the hold register), the route, each unit's first-stage logic that synthesis folded into those muxes: single 440, double 243, estimate 187, conversion 178, divider 43 | 1,091 | 0 | fa_q / fb_q / fc_q 200 LUTs, fx_a / b / c |
+| to the pipeline: fz (the pending test: 32 FPRs x 8 entries, then three 32:1 choices, about 450 LUTs with its compares), the store word, the CR field, the trace | 392 | 0 | hd_fz 241, hd_fn 87 |
+| EX's operand registers fa / fb / fc | 25 | 192 | fa_q, fb_q, fc_q 192 |
+| the hold register | 12 | 202 | none (EX waits) |
+| the FPSCR | 65 | 32 | fpscr_q 18 + 32 |
+| the divider's block, the schedule, the FPR file's write | 58 | 3 | |
+
+Today's FP issue sits inside ppc_core's own 5,648 ALM (8,729 LUT cells at map): by the same count about 700 LUTs and
+750 registers carry its operands, pending bits and FP hazard.
+
+**ipipe's own logic at the top level of its functions** (9,262 LUT cells, 6,374 registers at map; 6,302 ALM in the chip).
+Today's holds the same in ppc_core's own (8,729 LUT cells, with its FP issue), ppc_dcache (1,426) and ppc_icache (897):
+11,052 LUT cells against 9,262.
+
+| function (what the LUTs feed) | LUT cells | registers |
+|---|---:|---:|
+| EX to WB: the ALU, shifter, results and their muxes (wb_res 388, m1_spc 300, m2_res 276, m1_shp 110) | 1,526 | 510 |
+| D side: stores, the store log, fills, cast-outs, snoop, tags, LRU, the state machine | 1,177 | 807 |
+| fetch side: PC, I-cache, its translation, BTB, predecode, the fetch queue (pc_q 214) | 1,130 | 919 |
+| decode and the queue head's uop (d.imm 175) | 1,060 | 467 |
+| RR: the operand registers and their timing copies (op_x, xm, xa, xb, xc, op_y, ya, yb, yc, ym, op_s: 665 LUTs, 330 registers), forward selects, hazard | 1,055 | 412 |
+| D side's translation: micro-TLB, BATs, segment registers, DTLB, walk | 942 | 703 |
+| SPRs, CR, MSR, exceptions (sprg_q 128 registers, tb_q 64) | 614 | 733 |
+| D side: the four ways' words carried to WB and the load's alignment (wb_dq4 375 LUTs, 256 registers) | 549 | 371 |
+| the uop's fields down the pipe | 5 | 545 |
+| not sorted | 1,181 | 907 |
+
+**The first reduction, built: rtl/frz/cf_fpx_a1.sv** (three changes, no cycle moves: every signal is the same function of
+the same registers at the same clock).
+- **A1, the queue's values and flags in MLABs.** One memory a writer (a unit's result with its flags, 8 x 87; EX's
+  small-unit value or an FPSCR instruction's new FPSCR, 8 x 87; a load's high and low words, 8 x 32 each), because the
+  three can write in one cycle. Which memory holds an entry is known as the entry is taken (q_ld, the new q_sm), so
+  the head reads all three and chooses. The form is the FPR file's own (ppc_fpregfile: MLAB, read by a registered
+  number, written at the clock). Quartus built 72 + 86 + 32 + 32 = 222 MLAB cells (it dropped the flag bits that are
+  constants).
+- **A2, the pending test for the three FPRs RR reads** (eight 5-bit compares each) instead of for all 32 and then a
+  32:1 choice three times. The same function.
+- **A3, the route from one bit an operand.** "The value is a single" is made once where a value enters (the head's write:
+  the FPR file already keeps that bit beside each word and nothing read it; a unit's result) and carried with the
+  operand, so RR's route and the sender's route do not test 64-bit operands again behind the muxes.
+- Planted: AQS_BREAK (the small unit's value read from the units' memory), AQL_BREAK (lfs's high half not written),
+  APD_BREAK (frC's pending test made for frB), ASV_BREAK (a forwarded result's bit not taken).
+
+| | LUT cells (cf_fpx own, map) | registers | the CPU alone (fit) | cf_fpx own alone |
+|---|---:|---:|---:|---:|
+| base (f27, cf_fpx_f27) | 2,826 | 1,247 | 15,018 | 1,907 |
+| a1 | 1,367 | 573 | 13,830 (-1,188) | 877 + 222 MLAB cells |
+
+**Proof of a1 on f27** (`tools/proof.sh a1 rtl/frz/ipipe_f27.sv 13001 rtl/frz/cf_fpx_a1.sv`, logs/proof_a1.txt; this round is also
+f27's tb75 and latency loops, which section 17 still owed).
+- Differential bench, 1,300 programs, seeds 13001 on: all, int, fpchk, pg, tlb 200 of 200 each, tlbs 100 of 100, tlbx 90 of
+  100, sys 99 of 100: **1,289 compared to the end and identical.** The ten of tlbx are today's core stopping on its own
+  assertion (ppc_core.sv 4753; each .out checked). The one of sys, seed 13064: `mtsrin` at 0x1984, `mfsrin r1` at 0x1988,
+  today's reads 000000F4, the rebuilt CPU 00000000: the decided difference (below). f27 with the old cf_fpx gives the
+  same output file byte for byte on that program, so it is the pipeline's, not a1's. (Not checked: that the two name
+  the same segment register; the pattern and the kind of value are seed 10098's.)
+- tb75 (logs/full_a1.txt): BUS = 0 all nine sets pass with v89c's cycle counts; memory-port sets 51 of 52, 16 of 16, 16
+  of 16, as f26w.
+- Latency loops: u4 9, u8 17, u4s 9, u8s 17, u4a 33, u8a 57, g8 9, x4 9, r8 9, DTLB miss 36: f26w's.
+- Replays: busy **to the digit f27's**: Daytona 2 0.7782 at 200 (+13.6 % against today's 0.6850), Sega Rally 2 0.5689
+  (+12.8 %); as the board has it (new at 135, today's at 140) 1.1532 against 0.9743 and 0.8391 against 0.7155. Real3D:
+  Daytona 2 4 of 4 at 200 and 3 of 3 at 135 / 140; Sega Rally 2 3 of 6 and 2 of 7, which is f27's own (section 17).
+- Planted (logs/plant.txt, seeds 13001 on, 16 programs each): AQS 16 (fpchk), AQL 16 (fpchk), APD 3 (fpchk) and 11
+  (all). **ASV and ASV2 (a forward's bit not taken, the FPR file's old bit used instead): 0 of 16 on fpchk and on all:
+  not caught.** ASV3 (frA always taken for a single) 14 of 16 (fpchk) and 16 of 16 (all), so the bench does sense a
+  wrong route; what it does not make is an FPR that held a single, is written with a non-single, and is read by a
+  single op in the cycle of the forward. So A3 does not have its planted proof. What it has instead: a simulation
+  check in the file (the route from the bits against fpu_fast_route on the operands, at every issue and every send),
+  silent on 80 programs (fpchk and all, seeds 13001-13040) and in every later run. **To do: a directed block in gen.py
+  for that case, then ASV again.**
+- rtl/ipipe.sv is now f27 and rtl/cf_fpx.sv is a1 (the old one is rtl/frz/cf_fpx_f27.sv).
+
+**The chip with a1** (cfit.sh cA1, seeds 1-3, f27 + cf_fpx_a1, 135 MHz, nothing relaxed; cpu-func-brd/fits/cA1_s1..3).
+**It places.** Reference from here: today's main, all1_s1 (the CPU 13,528, the chip 41,417). The line: the chip at
+40,710 or less (about 1,200 free), the CPU 12,128.
+
+| fit | chip ALM / 41,910 | LABs / 4,191 | M10K / 553 | the CPU | cf_fpx own | CPU own setup slow 100 / -40 C | CPU hold, worst corner | chip hold, least |
+|---|---:|---:|---:|---:|---:|---|---:|---:|
+| cF26w_s1 (before) | 42,841, not placed | 4,314 | | 14,237 | 2,377 | none | | |
+| cA1_s1 | 40,938 | 4,186 | 548 | 12,947 | 827 | -8.517 / -8.553 (6,632 / 5,990 endpoints) | +0.119 | +0.074 |
+| cA1_s2 | 40,878 | 4,183 | 548 | 12,936 | 870 | -9.480 / -9.415 (6,595 / 6,080) | +0.111 | -0.001 (xmem, 1 endpoint) |
+| cA1_s3 | 40,862 | 4,182 | 548 | 12,876 | 839 | -9.560 / -9.619 (6,488 / 6,084) | +0.151 | +0.038 |
+| all1_s1 (today's, 140) | 41,417 | | 536 | 13,528 | | | | |
+
+- The CPU is 1,290 to 1,360 ALM smaller and 580 to 650 under today's; the chip is 150 to 230 over the line and the CPU
+  750 to 820 over its own. Other clocks: capture 1 / 2 +0.53 to +0.77, clk_hps +0.73 to +1.33, HDMI -0.23 to -0.70 (slow).
+  Failing endpoints by block at slow 100 C (seed 1): the CPU 6,742 (-8.517), u_rast 3,162 (-3.339), u_geo 2,901
+  (-6.888), u_scsi 343, u_r3mem 328, u_bus 297, u_tg 295, u_sdram 270, u_r3tex 262; 16,383 in all.
+- **This is a jammed fit** (nine or fewer LABs free of 4,191): five-level paths of the integer divider read -5.4 ns in
+  it. The order of the families is worth reading; the sizes are not the CPU's own.
+
+## 19. The CPU's lead path in the chip: the queue head's value into the units in the issue cycle (2026-12-03)
+
+**The ten worst CPU path groups, cA1_s1, slow 100 C** (cpu_worst.txt, 8,000 worst endpoints, grouped by source register and
+destination block):
+
+| worst (ns) | levels | endpoints | from -> to |
+|---:|---:|---:|---|
+| -8.517 | 16 | 160 | q_h (the queue's head pointer) -> the estimate pipe's first register (ra_q) |
+| -8.300 | 13 | 236 | q_h -> the double unit's operand register and pre-counts (dr_a / b / c, dr_ka / kb / kc) |
+| -7.723 | 14 | 103 | q_h -> the conversion port's first register (c1) |
+| -7.070 | 13 | 202 | q_h -> the single unit's first register (r1_q, r1m_q) |
+| -6.212 | 8 | 10 (301 on seed 3) | hq_v -> the divider's operand registers |
+| -5.440 | 5 | 2 | ipdiv: d_sgn -> d_run, d_special (congestion: five levels) |
+| -5.262 | 10 | 291 | q_h -> the queue head uop's registers h.* (fz: the issue hold) |
+| -4.903 | 6 | 64 | fa_q -> the small unit -> the queue's EX memory (qm_e) |
+| -4.818 | 7 | 3 | fb_q -> crl_q (a compare's CR field) |
+| -4.649 | 10 | 151 | q_h -> the queue's control (q_v, q_d, q_k, q_c, q_unit) |
+
+Behind them, the pipeline's own worst is wb_ma -> du_age at -4.454 (11 levels). On seed 3 the first four start at the
+units' memory (qm_u) instead of q_h: the same path from its write side.
+
+**Is the lead path a real one-cycle path? Yes, by design; the SDC is not missing a line.** From the RTL (cf_fpx):
+1. `fq_wd` is the head entry's value: `q_h` (a register) reads the three memories and `q_ld / q_sm[qh_i]` choose. `fq_w`
+   (the head writes this cycle) is `q_v & q_d & q_c & ~q_k` of the head entry, `fq_wf` needs the head's flag `wr`.
+2. `byp_a = fq_w && fq_wf && fq_wa == f_a(h)`, and `rr_a = fw_a ? o_res : byp_a ? fq_wd : rf_qa`: a reader that waited for
+   a pending FPR issues in the very cycle the head writes it (`pq` leaves the head's entry out while `fq_w`), taking the
+   value from the bypass. That is the zero-wait the hazard was built for.
+3. `rr_go = iss && ((rr_dbl && ok_dbl) || (rr_sgl && ok_fast)) && ...` sends the op to its unit from RR in its issue
+   cycle (section 10's URS and the double unit's 12 cycles), with `f_a = rr_go ? rr_a : s_a`.
+4. The units' first registers take the port in that cycle: `dr_a <= f_ad` on `dbl_i` with the pre-counts beside it
+   (cf_fpu_units), `r1_q <= s1_d` every clock (cf_fpu_sfn5 line 249), `ra_q <= sa_d` every clock behind a 52-bit
+   leading-zero count (ppc_fpu_rsqe), `c1 <= ...` every clock (cf_fpu_cvt). The multi-clock lines of
+   fpu/cf_fpu_units.sdc start **from** dr_* (dr -> r1 -> r3 -> r4 ...); nothing into the first registers is multi-clock.
+So when `rr_go` and `byp` hold together the value really travels head -> bypass -> port -> first-stage logic -> register
+in one clock, and the registers that load every clock cannot be told apart by a constraint (their valid bit is data).
+The same path was there before a1 with an 8:1 register mux where the memory read now is: a1 did not make it, and
+may have added a level to it. It was never seen because nothing placed.
+
+**Zero-cycle forms for it, on paper** (none built; levels counted from the RTL, ALM from the map counts above):
+1. **The head's value a cycle ahead, in a register.** A register hv (64 value bits, the `wr` flag, the single bit, the
+   FPR number, and "the head writes next cycle") loaded every clock with what the head will be next cycle: the entry at
+   q_h or q_h + 1, taken from the writer if one of the three writes that entry this cycle, else from the memories.
+   Exact, because an entry is written at least a cycle before the head may write it. The lead path then starts at a
+   register and loses the memory read, the three-way choice and the 8:1 control reads: about 4 levels of 13-16, and
+   the bypass compare (5 bits) starts from registers too. Cost: about 75 registers and 200-260 LUTs (a 4:1 choice a
+   bit into the register), 130-170 ALM. Timing risk: low (it ends in a register). This is the first to build.
+2. **A copy of that register a unit** (the estimate pipe, the conversion port, the single unit, the double unit's
+   pre-counts): 64 registers each, to cut the 6.9 ns of routing the path has now. +30 ALM a copy. After 1, only for
+   the units that still lead.
+3. **The bypass behind the first register** (each unit registers the FPR file's word and takes the head's value in
+   stage 1): the units' first-stage logic sits in front of their first register (classes, the pre-counts, the
+   estimate pipe's count), so it would have to be made twice and chosen last: about +500 ALM (the single unit's
+   first stage alone is 440 LUTs at the port). Not worth it.
+4. **The first-stage classes of the head's value made once on the write side** (as A3 does for the single bit): the
+   exponent tests and the 52 / 53-bit counts of the value at the head, made a cycle ahead beside hv and chosen with
+   it. Takes the count's 6 levels out of the bypass case for the estimate pipe and the double unit; about +120 ALM
+   (one count, one set of tests). After 1, if the estimate pipe still leads.
+5. Needs a cycle, so not on this list: no send from RR when the operand comes from the bypass (the op goes from EX a
+   cycle later). To cost it: count `rr_go && (byp_a | byp_b | byp_c)` on the replays first.
+The second family (q_h -> fz -> h.*, 10 levels) gets shorter with 1 as well: `fq_w` and the head's FPR number in the
+pending test come from hv's registers.
+
+## 20. What is left to the line, on paper (2026-12-03)
+
+The chip is 150-230 ALM over 40,710 with a1; form 1 above adds 130-170. So about 300-400 more must come out.
+
+Zero-cycle, measured, not built:
+| item | measured | note |
+|---|---|---|
+| fctiw / fctiwz taken out of the double unit (they always go to the conversion port; rtl/frz/cf_fpu_units_a2.sv ties the two decode bits off, with a check) | -39 LUT cells in the double unit at map (3,648 -> 3,609), about -25 ALM | no timing risk; needs the units' miter run again |
+| SPRG0-3 in an MLAB (rtl/frz/ipipe_a5.sv) | -128 registers, +32 MLAB cells, the CPU's LUT cells +77 at map | no gain: dropped |
+
+Not zero-cycle or not zero-risk (for a decision; none built):
+| item | ALM | cycles | timing | speed |
+|---|---|---|---|---|
+| the double unit's two-clock groups sharing adders as today's iterative front does (2,590 in the chip against today's 2,035) | up to -470; a design of its own | none (latency 12, spacing 3 as now) | high: the multi-clock form exists because the iterative front was 1.26 ns short at 140 alone (119 MHz) | none |
+| the synthesis bar off the CPU | -165 in the CPU, -255 in the chip (cF26wnb_s1, before a1) | none | unknown: no placed fit without it | none |
+| the hold register out (EX's unit op waits in EX instead) | -228 LUT cells, -205 registers at map: about -150 | yes: every uop behind a held op waits | better (hq_v -> the divider is a lead family) | not measured: must be run on the replays |
+| no forward of a unit's result into RR (UFWD = 0) | -92 LUT cells: about -60 | yes (section 10's gain given back) | better | section 10 has its gain |
+| no send from RR (URS and the double from RR off) | -92 LUT cells: about -60 | yes: +1 on every unit op | much better: the lead path loses the units' first stage | section 10 |
+| ipipe: the operand registers' timing copies (665 LUTs, 330 registers), the four ways' words carried to WB (549 LUTs, 371 registers) | a few hundred | none | each was put in to close timing | none |

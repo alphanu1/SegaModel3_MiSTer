@@ -108,6 +108,21 @@ in the chip at 135 on seeds 1-3, the bar in synthesis and the fitter.
 - Stop and report: a fit that passes timing in the full chip; anything that needs an added cycle; a change that
   costs timing badly.
 
+## Decided 2026-12-03 (afternoon): the segment register read, the reference, the area line
+
+- **mtsrin then mfsrin of the same segment register returns the new value.** The manual's sequential model decides it:
+  PEM 2.3.17's synchronisation covers the translation context, not the register read. The rebuild's behaviour stands;
+  today's core returning the old value is recorded as today's bug. In the differential bench it is a known difference
+  (sys seeds 10098 and 13064).
+- **Today's reference in the chip is sys140/fits/all1_s1**: the CPU 13,528 ALM, the chip 41,417 (t7_s1's 13,287 predates
+  the conversion port). The line is in chip terms: about 1,200 ALM free, the chip at 40,710 or less at 135; the CPU's
+  own figure stays 12,128.
+- Area comes first while the chip does not fit or is over the line; only zero-cycle cuts are built. Anything with a
+  timing trade or a cycle is costed on paper (ALM, cycles, timing risk, speed at 200 and as the board has it) and
+  decided before it is built (cpu-func NOTES 20).
+- State: cpu-func NOTES 18-19. With the FP issue's queue in MLABs the chip places (40,862-40,938 ALM, the CPU
+  12,876-12,947); the CPU's timing there is -8.5 to -9.6 ns, led by the queue head's value into the units.
+
 ## What moves on without asking (decided 2026-11-30)
 - A version that passes G1-G4 moves on to the next step without waiting.
 - Small ALM increases are fine without asking, provided the projected total for the finished CPU still leaves about

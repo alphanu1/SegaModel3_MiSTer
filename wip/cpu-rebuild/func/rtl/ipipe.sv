@@ -2212,7 +2212,7 @@ module ipipe
   logic [31:0] op_x, op_y, op_s, ex_mask;
   (* dont_merge *) logic [31:0] op_xb, op_yb;
   // (v82, margin item 2) a fifth copy, for the compare (c_eq, c_lt, c_gt -> the CR's registers) and the micro-TLB's
-  // page test: op_xb / op_yb -> crl_q in five fits of fourteen, -> lk_pv / lk_ue / lk_any in four (section 175); the
+  // page test: op_xb / op_yb -> crl_q in five fits of fourteen, -> lk_pvm / lk_ue / lk_any in four (section 175); the
   // rotator's copy keeps the rotator, the shifts, the count and the special registers
   (* dont_merge *) logic [31:0] op_xc, op_yc;
 `ifdef VERILATOR
@@ -2627,7 +2627,7 @@ module ipipe
     pasel = '0; for (int e = 0; e < 4; e++) pasel |= {20{h[e]}} & pa[e];
   endfunction
   // (v60, B3) the lookup's registers keep the entry the micro-TLB hit as a number (lk_ue) and whether one hit (lk_any);
-  // the page and the entry's W / WI / WG are chosen in M1 from them (op_xb -> the compare -> lk_pv / lk_wok's terms ->
+  // the page and the entry's W / WI / WG are chosen in M1 from them (op_xb -> the compare -> lk_pvm / lk_wok's terms ->
   // B2's page AND-OR -> lk_paq was five levels, probeZ59 s2 -0.51 ns). The micro-TLB holds a page once (checked)
   function automatic logic [1:0] enc4(input logic [3:0] h); enc4 = {h[3] | h[2], h[3] | h[1]}; endfunction
   logic [1:0]  lk_ue;
@@ -2738,6 +2738,13 @@ module ipipe
   // fill's start, and only the replay's read has the stores). v89c marked every one: a replay (five cycles) for the
   // uop behind nearly every miss. m2_vok: the victim's tag kept from M1 is still the victim's (MFA)
   localparam bit SSM = BUS;
+  // (cpu-func, PSM) the posted store miss, as today's core posts it (ppc_dcache: "a store that misses waits in the miss
+  // holder and is merged after the line arrives"): a plain store whose line is not in the cache starts the fill and
+  // leaves WB at once, as a touch does, writing its lanes into the fill's way; the fill's first word (the store's:
+  // the line is read critical word first) is written without those lanes (dfl_km). Nothing else changes: any later
+  // access to a word of the line that is not in yet waits for it as before (wb_wait, lk_nf), so only the posted
+  // store's lanes can be ahead of the fill, and only in its first word.
+  localparam bit PSM = BUS;
   logic        m2_vok;
   wire         ms_same = m2_ea[11:5] == (sh_q[S_EI] ? co_set : wb_ea[11:5]);
   logic [19:0] m2_vt, m2_pa;
@@ -2746,17 +2753,17 @@ module ipipe
   logic [3:0]  lk_bm;      // the DBATs that matched (the walk's, in M1)
   wire  [3:0]  uh_n = rp_on_q ? uhr : uhs, bh_n = rp_on_q ? bhr : bhs;
   wire  [1:0]  bn_n = bh_n[0] ? 2'd0 : bh_n[1] ? 2'd1 : bh_n[2] ? 2'd2 : 2'd3;
-`ifdef BPP_BREAK
-  wire         brd_n = 1'b1;      // (planted: a BAT with PP = 00 read)
-`else
-  wire         brd_n = db_pp[bn_n] != 2'b00;
-`endif
   wire         c2_n = !rp_on_q && ram_s[13];
-`ifdef C2_BREAK
-  wire         pv_n = !msr_dr || (|bh_n ? brd_n : |uh_n);      // (planted: the carry of 2 not looked at)
+  // "a load may use the page" is made in M1 from the lookup's registers (the BAT's PP by its number), not in EX behind
+  // the compares (op_xc -> the BAT compare -> its number -> PP -> lk_pv was seven levels, -2.57 ns in the first fit)
+`ifdef BPP_BREAK
+  wire         lk_pvx = !lk_c2 && (lk_real || (lk_bat ? 1'b1 : lk_any));      // (planted: a BAT with PP = 00 read)
+`elsif C2_BREAK
+  wire         lk_pvx = lk_real || (lk_bat ? db_pp[lk_bn] != 2'b00 : lk_any);      // (planted: the carry of 2 not looked at)
 `else
-  wire         pv_n = !c2_n && (!msr_dr || (|bh_n ? brd_n : |uh_n));
+  wire         lk_pvx = !lk_c2 && (lk_real || (lk_bat ? db_pp[lk_bn] != 2'b00 : lk_any));
 `endif
+  wire         lk_pvm = TX ? lk_pvx : lk_pv;
   // the DTLB's read address: the lookup's EA[15-19]
   wire  [4:0]  dta = rp_on_q ? rpl_ea_q[16:12] : eah[4:0];
 `ifdef VERILATOR
@@ -2820,6 +2827,8 @@ module ipipe
   always_ff @(posedge clk) if (!rst && dfl_act && dfl_dz != (dfl_dly == 4'd0)) $fatal(1, "the fill delay's zero register differs");
 `endif
   logic [7:0]  dfl_v;
+  logic [3:0]  dfl_km;             // (PSM) the posted store's lanes, kept out of the fill's first word
+  logic        dfw_f, ps_pend;     // (PSM) the write register holds the fill's first word; a posted store has not written yet
   logic [19:0] dfl_pa;
   logic [9:0]  dfw_a;
   logic [31:0] dfw_d;
@@ -2857,7 +2866,7 @@ module ipipe
       (* ramstyle = "M10K, no_rw_check" *) logic [7:0] dm [0:1023];
       always_ff @(posedge clk) begin
         // one write port: a store leaving WB, else the fill's word
-        if (st_go ? (wb_hit[w] && wb_lane[b]) : (dfw_we && dfw_way == 2'(w))) dm[st_go ? wb_ea[11:2] : dfw_a] <= st_go ? wb_sd[8*b +: 8] : dfw_d[8*b +: 8];
+        if (st_go ? (wb_hit[w] && wb_lane[b]) : (dfw_we && dfw_way == 2'(w) && !(dfw_f && dfl_km[b]))) dm[st_go ? wb_ea[11:2] : dfw_a] <= st_go ? wb_sd[8*b +: 8] : dfw_d[8*b +: 8];
         if (ram_en) dq_w[w][8*b +: 8] <= dm[ram_a[11:2]];
       end
     end
@@ -3164,7 +3173,7 @@ module ipipe
   // a load reading a word a store ahead has not written yet (a store writes as it leaves WB)
   wire         stl = lk_rp != 2'd1 && ((m2_v && m2.st && lk_ea[11:2] == m2_ea[11:2]) || (wb_v && wb_st && lk_ea[11:2] == wb_ea[11:2]) ||
                                        (pw_st && lk_ea[11:2] == pw_ea[11:2]));
-  // (v61) the page-valid joined into m2_hw / m2_okq as M2 loads (M1's cycle: the tag RAM -> the groups -> the AND, lk_pv a
+  // (v61) the page-valid joined into m2_hw / m2_okq as M2 loads (M1's cycle: the tag RAM -> the groups -> the AND, lk_pvm a
   // register into the AND's last LUT), so the hit is a register (m2_pv -> hit -> m2_miss -> m2_bad -> run_ah was -0.80 ns, 6 levels)
   always_comb for (int k = 0; k < 4; k++) hit[k] = (m2_pv && m2_hwa[k] && m2_hwb[k]) || (m2_gfx && m2_hx[k]);      // (v62; UGX)
   // (v50) byte 1 gated on its own: a byte load's is zero (M2's gate, as the load's gate already is: no level)
@@ -3812,10 +3821,14 @@ module ipipe
   wire         tx_c   = tx_t && !tx_f && !tx_fs;
   wire         tb_f   = TX && sh_q[S_TB] && t_cok && !ma_on && u_cb(wb) == 2'd0 && !u_lr(wb) && !u_sc(wb);
   wire         tb_fs  = TX && sh_q[S_TB] && !t_fault_c && wb_scd;
+  // the entry is written in S_FIX's cycle, from the outcome's registers and WB's address (written as the hold fell it
+  // put WB's / M2's address and MSR through the page compare into every field of the entry: 6-8 levels, -2.75 ns)
+  logic        tx_wq;
+  always_ff @(posedge clk) tx_wq <= !rst && (tx_f || tb_f);
 `ifdef UXW_BREAK
-  wire         tx_wr  = tx_f || tb_f;      // (planted: a second entry for a page that has one)
+  wire         tx_wr  = tx_wq;      // (planted: a second entry for a page that has one)
 `else
-  wire         tx_wr  = (tx_f || tb_f) && uxw == 4'd0;
+  wire         tx_wr  = tx_wq && uxw == 4'd0;
 `endif
   wire         tc_wr  = !TX || (!tq_bany && uxw == 4'd0);      // S_TC's entry
 `ifdef MFI_BREAK
@@ -3892,9 +3905,9 @@ module ipipe
 `ifdef DZW_BREAK
     fa_q <= 1'b0;
 `elsif RAQ_BREAK
-    fa_q <= !rst && sh_q[S_RDB] && lk_pv && lk_wok && wb_dz && lk_wi && msr_dr;
+    fa_q <= !rst && sh_q[S_RDB] && lk_pvm && lk_wok && wb_dz && lk_wi && msr_dr;
 `else
-    fa_q <= !rst && sh_q[S_RDB] && !(inj_m || lk_nf) && lk_pv && lk_wok && wb_dz && lk_wi && msr_dr;
+    fa_q <= !rst && sh_q[S_RDB] && !(inj_m || lk_nf) && lk_pvm && lk_wok && wb_dz && lk_wi && msr_dr;
 `endif
   end
 `ifdef VERILATOR
@@ -3907,7 +3920,7 @@ module ipipe
   // (v59) against v58's group compares, kept for the check (unread in synthesis)
   always_ff @(posedge clk) if (!rst) begin
     if (!$onehot0(lk_uh)) $fatal(1, "a page in two micro-TLB entries");
-    if (lk_pv && !(TX && (lk_real || lk_bat)) && (lk_pau != lk_pa || lk_wok != lk_wokr) && ((run_d && m1_v) || sh_q[S_RDB])) $fatal(1, "the entry chosen in M1 differs from the micro-TLB's");
+    if (lk_pvm && !(TX && (lk_real || lk_bat)) && (lk_pau != lk_pa || lk_wok != lk_wokr) && ((run_d && m1_v) || sh_q[S_RDB])) $fatal(1, "the entry chosen in M1 differs from the micro-TLB's");
     if (!(TX && (lk_real || lk_bat)) && {lk_wi, lk_wg} != {|(lk_uh & du_wi), |(lk_uh & du_wg)}) $fatal(1, "the entry's W / I / G by number differ");
     if (!m2_scd && ((m2_gfx ? 4'd0 : hit) != ({4{m2_pv}} & {&m2_h4[3], &m2_h4[2], &m2_h4[1], &m2_h4[0]}) || m2_okp != (m2_pv && &m2_ph))) $fatal(1, "M2's compares in halves differ from the groups");      // (UGX: the guess fix's hit is its own)
     if (sh_q[S_RDC] && rl_hit != ({4{rl_pv}} & {&rl_h4[3], &rl_h4[2], &rl_h4[1], &rl_h4[0]})) $fatal(1, "the replay's compares in halves differ from the groups");
@@ -4166,7 +4179,7 @@ module ipipe
 `else
     eic = !dty_q || ev_k == 2'd2;
 `endif
-    fwc = (dfw_we && dfw_wb) || wb_tch || wb_dz;
+    fwc = (dfw_we && dfw_wb) || wb_tch || wb_dz || (PSM && wb_st);
     sh_n = '0;
     sh_n[S_RUN] = (sh_q[S_RUN] && !(m2_bad || m2_dw || ev_go)) || (sh_q[S_FIX] && !wb_brv) || sh_q[S_BRV] || (sh_q[S_DIV] && dv_end) || (sh_q[S_UC] && uc_end && !wb_brv) ||
                   (sh_q[S_ICX] && !ic_blk && !wb_brv) || (sh_q[S_FM2] && !wb_brv);
@@ -4222,6 +4235,7 @@ module ipipe
     dtw_we <= tg_we && !tg_i; dtw_way <= tg_way; dtw_set <= tg_set[6:0]; dtw_d <= tg_d;
     ddw_we <= st_go && wb_hit != 4'd0 && !(BUS && uc_wt); ddw_way <= wb_hw; ddw_set <= wb_ea[11:5]; ddw_d <= 1'b1;
     wbk_we <= 1'b0;
+    if (st_go) ps_pend <= 1'b0;      // (PSM; set as the fill starts, below)
 `ifdef DTY_BREAK
     dty_q <= dty_r[co_way] && !sh_q[S_FB];
 `elsif DTF_BREAK
@@ -4276,13 +4290,13 @@ module ipipe
     if (rst || !BUS) dm_req <= 1'b0; else if (dm_ack) dm_req <= 1'b0;      // (cpu-func) the D side's request, set where each starts
     sn_ack <= 1'b0;
     if (rst) begin sn_st <= 3'd0; sn_ack <= 1'b0; uc_rq <= 1'b0; end
-    if (rst) begin st_q <= S_RUN; run_q <= 1'b1; rp_q <= 2'd0; rp_on_q <= 1'b0; dfl_act <= 1'b0; dfw_we <= 1'b0; dvic_q <= '0; cb_v <= '0; wbk_act <= 1'b0; evp_q <= 1'b0; ev_m <= 1'b0; end
+    if (rst) begin st_q <= S_RUN; run_q <= 1'b1; rp_q <= 2'd0; rp_on_q <= 1'b0; dfl_act <= 1'b0; dfw_we <= 1'b0; dvic_q <= '0; cb_v <= '0; wbk_act <= 1'b0; evp_q <= 1'b0; ev_m <= 1'b0; ps_pend <= 1'b0; dfl_km <= 4'd0; dfw_f <= 1'b0; end
     else begin
       run_q <= run_n;
       if (run_d) du_chg <= 1'b0;
       if (tx_wr) begin      // (TLBX) the entry of a miss answered in the fix cycle
-        du_v[du_vic] <= 1'b1; du_pg[du_vic] <= wt_ea[31:12]; du_pa[du_vic] <= t_pa; du_w[du_vic] <= t_wok; du_t[du_vic] <= msr_pr; du_m[du_vic] <= du_cur;
-        du_wi[du_vic] <= t_at[1]; du_wg[du_vic] <= t_at[0]; du_i[du_vic] <= t_iw[1]; du_wt[du_vic] <= t_iw[0];
+        du_v[du_vic] <= 1'b1; du_pg[du_vic] <= wb_ea[31:12]; du_pa[du_vic] <= t_paq; du_w[du_vic] <= t_wokq; du_t[du_vic] <= msr_pr; du_m[du_vic] <= du_cur;
+        du_wi[du_vic] <= t_atq[1]; du_wg[du_vic] <= t_atq[0]; du_i[du_vic] <= t_iwq[1]; du_wt[du_vic] <= t_iwq[0];
       end
       unique case (1'b1)      // (v59) the one-hot state registers
         sh_q[S_RUN]:  begin wcnt_q <= ta_fast ? 4'd1 : inj_n; ta_go <= ta_fast; ma_ph <= 2'd0; if (m2_bad) st_q <= u_ic(m2) ? S_IC : m2_miss ? S_WAIT : m2_stl ?
@@ -4364,11 +4378,11 @@ module ipipe
                 else if (wcnt_q == 0 && !wb_wait) begin st_q <= S_RDA; rp_q <= 2'd1; rp_on_q <= 1'b1; rpl_ea_q <= ma_on ? ma_ea : wb_ea; end
                 else if (wcnt_q != 0) wcnt_q <= wcnt_q - 4'd1;
         sh_q[S_RDA]:  begin st_q <= S_RDB; rp_q <= 2'd2; rpl_ea_q <= m1_ea; co_set <= wb_ea[11:5]; co_way <= dvic_q; end
-        sh_q[S_RDB]:  begin st_q <= S_RDC; rp_q <= 2'd0; rp_on_q <= 1'b0; rl_h4 <= m1_h4; rl_ha <= m1_ha; rl_hb <= m1_hb; rl_pv <= lk_pv; rl_wok <= lk_wok; rl_ist <= inj_m || lk_nf;
+        sh_q[S_RDB]:  begin st_q <= S_RDC; rp_q <= 2'd0; rp_on_q <= 1'b0; rl_h4 <= m1_h4; rl_ha <= m1_ha; rl_hb <= m1_hb; rl_pv <= lk_pvm; rl_wok <= lk_wok; rl_ist <= inj_m || lk_nf;
 `ifdef RAQ_BREAK
-                      ralg_q <= lk_pv && lk_wok && wb_dz && lk_wi && msr_dr;      // (planted: an injected miss not looked at)
+                      ralg_q <= lk_pvm && lk_wok && wb_dz && lk_wi && msr_dr;      // (planted: an injected miss not looked at)
 `else
-                      ralg_q <= !(inj_m || lk_nf) && lk_pv && lk_wok && wb_dz && lk_wi && msr_dr;      // (v55)
+                      ralg_q <= !(inj_m || lk_nf) && lk_pvm && lk_wok && wb_dz && lk_wi && msr_dr;      // (v55)
 `endif
                       rl_wi <= lk_wi; rl_wg <= lk_wg;
                       rl_unc <= BUS && (!h_dce || lk_pi || (wb.st && lk_pwt));      // (cpu-func) single or write-through
@@ -4460,6 +4474,13 @@ module ipipe
                   dfl_act <= 1'b1; dfl_set <= wb_ea[11:5]; dfl_way <= dvic_q; dfl_ptr <= wb_ea[4:2]; dfl_n <= 4'd0; dfl_v <= '0; dfl_ph <= 1'b0;
                   dfl_dly <= wb_dz ? 4'd0 : 4'd6 + {1'b0, inj_n[2:0]}; dfl_pa <= lpa_q; dvic_q <= dvic_q + 2'd1;
                   dfa_n <= 4'd0;
+`ifdef PSM_BREAK
+                  dfl_km <= 4'd0; ps_pend <= PSM && wb_st;                    // (planted: the fill's first word written over the posted store)
+`elsif PSM2_BREAK
+                  dfl_km <= (PSM && wb_st) ? 4'hF : 4'd0; ps_pend <= PSM && wb_st;      // (planted: the whole first word kept out, not the store's lanes)
+`else
+                  dfl_km <= (PSM && wb_st) ? wb_lane : 4'd0; ps_pend <= PSM && wb_st;
+`endif
                   if (BUS && !wb_dz) begin dm_req <= 1'b1; dm_cmd <= MC_LINE_RD; dm_addr <= {lpa_q, wb_ea[11:2], 2'b00}; dm_be <= 4'hF; end
                   dtw_we <= 1'b1; dtw_way <= dvic_q; dtw_set <= wb_ea[11:5]; dtw_d <= lpa_q;
 `ifdef DZD_BREAK
@@ -4474,7 +4495,7 @@ module ipipe
 `endif
                 end
         // (v50) a touch or dcbz does not wait for a word: the rest streams in with the pipeline running, as after a miss's word
-        sh_q[S_FW]:   if ((dfw_we && dfw_wb) || wb_tch || wb_dz) begin st_q <= FWF ? S_FIX : S_RN; rp_q <= 2'd2; rp_on_q <= 1'b1; rpl_ea_q <= m1_ea; end
+        sh_q[S_FW]:   if ((dfw_we && dfw_wb) || wb_tch || wb_dz || (PSM && wb_st)) begin st_q <= FWF ? S_FIX : S_RN; rp_q <= 2'd2; rp_on_q <= 1'b1; rpl_ea_q <= m1_ea; end
         sh_q[S_RN]:   begin st_q <= S_FIX; rp_q <= 2'd0; rp_on_q <= 1'b0; ev_m <= 1'b0; end
         // the line thrown out: its set read, its tag caught, the copy if dirty, the tag cleared
         sh_q[S_EA]:   st_q <= S_EB;
@@ -4531,7 +4552,7 @@ module ipipe
       // (cpu-func) BUS: a word goes to the write register once it is in (dcbz's zeros at once), every other cycle at most
       if (BUS && dfl_act && !dfw_we && !dfl_n[3] && (dfl_z || dfl_n < dfa_n)) begin
         dfw_we <= 1'b1; dfw_way <= dfl_way; dfw_a <= {dfl_set, dfl_ptr}; dfw_d <= dfl_z ? 32'd0 : dfb[dfl_n[2:0]]; dfw_last <= dfl_n == 4'd7;
-        dfw_wb <= dfl_ptr == wb_ea[4:2];
+        dfw_wb <= dfl_ptr == wb_ea[4:2]; dfw_f <= dfl_n == 4'd0;
         dfl_ptr <= dfl_ptr + 3'd1; dfl_n <= dfl_n + 4'd1;
       end
       if (!BUS && dfl_act && dfl_dz && !dfw_we) begin      // (v62: the else of the count above, from dfl_dz)
@@ -4604,7 +4625,7 @@ module ipipe
     // the lookup's own registers follow the arrays' address
     if (ram_en) begin
       lk_ea <= rp_on_q ? rpl_ea_q : ea; lk_rp <= rp_q;
-      if (TX) begin lk_uh <= uh_n; lk_ue <= enc4(uh_n); lk_any <= |uh_n; lk_pv <= pv_n; lk_wokr <= |(uh_n & du_w);
+      if (TX) begin lk_uh <= uh_n; lk_ue <= enc4(uh_n); lk_any <= |uh_n; lk_wokr <= |(uh_n & du_w);
                     lk_real <= !msr_dr; lk_bat <= |bh_n; lk_bn <= bn_n; lk_bm <= bh_n; lk_c2 <= c2_n; end
       else begin
       lk_uh <= rp_on_q ? uhr : uhx; lk_ue <= enc4(rp_on_q ? uhr : uhx); lk_any <= |(rp_on_q ? uhr : uhx); lk_pv <= rp_on_q ? |uhr : (|uhb && samepg) || (|uhy && upy_on); lk_wokr <= |((rp_on_q ? uhr : uhx) & du_w);
@@ -4628,13 +4649,12 @@ module ipipe
       // a word of the line being filled that has not been written before this edge (by its set: any way)
       lk_nf <= dfl_act && ram_a[11:5] == dfl_set && !dfl_v[ram_a[4:2]];
     end
-    // (TLBX) the fix path wrote a micro-TLB entry at the last edge (this is S_FIX's cycle, the hold down): the lookup of
-    // the uop in M1 was made against the entry that was there before. If it names that entry it has no page now; it
+    // (TLBX) the fix path writes a micro-TLB entry at this edge (S_FIX's cycle, the hold down): the lookup of the uop
+    // in M1 was made against the entry that is there now. If it names that entry it has no page from here on; it
     // leaves M2 as any uop with no page (its own DTLB read answers it). S_TC's writes are followed by the replay, which
     // reads M1's lookup again.
-    du_wq <= tx_wr; du_wn <= du_vic;
 `ifndef DWK_BREAK
-    if (TX && du_wq && lk_any && lk_ue == du_wn) begin lk_any <= 1'b0; lk_pv <= 1'b0; lk_uh <= '0; end      // (DWK_BREAK plants: not looked at)
+    if (TX && tx_wr && lk_any && lk_ue == du_vic) begin lk_any <= 1'b0; lk_uh <= '0; end      // (DWK_BREAK plants: not looked at)
 `endif
     // the replay: WB's lookup again, its four words into WB's own copy; then the way; then the word
     // (v58) wb_dq4: WB's own writers chosen first (dq4_sl, below), M2's words last on the hold
@@ -4650,6 +4670,13 @@ module ipipe
     if (uc_go) wb_hit <= rl_ic ? 4'd0 : rl_hit;
     if (BUS && sh_q[S_RDC] && ma_on && ma_ph == 2'd2) wb_hit <= 4'd0;      // (the split writes no line: both were thrown out)
     if (rst) uc_wt <= 1'b0; else if (uc_go) uc_wt <= wb.st; else if (st_go) uc_wt <= 1'b0;
+`ifdef VERILATOR
+    // (PSM) checked, not assumed: the posted store writes the fill's way at the fill's first word, before or after that
+    // word; no other store writes a word of the line being filled that is not in yet; nothing but a store is posted
+    if (!rst && st_go && ps_pend && !(dfl_act ? (wb_ea[11:5] == dfl_set && wb_hit == (4'b0001 << dfl_way)) : 1'b1)) $fatal(1, "PSM: the posted store writes another line than the fill's");
+    if (!rst && st_go && !ps_pend && dfl_act && wb_ea[11:5] == dfl_set && wb_hit[dfl_way] && !dfl_v[wb_ea[4:2]]) $fatal(1, "PSM: a store ahead of the fill's word that is not the posted one");
+    if (!rst && ps_pend && !st_go && !(sh_q[S_FW] || sh_q[S_FIX] || sh_q[S_RUN] || sh_q[S_BRV])) $fatal(1, "PSM: the posted store left behind (state %0d)", st_q);
+`endif
     // (v52) wb_res: its WB-side writers are chosen first into wb_sl (below); M2's value or wb_sl goes in last
     if (rst || (sh_q[S_FS] && !wbk_act) || sh_q[S_EI]) sl_v <= '0;
     else if (st_go) begin sl_v <= {sl_v[1:0], 1'b1}; sl_a <= {sl_a[1:0], wb_ea[11:2]}; sl_w <= {sl_w[1:0], wb_hit}; sl_l <= {sl_l[1:0], wb_lane}; sl_d <= {sl_d[1:0], wb_sd}; end
@@ -4658,7 +4685,7 @@ module ipipe
     if (!rst && sh_q[S_FW] && dfw_we && dfw_wb != (dfw_a[2:0] == wb_ea[4:2])) $fatal(1, "the fill word's flag differs from its address");
 `endif
 `endif
-    if (sh_q[S_FW] && dfw_we && dfw_wb) begin wb_hit <= 4'b0001 << dfl_way; end
+    if (sh_q[S_FW] && ((dfw_we && dfw_wb) || (PSM && wb_st))) begin wb_hit <= 4'b0001 << dfl_way; end      // (PSM: the posted store's way is the fill's)
 `ifdef DQS_BREAK
     wb_dq4 <= dq4_sl; if (!rst && run_e) wb_dq4 <= dq4_mn; if (!rst && run_e && sh_q[S_RUN] && m2_v) wb_dq4[0] <= dq4_sl[0];      // (planted: way 0 kept on a move)
 `else
@@ -4865,7 +4892,7 @@ module ipipe
                 {lk_b0, lk_b1, lk_hu, lk_hs};
 `else
                 alsel6(lk_sz, lk_bo, lk_sx);
-`endif m2_pv <= lk_pv; m2_wok <= lk_wok; m2_pw <= pw;
+`endif m2_pv <= lk_pvm; m2_wok <= lk_wok; m2_pw <= pw;
         if (MFA) begin m2_vt <= tq_w[dvic_q]; m2_pa <= lk_pau; m2_wi <= lk_wi; m2_wg <= lk_wg; m2_vok <= 1'b1; end      // (v62) m2_dq4 below, on its own hold copy
         // (v50) group C into M2: the alignment exception in place of the lookup; dcbst, dcbf, dcbz, dcbi and icbi always to
         // WB's paths (the hold falls as for a replay); a touch tested as a store is (a way hits: nothing to do), and one of a
@@ -4876,9 +4903,9 @@ module ipipe
         // (cpu-func) an FP access with MSR[FP] = 0 is FP unavailable whatever its lookup finds (603e table 4-3: priority 3,
         // ahead of the data access exceptions and the DTLB miss): its lookup is not acted on (FPU_BREAK plants the old form)
 `ifdef FPU_BREAK
-        m2_alg <= m1_alg; m2_chk <= (lk_v && !m1_alg && !(m1_tch && lk_pv && lk_wg) && !(BUS && m1_tch && (h_noopti || !h_dce))) || m1_ic;
+        m2_alg <= m1_alg; m2_chk <= (lk_v && !m1_alg && !(m1_tch && lk_pvm && lk_wg) && !(BUS && m1_tch && (h_noopti || !h_dce))) || m1_ic;
 `else
-        m2_alg <= m1_alg; m2_chk <= (lk_v && !m1_alg && !(FP && m1.fp && !msr_q[13]) && !(m1_tch && lk_pv && lk_wg) && !(BUS && m1_tch && (h_noopti || !h_dce))) || m1_ic;
+        m2_alg <= m1_alg; m2_chk <= (lk_v && !m1_alg && !(FP && m1.fp && !msr_q[13]) && !(m1_tch && lk_pvm && lk_wg) && !(BUS && m1_tch && (h_noopti || !h_dce))) || m1_ic;
 `endif
 `endif
         m2_ld <= lk_ld; m2_ldp <= lk_ld && !m1_cb; m2_scd <= m1_scd;
@@ -5089,7 +5116,7 @@ module ipipe
                      sh_q[S_IC] && f2_fill,                                                                         // 21 icbi's write waiting for a fill's
                      (sh_q[S_IC] && !f2_fill) || (sh_q[S_ICX] && ic_blk),                                         // 20 icbi's write
                      sh_q[S_TC] && t_fq && wb_tch,                                                             // 19 a touch whose translation faults: nothing
-                     (run_d && m1_v && m1_tch && lk_v && lk_pv && lk_wg) || (sh_q[S_RDC] && !rl_ist && rl_pv && wb_tch && rl_wg && rl_hit == 4'd0),   // 18 a touch of W / I / G (a miss): nothing
+                     (run_d && m1_v && m1_tch && lk_v && lk_pvm && lk_wg) || (sh_q[S_RDC] && !rl_ist && rl_pv && wb_tch && rl_wg && rl_hit == 4'd0),   // 18 a touch of W / I / G (a miss): nothing
                      sh_q[S_FS] && !wbk_act && wb_tch,                                                               // 17 a touch's fill
                      sh_q[S_EC] && ev_k == 2'd2 && vt_q != INVT && dty_q,                                      // 16 dcbi of a modified line: discarded
                      sh_q[S_EC] && ev_k == 2'd1 && vt_q != INVT && dty_q,                                      // 15 dcbst of a modified line
