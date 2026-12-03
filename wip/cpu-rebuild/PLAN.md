@@ -85,6 +85,29 @@ in the chip at 135 on seeds 1-3, the bar in synthesis and the fitter.
   the FP side present; (3) the FP issue, group D, group F, lean and off the operand side, each closing at 135 under
   the gate before the next goes on; the FP store slot goes in with the FP issue.
 
+## Decided 2026-12-03: the complete CPU (cpu-func), its order and its timing gate
+
+1. **f26w is carried forward** (cpu-func/rtl/frz/ipipe_f26w.sv: f25 with the micro-TLB entry written in S_FIX from
+   registers and "a load may use the page" made in M1). First its full proof round: the differential bench, at least
+   1,200 programs over every mix (tlb, tlbs, tlbx, sys, pg included), the tb75 sets, planted faults, the latency loops,
+   the replays with Real3D identical. Then the six zero-cycle timing forms of cpu-func NOTES 14, each proved the same way.
+2. **Cache misses: the posted store miss first** (a store miss that does not wait for its word, as today's core
+   posts), before write-validate in full. Zero cycles against today's core, the same proof, speed measured.
+3. **Held, not built:** load-use back to 3, and a shorter single FP unit. They wait for timing.
+4. **The CPU's slack is checked only in the full chip.** The gate is the complete new CPU in the real core, not a
+   fit alone, an island probe or the BUS = 0 prototype probe: the board tree (sm3-builds/cpu-func-brd, m3_system's
+   CPU_NEW) with the system clock at 135 MHz, every path at its real constraint, nothing relaxed. Every report: the
+   CPU's own worst setup and hold at every corner, the whole chip's worst a clock, the failing endpoints by block,
+   and the chip's ALM, LAB and M10K fill, on seeds 1-3. The rest-relaxed form is a diagnostic beside it at most.
+   **G3 as written above (the probe, the rest relaxed) is retired as the gate from here** and carried over in the
+   gate table as a record.
+- Kept: zero added cycles against today's core except the items decided above; today's behaviour with the 603e
+  manual as the authority; at least about 1,200 ALM free against today's 13,328 in chip figures.
+- **Every change is judged by game speed against today's core**: busy a frame on the replays at 200 MHz, and as the
+  board has it (new at 135 against today's at 140), with every result.
+- Stop and report: a fit that passes timing in the full chip; anything that needs an added cycle; a change that
+  costs timing badly.
+
 ## What moves on without asking (decided 2026-11-30)
 - A version that passes G1-G4 moves on to the next step without waiting.
 - Small ALM increases are fine without asking, provided the projected total for the finished CPU still leaves about

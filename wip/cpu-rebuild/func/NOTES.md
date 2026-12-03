@@ -8,6 +8,22 @@ nothing committed.
 
 ## Handover (kept current)
 
+**2026-12-03, decisions (binding; also in cpu-rebuild/PLAN.md).**
+1. f26w is carried forward: its full proof round first (the differential bench, 1,200 programs or more over every mix,
+   the tb75 sets, planted faults, the latency loops, the replays with Real3D identical), then the six zero-cycle timing
+   forms of section 14, each proved the same way.
+2. Cache misses: the posted store miss first (a store miss that does not wait for its word, as today's core posts),
+   before write-validate in full. Zero cycles against today's core, the same proof, speed measured.
+3. Held, not built: load-use back to 3 and a shorter single FP unit. They wait for timing.
+4. The CPU's slack is checked only in the full chip: the complete new CPU in the real core (the board tree with
+   CPU_NEW, the system clock at 135 MHz, every path at its real constraint, nothing relaxed), seeds 1-3, with the CPU's
+   own worst setup and hold at every corner, the chip's worst a clock, the failing endpoints by block and the chip's
+   ALM, LAB and M10K fill. Alone fits, island probes and the BUS = 0 probe are not the gate (section 14's pT fits are
+   a record). The rest-relaxed form may run beside it as a diagnostic.
+- Kept: zero added cycles against today's core except decided items; the manual as the authority; every change judged
+  by busy a frame on the replays at 200 MHz and as the board has it (new at 135, today's at 140); at least about
+  1,200 ALM free against today's 13,328 in chip figures; paper first, then the full proof.
+
 **2026-12-03, evening (sections 11-14; read this first).** rtl/ipipe.sv is **f25** (rtl/frz/ipipe_f25.sv): the data
 side's translation replaced (parameter TLBX, 1 with BUS; 0 builds the page guess), plus four cycle fixes behind
 localparams (UDM, MFA, FWF, SSM) and three behaviour fixes (FP unavailable's priority, stwcx. without the reservation
