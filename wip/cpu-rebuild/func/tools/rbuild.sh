@@ -11,7 +11,7 @@ if [ $K = ref ]; then
      $C/ppc_icache.sv $C/ppc_dcache.sv $C/ppc_cpu.sv"; D=""; V=$A/rep/pub.vlt
 else
   R=$A/rtl
-  F="$C/ppc_cache_pkg.sv $C/ppc_fpu_pkg.sv ${IP:-$R/ipipe.sv} $R/cf_cpu.sv ${FX:-$R/cf_fpx.sv} $R/cf_fpu_units.sv $R/cf_fpu_fma.sv $R/cf_fpu_sfn5.sv $R/cf_fpu_pre.sv
+  F="$C/ppc_cache_pkg.sv $C/ppc_fpu_pkg.sv ${IP:-$R/ipipe.sv} $R/cf_cpu.sv ${FX:-$R/cf_fpx.sv} ${UN:-$R/cf_fpu_units.sv} ${FM:-$R/cf_fpu_fma.sv} $R/cf_fpu_sfn5.sv $R/cf_fpu_pre.sv
      $C/ppc_fpregfile.sv $C/ppc_fpu_misc.sv $C/ppc_fpu_fpscr.sv $C/ppc_fpu_ldst.sv $C/ppc_fpu_div.sv $C/ppc_fpu_rsqe.sv $C/ppc_fpu_lzc.sv
      $A/../cpu-rebuild/tree/rtl/cpu/ppc_regfile.sv"; D="+define+CPU_NEW +define+CF_FP -CFLAGS -DCPU_NEW"; V=$A/rep/pub_new.vlt
 fi

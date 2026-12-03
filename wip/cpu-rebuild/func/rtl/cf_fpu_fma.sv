@@ -185,7 +185,8 @@ module cf_fpu_fma
   output logic            out_div,    // the result is the iterative unit's
   output logic [63:0]     out_res,
   output fpu_flags_t      out_flags,
-  output logic            out_sv      // (c1) out_res is a single value (fpu_sgl_val), a register beside out_res
+  output logic            out_sv,     // (c1) out_res is a single value (fpu_sgl_val), a register beside out_res
+  output logic            out_wr_nx   // (c5) out_flags.wr's input: the write enable of the result on out_* next cycle
 );
   // (R140) the restructurings' own checks; R140_NOCHK turns them off for the planted-fault runs
 `ifdef R140_NOCHK
@@ -1748,6 +1749,9 @@ module cf_fpu_fma
     end
   end
   assign out_sv = out_flags_sv;
+  // (c5) the next result's write enable, from registers: the fast port's flags (its units' output registers) or the
+  // double unit's side data (r6_q.sd, which stands for the op's three clocks to out_*)
+  assign out_wr_nx = x_valid ? x_flags.wr : wr8;
 
   // synthesis translate_off
   // MC's rule, checked: no data register is loaded twice within three clocks (R8: by this unit's own results)

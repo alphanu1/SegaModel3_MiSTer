@@ -130,6 +130,9 @@ package ipk;
     logic        fp, fsg, fdw, p4, frc;
     logic [5:0]  fk;
     logic [6:0]  fac;
+    // (c6) the single unit's route as the decode knows it (fpu_fast_route's op part): [4] always (frsqrte), [3] the op may go
+    // when single, [2:0] the operands it tests (frA frB frC). RR's route is then these bits and the operands' single bits
+    logic [4:0]  frt;
   } uop_t;
   // (v50) group C in srn's four bits, which only mtsr uses (as its segment number): no field added to the uop. On a load or
   // a store: [0] byte-reversed, [1] lwarx / stwcx. (stwcx. is a store with cmp: CR0 is written as a compare's field),
@@ -975,6 +978,15 @@ module ipipe
                  endcase
       endcase
     end
+    u.frt = 5'd0;
+    if (!u.ld && !u.st && u.fk[5:4] == 2'd0)
+      case (fma_op_t'(u.fk[3:0]))
+        FMA_RSQRTE:                               u.frt = 5'b10000;
+        FMA_ADD, FMA_SUB:                         u.frt = 5'b01110;
+        FMA_MUL:                                  u.frt = 5'b01101;
+        FMA_MADD, FMA_MSUB, FMA_NMADD, FMA_NMSUB: u.frt = 5'b01111;
+        default:                                  u.frt = 5'b00000;
+      endcase
     if (!ok) begin u = u0; u.ill = 1'b1; end
     fpdec = u;
   endfunction
@@ -2817,11 +2829,30 @@ module ipipe
   // age by one
   wire        age_hit = ULRU && lk_any && m1_v && (m1.ld || m1.st) && run_d;
   wire        age_new = ULRU && ((sh_q[S_TC] && !t_fq && tc_wr) || tx_wr || (exc_q && wb_x == 2'd2 && pf_v && srr1_q[4] && pf_pr == srr1_q[14]));
-  wire [1:0]  age_e   = age_new ? du_vic : lk_ue;
+  wire [1:0]  age_e   = age_new ? du_vic : lk_ue;      // (simulation's check of c6's form below)
+  // (c6) the two updates made side by side (a new entry at du_vic, a hit at lk_ue) and chosen by age_new / age_hit last:
+  // age_new (S_TC's or the fix cycle's entry, behind the page compare uxw) no longer goes through age_e, the 4-way read of
+  // du_age and the compares (rc4: wb_ea / ma_ph / wb_ma -> du_age, 12 levels, -3.7 ns)
+  logic [3:0][1:0] dan, dah;
+  always_comb for (int e = 0; e < 4; e++) begin
+    dan[e] = (2'(e) == du_vic) ? 2'd0 : (du_age[e] < du_age[du_vic]) ? du_age[e] + 2'd1 : du_age[e];
+`ifdef DAH_BREAK
+    dah[e] = (2'(e) == lk_ue) ? 2'd0 : du_age[e];      // (planted: a hit does not age the younger entries)
+`else
+    dah[e] = (2'(e) == lk_ue) ? 2'd0 : (du_age[e] < du_age[lk_ue]) ? du_age[e] + 2'd1 : du_age[e];
+`endif
+  end
   always_ff @(posedge clk)
     if (rst) du_age <= {2'd3, 2'd2, 2'd1, 2'd0};
-    else if (age_hit || age_new)
-      for (int e = 0; e < 4; e++) du_age[e] <= (2'(e) == age_e) ? 2'd0 : (du_age[e] < du_age[age_e]) ? du_age[e] + 2'd1 : du_age[e];
+    else if (age_new) du_age <= dan;
+    else if (age_hit) du_age <= dah;
+`ifdef VERILATOR
+`ifndef DAH_BREAK
+  logic [3:0][1:0] da_ref;
+  always_comb for (int e = 0; e < 4; e++) da_ref[e] = (2'(e) == age_e) ? 2'd0 : (du_age[e] < du_age[age_e]) ? du_age[e] + 2'd1 : du_age[e];
+  always_ff @(posedge clk) if (!rst && (age_new || age_hit) && da_ref != (age_new ? dan : dah)) $fatal(1, "c6: the ages by candidates differ from the ages by age_e");
+`endif
+`endif
   // (TLBX) by the lookup's kind: real mode's WIMG is 0011 (603e 3.5: nothing inhibited, a touch does nothing); a BAT's
   // from its lower word, a store let through by PP = 10; an entry's as before
   wire        lk_wi = !TX ? lk_any && du_wi[lk_ue] : lk_real ? 1'b0 : lk_bat ? db_at[lk_bn][1] : lk_any && du_wi[lk_ue];      // (v50) the lookup's page's W | I, W | I | G (v60: by number)

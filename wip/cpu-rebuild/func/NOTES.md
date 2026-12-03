@@ -1726,3 +1726,54 @@ sets at v89c's cycle counts, memory-port 51 / 16 / 16, ev / iev / ist 16); **rep
 | c3 | 41,020 / 41,024 / 41,081 | +310 / +314 / +371 | +410 to +530 against b1 (s2 / s3: +534 / +517): E1-E7, the slot, the multiply's cycle |
 | c4 | 41,028 / 40,939 / 41,021 | +318 / +229 / +311 | -85 to +8 against c3 |
 | the rule: about 1,200 free at the end | 39,510 | | about 1,430-1,520 still to come out after closure |
+
+## 28. c5: the forward's write enable a cycle ahead, the slot's compare and the pending selects with the issue last, fsel and stfs split into EX (2026-12-03, night)
+
+**The line, written plainly** (section 27's last ledger row had it wrong: it took 1,200 off the line a second time).
+The part has 41,910 ALM. **The line is 40,710 ALM: about 1,200 free**, the rule of 2026-12-03; c4's chip is 229-318
+over it. **The expectation for the finished rebuild was 94-96 % full: 39,395-40,234 ALM**, 705-1,633 under c4's
+figures. "39,510" and "1,430-1,520 still to come out" in section 27 are withdrawn.
+
+Paper (c4's fits, tools/grp.py and the union of the three seeds' cpu_worst.txt). Each form is zero cycles: it moves
+logic or makes a value a cycle ahead from the same inputs.
+
+| family (rc4, worst of three seeds) | form (c5) | levels before -> after (counted) | ALM (estimate) |
+|---|---|---|---|
+| h.ld -> the issue -> h_ld -> ca -> the slot's three compares -> sw_a (10, -4.10, s1) | the compare made for both candidates (n_fa, ha_n), h_ld last (as c4 did for the other selects) | 10 -> h_ld + 1 (about 7) | +5 |
+| out_flags.wr -> fo_a -> rr_a / rr_sa -> the route -> h_can -> fz -> the issue -> h.*, mv_q, oa / ob, fa_q, s_l*, pend (7-9, -3.0 to -3.6, about 400 endpoints on s3) | fwo_a / b / c: fw_* and the next result's write enable, a register; the units give that enable a cycle ahead (f_wr1 = out_flags.wr's own input: x_flags.wr, the fast units' output registers, or wr8 from the double unit's side data r6_q.sd) | the output register's flag leaves RR: rr_a 2 -> 1 LUT from registers, the issue one level less | +3 registers, +5 |
+| fw_a -> RR's choice -> stfs's conversion -> sd_q (7-10, -3.45, 43) | stfs split at ppc_fpu_ldst's own PIPE point: its case, shift and 873 bit as registers at issue (frS's value is fa_q), the shift and the word's choice in EX into m1_sd | RR: 7-10 -> about 4; EX: fa_q -> shift (3) -> choice -> m1_sd's choice | -20 (sd_q's 32 registers go, 8 come) |
+| fw_a -> frA's NaN / zero tests -> fsel's choice -> mv_q (7-8, -3.4, 130) | mv_q takes frC for fsel (frB otherwise) by the op alone; EX chooses between mv_q and fb_q with the test record's a_nan, a_zero, a_s (already registered) | RR: 7-8 -> 2-3; EX +1 into ms_res | 0 |
+| u_c / o_p -> p_clr -> pend_pre (32 bits) -> [n_fa] -> pn_* (10, -3.2) | pend_pre's bit written out: the registered bit's 32-way read and the port's clear of that FPR side by side, the clear meeting the bit at the end | 10 -> about 7 | 0 to +10 |
+
+Checks in simulation: fwo_* against fw_* && o_fl.wr every cycle with an FP head; the store word in two parts against
+EX's one-part conversion (c1's check, kept); the small unit's value against ppc_fpu_misc from EX's operands (kept). Plants
+(16 programs each, seeds 18001 on): FWO (the next result's write enable not taken), PNX (the port's clear not looked
+at), SWC (the slot's compare made for the staying head whatever loads), FSL (fsel's frC not taken), FST (stfd's words
+swapped, now in EX). Quartus 17 stopped with an internal error (VRFX, veriname_elab.cpp line 836) on the first form,
+which had pnx / swc as functions reading the module's signals; with every input an argument it maps.
+
+**c5's proof, as far as it has run** (logs/proof_c5.txt, seeds 18001 on): all, int, fpchk, pg, tlb 200 of 200; replays
+to the cycle c4's (2,693,676 / 1,938,186 busy cycles a frame at 200; board-like 1.1498 / 0.8243 against today's 0.9743 /
+0.7155); Daytona 2 Real3D 4 of 4 at 200 and 3 of 3 at 135 / 140. Quick check before it (tools/qchk.sh, new): 16
+programs (fpchk, all, sys, int, 17001-17004) SAME and equal to c4 to the cycle, every check silent. Plants (logs/plant.txt):
+PNX 16 (fpchk), FST 16 (all), FSL 16 (all); FWO 0 and SWC 1 of 16 on the old mixes, so gen.py has three directed
+blocks from seed 19000 on (older seeds byte-identical, checked on 15001-18001): vez_blk (VE or ZE set, an invalid op or
+a zero divide, its FPR read at once: FWO 16 of 16), swc_blk (a single op, a double op a cycle later, one to five integer
+adds whose rA field names the single op's FPR, then a store of the double's FPR: SWC 16 of 16; the first form with the
+double op first gave 0, the single op waits behind it and the double's result is then near), rc1_blk (the FPSCR cleared
+with mtfsfi, an Rc = 1 op that raises an exception, mfcr: for c6's FPW). c5 unplanted on 19001-19008 (fpchk, all): 16
+of 16 SAME.
+
+### 28.1 c6 on paper (built and quick-checked while c5 fitted)
+
+| family (rc4) | form (c6) | levels before -> after (counted) | ALM (estimate) |
+|---|---|---|---|
+| u_k / c_p -> c_t -> fpw_rdy -> dv_end -> run_n -> wb_res and the hold (10-11, -3.4, 79 endpoints) | fpw_rdy a register: the same test on the next cycle's state, from the state block's next values (u_v, u_k, c_p written out as uv_n, uk_n, cp_n; e_p, o_p, w_v as e_in, o_n, wb_cw) | the WB side's from a register: 11 -> about 6 | +10 to +20 |
+| the route in the issue: h.fk -> fast_n (two levels an operand) -> rr_sgl -> h_can -> fz (in every issue family) | the decode's route bits in the uop (frt: always / may go when single / the operands it tests), one LUT an operand and one for the AND | rr_sgl 3 -> 2 | +5 (5 bits a uop: the queue MLAB, d, h) |
+| wb_ea / ma_ph / wb_ma -> uxw -> age_new -> age_e -> du_age[age_e] -> compares -> du_age (12, -3.7) | both updates (a new entry at du_vic, a hit at lk_ue) made side by side, chosen by age_new / age_hit last | 12 -> about 7 | +5 |
+
+Checks: fpw_q against the test in the cycle, every cycle; rr_sgl against fast_n of the op on every FP head; the ages by
+candidates against the ages by age_e. Plants: FPW (the result's arrival not waited for: 0 of 16 on fpchk 19001 before
+rc1_blk, 16 of 16 with it), FRT (frC's bit not tested), DAH (a hit does not age: the LRU changes only which entry a miss
+replaces, so it shows in cycles, not results; observed with qchk against c5's cycles). Quick check: 18 programs (fpchk,
+all, sys, int, tlb, pg, 17001-17003) SAME and equal to c4 to the cycle.

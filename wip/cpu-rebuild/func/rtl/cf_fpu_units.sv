@@ -144,7 +144,8 @@ module cf_fpu_units
   output logic            out_div,
   output logic [63:0]     out_res,
   output fpu_flags_t      out_flags,
-  output logic            out_sv      // (c1) out_res is a single value (fpu_sgl_val)
+  output logic            out_sv,     // (c1) out_res is a single value (fpu_sgl_val)
+  output logic            f_wr1       // (c5) the write enable of the result on out_* next cycle (with f_due1)
 );
 
   localparam int L   = fma_latency(P1A, P2, P3, P4A, P5A, P5, P6A, P6, P7);   // cf_fpu_fma, in_valid to result
@@ -317,7 +318,7 @@ module cf_fpu_units
     .inj_exc (inj_exc), .inj_invalid (inj_invalid), .inj_zdiv (inj_zdiv), .inj_tag (inj_tag),
     .x_valid (x_valid), .x_tag (x_tag), .x_res (x_res), .x_flags (x_flags), .x_sv (x_sv),
     .out_valid (out_valid), .out_tag (out_tag), .out_div (out_div), .out_res (out_res),
-    .out_flags (out_flags), .out_sv (out_sv)
+    .out_flags (out_flags), .out_sv (out_sv), .out_wr_nx (f_wr1)
   );
 
   // ------------------------------------------------- write-port schedule

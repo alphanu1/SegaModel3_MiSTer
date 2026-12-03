@@ -63,6 +63,10 @@
 // cycles after it issued, so the word is in by then (or on o_res in that very cycle). An stfd's second step goes on the
 // same slot.
 //
+// (c5) Timing forms, zero cycles: the forward's value select carries the next result's write enable (fwo_*, from the
+// units' f_wr1); the slot's frS compare made for both candidates; the pending selects read the bit and the port's clear
+// side by side; fsel's choice and stfs's shift moved to EX (from mv_q / fb_q and ppc_fpu_ldst's own registers).
+//
 // Not built: FE0 / FE1 other than 00 (today's core makes them precise; all three games run with 00: R30); the FP store
 // slot (a store takes its data from the FPR file or a forward as it issues).
 
@@ -247,6 +251,10 @@ module cf_fpx
   // W clears that FPR's pending bit in this cycle; by_* W writes it; pn_* it was pending as the cycle began; the WAW
   // cover ow_d: the result in this cycle is frD's and is written from o_res (when W does not write: !w_v here)
   logic        fw_a, fw_b, fw_c, fw_d, cw_a, cw_b, cw_c, cw_d, by_a, by_b, by_c, pn_a, pn_b, pn_c, pn_d, ow_d;
+  // (c5) fwo_*: fw_* and the result's write enable (o_fl.wr), made the cycle before from the units' next result's
+  // (f_wr1): the operand choice no longer waits on the output register's flags (rc4_s3: out_flags.wr -> RR's choice ->
+  // the route -> fz -> the issue, -3.6 ns, 71 + 64 + 30 endpoints)
+  logic        fwo_a, fwo_b, fwo_c;
   wire  [4:0]  ha_n = f_a(h), hb_n = h.rb, hc_n = f_c(h), hd_n = h.rd;
   // "the value is a single" (fpu_sgl_val), made once a value where it enters and chosen with the operand
   function automatic logic fast_n(input fma_op_t op, input logic single, input logic ra, rb, rc);      // fpu_fast_route from the bits
@@ -258,7 +266,7 @@ module cf_fpx
       default:                                  fast_n = 1'b0;
     endcase
   endfunction
-  wire         fo_a = fw_a && o_fl.wr, fo_b = fw_b && o_fl.wr, fo_c = fw_c && o_fl.wr;      // o_res taken
+  wire         fo_a = fwo_a, fo_b = fwo_b, fo_c = fwo_c;      // o_res taken (c5: registers)
 `ifdef FBY_BREAK
   wire         bw_a = 1'b0;      // (planted: W's write not forwarded into port A)
 `else
@@ -302,7 +310,13 @@ module cf_fpx
   wire           h_cvt  = k_cvt(h, fpscr_q[5]);
   wire           h_div  = h_unit && h.fk[4];
   wire           h_rrk  = h_unit && !h.fk[4] && !h_cvt && !h.cont;      // sent from RR: the single unit, the estimate pipe, the double unit
-  wire           rr_sgl = fast_n(fma_op_t'(h.fk[3:0]), h.fsg, rr_sa, rr_sb, rr_sc);
+  // (c6) from the decode's route bits (h.frt) and the operands' single bits: one LUT an operand, one for the AND (c5:
+  // fast_n of h.fk, two levels an operand)
+`ifdef FRT_BREAK
+  wire           rr_sgl = h.frt[4] | (h.frt[3] & h.fsg & rr_sa & rr_sb);      // (planted: frC's bit not tested)
+`else
+  wire           rr_sgl = h.frt[4] | (h.frt[3] & h.fsg & (!h.frt[2] | rr_sa) & (!h.frt[1] | rr_sb) & (!h.frt[0] | rr_sc));
+`endif
   wire           ex_unit  = ex_v && k_unit(ex);
   wire           ex_upend = ex_unit && !ex_sent;      // EX holds a conversion or a divide, sent as it leaves
   wire           ex_cvt   = k_cvt(ex, fpscr_q[5]);
@@ -322,7 +336,7 @@ module cf_fpx
 `endif
   // (c1) the units: the single unit, the estimate pipe and the double unit take the head's op, tag and single bit; the
   // issue and the route are on their valid bits only. The conversion port takes EX's op and tag on ports of its own.
-  logic        o_due1;
+  logic        o_due1, o_wr1;
   logic [4:1]  o_due;
   cf_fpu_units #(.TAGW(5), .CVP(1'b1), .C1(1'b1)) u_units (
     .clk, .rst,
@@ -332,7 +346,7 @@ module cf_fpx
     .f_fast_ok(ok_fast), .f_cvt(cv_go), .f_cvt_ok(ok_cvt), .f_cvt_ok1(ok_cvt1), .f_dbl_ok(ok_dbl),
     .d_start(dv_go), .d_op(div_op_t'(ex.fk[1:0])), .d_single(ex.fsg), .d_ctl(fpscr_q[7:0]), .d_a(fa_q), .d_b(fb_q), .d_tag(ex.rd),
     .d_busy, .d_inj_req(d_inj),
-    .out_valid(o_v), .out_tag(o_tag), .out_div(o_div), .out_res(o_res), .out_flags(o_fl), .out_sv(o_sv));
+    .out_valid(o_v), .out_tag(o_tag), .out_div(o_div), .out_res(o_res), .out_flags(o_fl), .out_sv(o_sv), .f_wr1(o_wr1));
 
   // (c1) the small unit and the FPSCR instructions in RR, from RR's choice, into registers as the uop issues (their
   // inputs cannot change between RR and EX: an FPSCR reader or writer issues with nothing outstanding, and nothing FP
@@ -354,7 +368,13 @@ module cf_fpx
     mt_n.hi_lt  = rr_a[62:31] < rr_b[62:31];  mt_n.hi_eq = rr_a[62:31] == rr_b[62:31];
     mt_n.lo_lt  = rr_a[30:0] < rr_b[30:0];    mt_n.lo_eq = rr_a[30:0] == rr_b[30:0];
   end
-  wire [63:0]  mv_n = (misc_op_t'(h.fk[2:0]) == MSC_FSEL && !mt_n.a_nan && (mt_n.a_zero || !mt_n.a_s)) ? rr_c : rr_b;
+  // (c5) fsel: mv_q takes frC and EX chooses between it and fb_q (frB) by the test record's frA bits (rc4: fw_a -> frA's
+  // tests -> the choice -> mv_q, 7-8 levels, -3.4 ns, 130 endpoints)
+`ifdef FSL_BREAK
+  wire [63:0]  mv_n = rr_b;      // (planted: fsel's frC not taken)
+`else
+  wire [63:0]  mv_n = misc_op_t'(h.fk[2:0]) == MSC_FSEL ? rr_c : rr_b;
+`endif
   // EX: ppc_fpu_misc's join (cmp_cr), result and flags, from the registers
   logic [3:0]  ms_crc;
   logic [63:0] ms_res;
@@ -374,7 +394,8 @@ module cf_fpx
         ms_fl.fpcc_we = 1'b1; ms_fl.fprf = {1'b0, ms_crc}; ms_fl.exc.vxsnan = mt_q.a_snan | mt_q.b_snan;
         if (misc_op_t'(ex.fk[2:0]) == MSC_FCMPO) ms_fl.exc.vxvc = (mt_q.a_snan | mt_q.b_snan) ? ~fpscr_q[7] : (mt_q.a_nan | mt_q.b_nan);
       end
-      MSC_FSEL, MSC_FMR: begin ms_fl.wr = 1'b1; ms_res = mv_q; end
+      MSC_FSEL:  begin ms_fl.wr = 1'b1; ms_res = (!mt_q.a_nan && (mt_q.a_zero || !mt_q.a_s)) ? mv_q : fb_q; end
+      MSC_FMR:   begin ms_fl.wr = 1'b1; ms_res = mv_q; end
       MSC_FNEG:  begin ms_fl.wr = 1'b1; ms_res = {~mv_q[63], mv_q[62:0]}; end
       MSC_FABS:  begin ms_fl.wr = 1'b1; ms_res = {1'b0, mv_q[62:0]}; end
       MSC_FNABS: begin ms_fl.wr = 1'b1; ms_res = {1'b1, mv_q[62:0]}; end
@@ -388,20 +409,23 @@ module cf_fpx
   // in crf (bits 25:23), mcrfs's crfS in bi[4:2] (bits 20:18); mtfsfi's IMM in imm[15:12]; mtfsb0 / mtfsb1's crbD in rd
   ppc_fpu_fpscr u_fs (.op(fs_op_t'(h.fk[2:0])), .fpscr_in(fpscr_q), .flags('0), .fm({h.bo[3:0], h.bi[4:1]}), .frb_lo(rr_b[31:0]),
                       .fld(h.fk[2:0] == 3'(FS_MCRFS) ? h.bi[4:2] : h.bo[4:2]), .imm(h.imm[15:12]), .bitn(h.rd), .fpscr_out(fs_new), .cr1(fs_cr1), .crf(fs_crf));
-  // stores: frS's word for this step (stfd: the high word, then the low; stfs: converted; stfiwx: the low word), in RR
+  // stores: frS's word for this step (stfd: the high word, then the low; stfs: converted; stfiwx: the low word). (c5)
+  // stfs's conversion split where ppc_fpu_ldst's PIPE splits it: its case, shift and frS (= fa_q: Quartus merges the two)
+  // into registers as the uop issues, the shift and the word's choice in EX from them (rc4: fw_a -> RR's choice -> the
+  // conversion -> sd_q, 7-10 levels, -3.45 ns)
   logic [31:0] stfs_w;
-  ppc_fpu_ldst #(.PIPE(1'b0)) u_stfs (.clk, .lfs_word(32'd0), .lfs_dbl(), .stfs_dbl(rr_a), .stfs_en(1'b1), .stfs_word(stfs_w));
+  ppc_fpu_ldst #(.PIPE(1'b1)) u_stfs (.clk, .lfs_word(32'd0), .lfs_dbl(), .stfs_dbl(rr_a), .stfs_en(iss), .stfs_word(stfs_w));
 `ifdef FST_BREAK
-  wire [31:0] sd_n = h.fsg ? stfs_w : (h.fdw && h.p4) ? rr_a[63:32] : rr_a[31:0];      // (planted: stfd's words swapped)
+  wire [31:0] sd_x = ex.fsg ? stfs_w : (ex.fdw && ex.p4) ? fa_q[63:32] : fa_q[31:0];      // (planted: stfd's words swapped)
 `else
-  wire [31:0] sd_n = h.fsg ? stfs_w : (h.fdw && !h.p4) ? rr_a[63:32] : rr_a[31:0];
+  wire [31:0] sd_x = ex.fsg ? stfs_w : (ex.fdw && !ex.p4) ? fa_q[63:32] : fa_q[31:0];
 `endif
   // their registers: EX's view of them
   logic [3:0]  fs_cr1_q, fs_crf_q;
-  logic [31:0] fs_new_q, sd_q;
+  logic [31:0] fs_new_q;
   always_ff @(posedge clk) if (iss) begin
     mt_q <= mt_n; mv_q <= mv_n;
-    fs_new_q <= fs_new; fs_cr1_q <= fs_cr1; fs_crf_q <= fs_crf; sd_q <= sd_n;
+    fs_new_q <= fs_new; fs_cr1_q <= fs_cr1; fs_crf_q <= fs_crf;
   end
   wire         ms_sv = fpu_sgl_val(ms_res);      // (c4) for W's bit, made in EX before qm_c's write
   // what EX's uop writes into the CR field it names: a compare's LT GT EQ UN; mcrfs's field; an Rc = 1 move's or FPSCR
@@ -413,7 +437,7 @@ module cf_fpx
   wire [3:0] ms_crx = ms_crc;
 `endif
   assign ex_crv = ex_cmp ? ms_crx : ex.fk[5:4] == 2'd3 ? (ex.fk[2:0] == 3'(FS_MCRFS) ? fs_crf_q : fs_cr1_q) : fpscr_q[31:28];
-  assign ex_sd = sd_q;
+  assign ex_sd = sd_x;
   // loads: lfs's word made a double as it retires; lfd's high word kept from its first step
   logic [63:0] lfs_d;
   logic [31:0] lh_q;
@@ -546,6 +570,23 @@ module cf_fpx
   assign cr_fl = fpu_flags_t'(cr_w[FLW+63:64]);
   wire           wn_w = wn_v && (wb.ld || cr_fl.wr);      // ... and writes it
   wire [QB-1:0]  e_in = (o_dir || e_adv) ? e_i + 1'b1 : e_i;   // E's oldest next cycle
+  // (c5) pend_pre's bit r, written out: the registered bit (pend, or pend_c at a flush) and the port's clear of r side by
+  // side, so the clear (p_clr: E's and the output register's state, 4-5 levels) meets the bit's 32-way read at the end
+  // instead of going through every bit before it (rc4: u_c / o_p -> pn_*, 10 levels, -3.2 ns)
+  // (every input an argument: Quartus 17's elaboration stops on a function that reads the module's signals)
+  wire           pk_ex = !kill_all && ex_kw && k_fpr(ex);
+  wire [31:0]    pk_v  = kill_all ? pend_c : pend;
+  function automatic logic pnx_f(input logic [4:0] r, input logic [31:0] pv, input logic clr, input logic [4:0] prd, input logic kx, input logic [4:0] kr);
+`ifdef PNX_BREAK
+    pnx_f = pv[r] && !(kx && kr == r);      // (planted: the port's clear not looked at)
+`else
+    pnx_f = pv[r] && !(clr && prd == r) && !(kx && kr == r);
+`endif
+  endfunction
+  wire           pnx_na = pnx_f(n_fa, pk_v, p_clr, p_rd, pk_ex, ex.rd), pnx_ha = pnx_f(ha_n, pk_v, p_clr, p_rd, pk_ex, ex.rd);
+  wire           pnx_nb = pnx_f(n_fb, pk_v, p_clr, p_rd, pk_ex, ex.rd), pnx_hb = pnx_f(hb_n, pk_v, p_clr, p_rd, pk_ex, ex.rd);
+  wire           pnx_nc = pnx_f(n_fc, pk_v, p_clr, p_rd, pk_ex, ex.rd), pnx_hc = pnx_f(hc_n, pk_v, p_clr, p_rd, pk_ex, ex.rd);
+  wire           pnx_nd = pnx_f(n_rd, pk_v, p_clr, p_rd, pk_ex, ex.rd), pnx_hd = pnx_f(hd_n, pk_v, p_clr, p_rd, pk_ex, ex.rd);
 `ifdef CWT_BREAK
   wire           wt_k = 1'b0;      // (planted: a staying head does not take the write of its FPR)
 `else
@@ -559,10 +600,10 @@ module cf_fpx
     os_b <= h_ld ? ((p_we && p_rd == n_fb) ? p_sv : !rf_b[64]) : ((wt_k && p_we && p_rd == hb_n) ? p_sv : os_b);
     os_c <= h_ld ? ((p_we && p_rd == n_fc) ? p_sv : !rf_c[64]) : ((wt_k && p_we && p_rd == hc_n) ? p_sv : os_c);
     // (c4) each select made for both candidates and chosen by h_ld last; the issue's own pending bit (the set) last of all
-    pn_a <= h_ld ? (pend_pre[n_fa] || (p_set && h.rd == n_fa)) : (pend_pre[ha_n] || (p_set && h.rd == ha_n));
-    pn_b <= h_ld ? (pend_pre[n_fb] || (p_set && h.rd == n_fb)) : (pend_pre[hb_n] || (p_set && h.rd == hb_n));
-    pn_c <= h_ld ? (pend_pre[n_fc] || (p_set && h.rd == n_fc)) : (pend_pre[hc_n] || (p_set && h.rd == hc_n));
-    pn_d <= h_ld ? (pend_pre[n_rd] || (p_set && h.rd == n_rd)) : (pend_pre[hd_n] || (p_set && h.rd == hd_n));
+    pn_a <= h_ld ? (pnx_na || (p_set && h.rd == n_fa)) : (pnx_ha || (p_set && h.rd == ha_n));
+    pn_b <= h_ld ? (pnx_nb || (p_set && h.rd == n_fb)) : (pnx_hb || (p_set && h.rd == hb_n));
+    pn_c <= h_ld ? (pnx_nc || (p_set && h.rd == n_fc)) : (pnx_hc || (p_set && h.rd == hc_n));
+    pn_d <= h_ld ? (pnx_nd || (p_set && h.rd == n_rd)) : (pnx_hd || (p_set && h.rd == hd_n));
 `ifdef CFS_BREAK
     fw_a <= nx_l && nx_r == ha_n;      // (planted: the forward's select made for the head that stays, whatever loads)
 `else
@@ -570,6 +611,19 @@ module cf_fpx
 `endif
     fw_b <= h_ld ? (nx_l && nx_r == n_fb) : (nx_l && nx_r == hb_n); fw_c <= h_ld ? (nx_l && nx_r == n_fc) : (nx_l && nx_r == hc_n);
     fw_d <= h_ld ? (nx_l && nx_r == n_rd) : (nx_l && nx_r == hd_n);
+`ifdef FWO_BREAK
+    fwo_a <= h_ld ? (nx_l && nx_r == n_fa) : (nx_l && nx_r == ha_n);      // (planted: the next result's write enable not taken)
+    fwo_b <= h_ld ? (nx_l && nx_r == n_fb) : (nx_l && nx_r == hb_n);
+    fwo_c <= h_ld ? (nx_l && nx_r == n_fc) : (nx_l && nx_r == hc_n);
+`elsif CFS_BREAK
+    fwo_a <= nx_l && o_wr1 && nx_r == ha_n;
+    fwo_b <= h_ld ? (nx_l && o_wr1 && nx_r == n_fb) : (nx_l && o_wr1 && nx_r == hb_n);
+    fwo_c <= h_ld ? (nx_l && o_wr1 && nx_r == n_fc) : (nx_l && o_wr1 && nx_r == hc_n);
+`else
+    fwo_a <= h_ld ? (nx_l && o_wr1 && nx_r == n_fa) : (nx_l && o_wr1 && nx_r == ha_n);
+    fwo_b <= h_ld ? (nx_l && o_wr1 && nx_r == n_fb) : (nx_l && o_wr1 && nx_r == hb_n);
+    fwo_c <= h_ld ? (nx_l && o_wr1 && nx_r == n_fc) : (nx_l && o_wr1 && nx_r == hc_n);
+`endif
     cw_a <= h_ld ? (wn_v && wb.rd == n_fa) : (wn_v && wb.rd == ha_n); cw_b <= h_ld ? (wn_v && wb.rd == n_fb) : (wn_v && wb.rd == hb_n);
     cw_c <= h_ld ? (wn_v && wb.rd == n_fc) : (wn_v && wb.rd == hc_n); cw_d <= h_ld ? (wn_v && wb.rd == n_rd) : (wn_v && wb.rd == hd_n);
     by_a <= h_ld ? (wn_w && wb.rd == n_fa) : (wn_w && wb.rd == ha_n); by_b <= h_ld ? (wn_w && wb.rd == n_fb) : (wn_w && wb.rd == hb_n);
@@ -580,11 +634,19 @@ module cf_fpx
   // (c2) the store slot
   // the results 2, 3 and 4 cycles from now (1 to 3 from the next cycle): their numbers follow o_n in order
   wire [QB-1:0] dn2 = o_n + QB'(o_due[1]), dn3 = dn2 + QB'(o_due[2]), dn4 = dn3 + QB'(o_due[3]);
+  // (c5) made for both candidates and chosen by h_ld last (rc4_s1: h.ld -> the issue -> ca -> the compares -> sw_a, 10
+  // levels, -4.10 ns)
+  wire          sv2 = o_due[2] && !u_k[dn2], sv3 = o_due[3] && !u_k[dn3], sv4 = o_due[4] && !u_k[dn4];
+  wire [4:0]    sr2 = rdl[dn2], sr3 = rdl[dn3], sr4 = rdl[dn4];
+  function automatic logic swc_f(input logic [4:0] c, input logic v2, v3, v4, input logic [4:0] r2, r3, r4);
+    swc_f = (v2 && r2 == c) || (v3 && r3 == c) || (v4 && r4 == c);
+  endfunction
 `ifdef SLW_BREAK
   wire         sw_n = o_due[2] || o_due[3] || o_due[4];      // (planted: any result to come taken as frS's)
+`elsif SWC_BREAK
+  wire         sw_n = swc_f(ha_n, sv2, sv3, sv4, sr2, sr3, sr4);                             // (planted: the compare made for the head that stays, whatever loads)
 `else
-  wire         sw_n = (o_due[2] && !u_k[dn2] && rdl[dn2] == ca) || (o_due[3] && !u_k[dn3] && rdl[dn3] == ca) ||
-                      (o_due[4] && !u_k[dn4] && rdl[dn4] == ca);
+  wire         sw_n = h_ld ? swc_f(n_fa, sv2, sv3, sv4, sr2, sr3, sr4) : swc_f(ha_n, sv2, sv3, sv4, sr2, sr3, sr4);
 `endif
   always_ff @(posedge clk) sw_a <= sw_n;
   // (c4) a slotted store has not yet moved into WB: a register (c3 made it from the stages' valids, which put m2_v ->
@@ -771,12 +833,55 @@ module cf_fpx
         $fatal(1, "cf_fpx c1: the small unit's value made in RR differs from EX's");
       if (ex.fk[4] && {fs_new_q, fs_cr1_q, fs_crf_q} != {c_fs_new, c_fs_cr1, c_fs_crf}) $fatal(1, "cf_fpx c1: an FPSCR instruction made in RR differs from EX's");
     end
-    if (ex_v && ex.fp && ex.st && !ex.frc && sd_q != c_sd) $fatal(1, "cf_fpx c1: the store word made in RR differs from EX's");
+    if (ex_v && ex.fp && ex.st && !ex.frc && sd_x != c_sd) $fatal(1, "cf_fpx c5: the store word made in two parts differs from EX's in one");
+    // (c6) the route from the decode's bits against fast_n of the op
+    if (h_v && h.fp && !h.ld && !h.st && h.fk[5:4] == 2'd0 && rr_sgl != fast_n(fma_op_t'(h.fk[3:0]), h.fsg, rr_sa, rr_sb, rr_sc))
+      $fatal(1, "cf_fpx c6: the route from the decode's bits differs from fast_n");
+    // (c5) the forward's value select made ahead with the next result's write enable
+    if (h_v && h.fp && (fwo_a != (fw_a && o_fl.wr) || fwo_b != (fw_b && o_fl.wr) || fwo_c != (fw_c && o_fl.wr)))
+      $fatal(1, "cf_fpx c5: a forward's value select made ahead differs from fw and the output's write enable");
     if (w_v && w_wf && w_sv != fpu_sgl_val(w_val)) $fatal(1, "cf_fpx c1: W's single bit by parts differs (%016X %b, lh %b%b)", w_val, w_sv, lh_z, lh_r);
   end
   // synthesis translate_on
   // WB's Rc = 1 arithmetic op: its result stands at E's head; CR1 is FPSCR[0:3] with its flags
-  assign fpw_rdy = e_ne && e_i == c_t && !u_k[e_i] && !w_v;
+  // (c6) a register: the same test made on the next cycle's state, from the state block's next values written out here
+  // (u_v, u_k, c_p as the block below loads them; e_p, o_p, w_v as e_in, o_n, wb_cw). fpw_rdy went into WB's state machine
+  // and the hold in the cycle (rc4: u_k / c_p -> c_t -> fpw_rdy -> dv_end -> run_n -> wb_res, 10-11 levels, -3.4 ns)
+  logic [QN-1:0] uv_n, uk_n;
+  logic [QB:0]   cp_n;
+  always_comb begin
+    uv_n = u_v; uk_n = u_k; cp_n = c_p;
+    if (o_dir || e_adv) uv_n[e_i] = 1'b0;
+    if (u_v_i || dv_go) begin uv_n[a_i] = 1'b1; uk_n[a_i] = 1'b0; end
+    if (a_p != c_p && u_k[c_i] && !wb_cu) cp_n = c_p + 1'b1;
+    if (wb_cu) cp_n = c_p + (c_t == c_i ? 2'd1 : 2'd2);
+    if (kill_all) begin
+`ifndef FKA_BREAK
+      for (int k = 0; k < QN; k++) if (u_v[k] && !u_c[k]) uk_n[k] = 1'b1;
+`endif
+`ifndef FKL_BREAK
+      cp_n = a_p;
+`endif
+    end else if (ex_kw) begin
+      if (ex_sent) uk_n[a_i - 1'b1] = 1'b1;
+    end
+  end
+  wire [QB-1:0]  cn_i = cp_n[QB-1:0];
+  wire [QB-1:0]  ct_n = (uv_n[cn_i] && uk_n[cn_i]) ? cn_i + 1'b1 : cn_i;
+  logic          fpw_q;
+  always_ff @(posedge clk)
+`ifdef FPW_BREAK
+    fpw_q <= !rst && !wb_cw;      // (planted: the result's arrival not waited for)
+`else
+    fpw_q <= !rst && e_in != o_n && e_in == ct_n && !uk_n[e_in] && !wb_cw;
+`endif
+  assign fpw_rdy = fpw_q;
+  // synthesis translate_off
+`ifndef FPW_BREAK
+  always_ff @(posedge clk) if (!rst && fpw_q != (e_ne && e_i == c_t && !u_k[e_i] && !w_v))
+    $fatal(1, "cf_fpx c6: fpw_rdy made ahead differs (%b)", fpw_q);
+`endif
+  // synthesis translate_on
   assign fpw_cr1 = fs_flg_cr1;
   assign fw_en = p_we; assign fw_idx = p_rd; assign fw_val = p_val; assign fpscr_o = fpscr_q;
   assign fp_idle = f_none;
