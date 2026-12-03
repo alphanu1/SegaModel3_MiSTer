@@ -8,6 +8,35 @@ nothing committed.
 
 ## Handover (kept current)
 
+**2026-12-03, night handover (sections 23-26; read this first).**
+- **Goal now: timing closure** (the author): the complete CPU in the full chip at 135 MHz, nothing relaxed, setup >= 0 at
+  both slow corners and hold >= +0.05 on at least one of seeds 1-3. Loop: the worst CPU family of the last fit -> a
+  zero-cycle form -> the proof -> seeds 1-3 -> a NOTES entry. Stop only for: a form that needs a cycle (beyond the
+  decided ones), the chip over 40,710 with no zero-cycle offset, a fix worse two fits running, or a handover. D side's
+  cycles (write-validate, fill length) held.
+- **Where it is:** c3 = b1 + the issue side from registers (E1-E7) + the narrow store slot + the multiply's cycle
+  (rtl/frz/*_c3.sv; section 25). Proved (1,292 of 1,300 to the end; 8 tlbx are today's assertion). Replays at 200
+  +13.1 % / +10.7 % against today's (b1 +13.7 / +11.9). Chip rc3_s1..3: CPU -4.572 / -3.957 / -4.842 (s100), -4.492 /
+  -3.889 / -4.973 (-40); chip 41,020-41,081 ALM (over the line by 310-371); hold +0.099 or better.
+- **c4** (section 26: the small unit split, the selects with the issue last, the slot's busy as a register): equal to c3
+  in cycles on 12 programs; its proof round (logs/proof_c4.txt) and fits rc4_s1..3 (cpu-func-brd/fits) were running at
+  this handover. Next: read rc4's families (cpu-ref/tools/row.py, tools/grp.py), write section 27, go on with the loop.
+- **Reference row** (section 24, bar off, same tree): today's CPU -3.73 to -4.38 (11.13-11.79 ns); b1 -4.74 to -5.49
+  (12.14-12.90 ns); b1 alone (a record) -5.003 / -5.560, 13,362 ALM alone.
+- **Area is the open stop condition**: c3's chip is over 40,710 by 310-371 and no zero-cycle offset is in hand (pend_c
+  from the stages and pend's decode were not buildable: section 25). Ask before taking the double unit's adders shared
+  or the timing copies out.
+- **Files and tools.** Working copies rtl/ipipe_c.sv (= c4's ipipe + the MC3C plant), rtl/cf_fpx_c.sv (= c4).
+  rtl/cf_fpu_units.sv and rtl/cf_fpu_fma.sv are c3's (behind cf_fpu_units' C1, b1-compatible); b1's own are
+  rtl/frz/cf_fpu_units_b1.sv / cf_fpu_fma_b1.sv. rtl/ipipe.sv and rtl/cf_fpx.sv are still f27 / a1 (the old plant chain
+  diff/plant.sh ... tlbx builds from them; it was still running). New: diff/gen.py blocks from 16000 (fsw, bwp) and 17000
+  (the store slot); diff/plant2.sh, plant3.sh (own build tags and runs folders); diff/lat.py kinds mul_use, fadds_stfd;
+  diff/build2.sh (UN= / FM= for other unit files); sm3-builds/cpu-ref/tools: reffit.sh (the chip fit, bar off, frozen
+  sources), afit.sh (the CPU alone; map, or fit + alone.tcl), row.py (the reference row), split.sh, flat.sh (FP loops),
+  plants_*.sh; sources for fits in cpu-ref/src/{b1,c3,c4}.
+- Known: tb75 BUS seed 14 (51 of 52) as every version since f20. Quartus 17 rejects `wire <typedef> x = ...` (rc3's first
+  launch) and a use before declaration (m2_mw): run cpu-ref/tools/afit.sh NAME SRC (map only) before any chip fit.
+
 **2026-12-03, evening handover (sections 21-22; read this first).**
 - **The FP issue is rebuilt on today's method: rtl/frz/cf_fpx_b1.sv** (paper: section 21; results: section 22). No result
   queue, no hold register: a unit's result is written from the units' output register as it comes, a busy bit an FPR
@@ -1320,3 +1349,336 @@ a program that differs from today's core, hangs or stops on a check).
   logs/plant_b1.out and logs/plant.txt. FSW on `all` is not in that run: to do.
 - **So the round passes everything but three plants that have no catch yet (FSW, BWP, FKL). rtl/cf_fpx.sv is left as
   a1 for that reason**; copy rtl/frz/cf_fpx_b1.sv over it once those three are caught on most of their programs.
+
+## 23. The round of 2026-12-03 (night): the issue side from registers, the store slot, the hard blocks (paper)
+
+Base: f27 (rtl/ipipe.sv) + b1 (rtl/frz/cf_fpx_b1.sv). The reference row (today's core and b1 by the same fit, the bar
+off) is section 24. Everything here is on paper; levels are counted from the RTL and from cB1_s1's node-by-node read of
+its lead path (cpu-review/fits/q_names/names.txt). ALM are chip estimates. Cycles are against today's core and against
+b1. Rule for the round: zero added cycles against today's core except the decided items (the single unit's seventh
+stage, a cycle on the multiply and on the divide); anything else that needs a cycle is reported, not built.
+
+### 23.1 What b1's issue cycle is, read off the fit
+cB1_s1's worst path (-5.328, 12 levels): h.st -> ra_k (the file's read number, one LUT) -> the FPR file's MLAB (0.45 ns
+cell) -> fast_n (the route) -> h_can -> fz -> issue -> the unit port's op (`rr_go ? h.fk : ex.fk`) -> sfn5's has_c ->
+two exponent adds -> r1_q.e0p. Three things are in front of the single unit's first stage that do not belong there: the
+MLAB read, the issue decision (through the op's choice), and the route. The second family (h.st -> h.rd, -3.98) is the
+same start through fz into the head's own load. rRF_s2 (these families taken out of timing) bounds what the issue side
+is worth: -5.65 -> -3.20 at slow 100, -6.19 -> -3.43 at -40 (measured, one seed).
+
+### 23.2 The form (E1-E7)
+**E1. The FPR file read a cycle ahead, into the head's operand registers.** Three registers of 64 bits and the single
+bit (ha, hb, hc: frA or frS, frB, frC of the uop at the head), loaded as the head loads. The MLAB is read in the cycle
+before, at the number of the uop that becomes the head if the head changes: `!h_v ? d : h.more ? h : qm_ne ? x1 : d`.
+Every select of that choice is a register (h_v, h.more, qm_ne); the issue decision is not in it, because when the head
+does not change the registers keep their value. The four cases at the registers' input (one LUT a bit, the case code
+made once a port):
+- the head changes (issue, or the queue was empty): the MLAB's word, or the write port's value if the port writes that
+  FPR in this cycle (write-through: the MLAB gives the old word in its write cycle);
+- the head stays: the register itself, or the port's value when the port writes the head's FPR (a waiting reader picks
+  up its producer's write as it lands);
+- undo (EX's uop put back): EX's operand registers. It issued with its operands ready, and nothing older can write them
+  between (checked in simulation);
+- flush: nothing (the head reloads from the push).
+x1's numbers come from the queue's MLAB (x1 = qm[hp + 1]); reading the FPR MLAB behind it would put two MLAB reads in
+one cycle. So x1's three FP numbers are kept in a register (xf, 15 bits) beside the head: loaded from a second small
+MLAB of the FP numbers alone (qf, written with qm) at hp + 2 on a pop, from the push when it writes that entry, from the
+head on an undo. d's numbers (the decode register) get the same 15 bits as a register beside d. So the read's address is
+one LUT from registers, then the MLAB, then the one-LUT choice into the register.
+**E2. The forward selects as registers.** In RR the operand is `(fw_q & o_wr) ? o_res : byp_q ? W : ha`: six inputs,
+one LUT, two of them registers made the cycle before. fw_q: "the units' result next cycle is this operand's FPR and
+live". cf_fpx keeps the FPR number of each unit op in flight by its number (8 x 5 registers; b1 has it in simulation
+only, sq_rd), cf_fpu_units gives `due[1]` (a result is on the port next cycle: the schedule's own bit, exact by its
+check), and the next result's number is o_p (+1 if a result is out now). o_wr (the result's write enable, from its
+flags) stays in the cycle; it is a register of the output stage. byp_q: "W writes this operand's FPR next cycle", from
+wb's fields as W loads, with W's write enable made as W loads (w_we as a register). Each select is made for the two
+candidates (the head stays, the head changes) and chosen with the head's load code, as the pipeline's own fs_* are.
+Kills: a result killed in the cycle before cannot meet a valid head (a flush or a redirect empties the queue), so
+fw_q takes u_k as it stands.
+**E3. The units' ports off the issue.** The single unit, the estimate pipe and the double unit take op, single bit and
+tag from h directly; the conversion port gets its own op / tag / control from EX (two ports more on cf_fpu_units). Only
+the valid bits carry `iss` and the route. The double unit's operand register loads whenever it may (`!dbl_b`: not in
+the two cycles after a double op, which is what the multi-clock path needs), not on `dbl_i`, so the route and the issue
+leave its 230 enables; its valid (dr_v) still takes both.
+**E4. fz from registers.** fz = `fzr_q | (h_rrk & rsgl & !ok_fast)`. fzr_q is everything that does not depend on this
+cycle's unit result, made the cycle before for the next head (the two candidates, chosen by the load code): a read of
+a pending FPR not covered by next cycle's forward, the WAW wait not covered by next cycle's write, an FPSCR writer in
+flight, an FPSCR reader / writer or a compare with something outstanding, no number free, the divider's block, EX
+holding a unit op, the conversion port's and the divider's own "may take", and `!ok_dbl` for an RR op. In the cycle:
+the route of a single-precision op (rsgl), which needs the forwarded value's single bit, against ok_fast (ok_fast
+implies ok_dbl: a double op in the two cycles before leaves a result due beyond LS). rsgl's inputs are registers:
+the file's bit (ha's), W's bit (w_sv), and the units' result's bit as a new bit of the output register (**out_sv**,
+made in each unit's last stage: the double unit's three-clock last path; the single unit's is 1 by construction,
+checked; the estimate pipe's from its last delay register; the conversion port's from C3's registers:
+`rsp ? 1 : invalid ? !bigp : ia == 0`, beside C4). So rsgl is two LUTs (each operand's bit chosen with the "needed" bit
+folded in, then the AND with fsg and the op's class), and fz three. The WAW cover's "written from o_res this cycle"
+(o_dir) is made the cycle before as well (the next result's op retired by then, E empty, W not writing).
+**E5. The small unit, the FPSCR instructions, the compare's CR field and the store word in RR, into registers.** They
+read only RR's choice (registers -> one LUT) and fpscr_q, which cannot change between RR and EX for them (an FPSCR
+reader issues only with nothing outstanding, and nothing FP issues behind a writer). Their results go into registers at
+RR's end (ms_q: value, flags, CR field; sd_q: the step's store word, stfs converted) and EX writes qm_c and gives
+ex_crv and ex_sd from those registers. EX's FP operand registers then feed the conversion port and the divider alone:
+fc_q goes.
+**E6. E written from registers.** E's MLAB write enable becomes o_v (every result is written into E at o_p; E's
+pointers alone say what is in it). The address and data are already registers.
+**E7. W's single bit by parts.** `w_sv = wb.ld ? (wb.fsg | (lh_sg & wb_w[28:0] == 0)) : cr_sv`, with lh_sg the
+exponent test of lfd's high word made as lh_q loads and cr_sv the small unit's bit carried in qm_c. b1 builds it as
+fpu_sgl_val of w_in behind lfs's conversion (rRF_s2's lead, 11 levels).
+
+### 23.3 The store slot (S)
+An FP store whose frS is pending issues anyway when the slot is free and FPSCR[VE] = FPSCR[ZE] = 0 (every result is
+then written). The slot (one store instruction, its one or two steps) holds frS's number and the words: it takes the
+value at the write port's write of that FPR (stfs converted there; stfd's two words; stfiwx's low word), the write
+that clears the pending bit; younger writers of frS wait for that bit as now, so the capture is the right value. In
+the pipeline the store's data is late in WB's way: a slotted store that reaches M2 -> WB with its word not in goes to
+S_DIV (the state the Rc = 1 FP op and the divide already wait in) and leaves when the slot has it; its word goes into
+wb_sd from the slot (one more input on wb_sd's choice, which already has two). A store whose word is in by M2 -> WB
+loses no cycle. Flushes free the slot (an exception's for a store not retired; a redirect's for EX's). A second FP
+store with frS pending while the slot is held waits in RR as now.
+- Cycles: a gain. b1's bucket "FP: store's frS not ready" is 61,180 / 49,644 cycles a frame (2.6 % / 2.8 % of today's
+  busy frame, measured) and is the ceiling; the slot takes back up to four cycles a store (the store's own way from RR
+  to WB) and lets the uops behind it issue. Estimate -2.0 to -2.6 % / -2.0 to -2.8 % (the review's range, capped by the bucket).
+- Area +80 to +120 ALM (64 bits of words, the capture compare, stfs's conversion at the port, the WB choice).
+- Paths: the capture (p_val -> stfs -> slot) from registers and E's MLAB, about six levels into registers; wb_sd's input
+  +1 level (its two current inputs are registers).
+
+### 23.4 The multiply (M): the decided cycle, v71m's form
+EX loads each DSP block's own input registers from op_xm / op_ym (no LUT between: v54's keep LUTs go); M1 is the
+multiply inside the blocks, block register to block register; M2 the three-way sum and the word, into WB's register's
+own choice (wb_mn) as a divide's quotient is. The class becomes 3 (from WB, as lha's); mullwo's OV and the record
+form's CR0 are made in WB as a divide's are; the record / OE forms keep serializing. Cycles: +0.037 % / +0.097 % of the
+busy frame rigid (cpu-rebuild NOTES 151, a count), still ahead of today's multiply (-0.029 / -0.513). Area about +0 to
++30 (v71m alone +28 against v65; the input registers pack into the blocks). Families: op_xm -> m1_phh / m1_pmd /
+m1_pll (rRF_s2: -1.80 / -1.61 / -0.18, 103 endpoints, one level with 3.6-4.9 ns of route) become block-internal;
+m1_pll -> m2_y / m2_o1 / m2_z1 (-1.23 / -0.82 / -0.71) go (the sum is in M2 from the blocks' output registers).
+
+### 23.5 The ledger of the round
+| piece | cycles against b1 | against today's | chip ALM (estimate) | levels, b1 -> new (counted) | failing families it takes (cB1_s1 / rRF_s2, measured) |
+|---|---|---|---|---|---|
+| E1 head operands a cycle ahead | 0 | as b1 | +140 to +190 (195 registers, a LUT a bit; xf and qf +20) | MLAB read leaves the issue cycle: its path is reg -> LUT -> MLAB -> LUT -> reg | h.st / h.rb -> r1_q, r1m_q, ra_q, dr_* (-5.33 to -4.07, 10-12 levels, about 90 endpoints on seed 1); h.rb -> fb_q (-1.81), h.st -> fa_q (-1.24) |
+| E2 forward selects as registers | 0 | as b1 | +30 to +50 | the operand choice 3-4 -> 1 | the select side of the same families (section 22: "the select side is what leads") |
+| E3 ports off the issue | 0 | as b1 | 0 to +10 (out_sv) | issue -> op choice -> first stage: gone | issue / comb -> has_c (in the lead path above) |
+| E4 fz from registers | 0 | as b1 | +60 to +90 | fz 5-8 -> 3; issue -> head load as the integer side's plus 3 | h.st -> h.* (-3.98 to -3.85, 28 endpoints); h.st -> h_can -> fz -> issue in every lead path |
+| E5 small unit, FPSCR ops, CR field, store word in RR | 0 | as b1 | +30 to +50 (ms_q, sd_q +122 registers, fc_q -64) | EX's logic before qm_c / crl_q / m1_sd: 4-7 -> 0-1 | fb_q -> crl_q (-2.51), fa_q -> m1_sd (-2.12, 29), fb_q -> m1_crv (-1.90), ex.fk / ex.rd / fa_q / fb_q -> qm_c's MLAB (-0.24 to -2.09, about 45) |
+| E6 E's write from registers | 0 | as b1 | 0 | 2-3 -> 0 | o_p -> E's MLAB (-0.03 to -0.99, about 90) |
+| E7 W's single bit by parts | 0 | as b1 | -10 to -30 | 11 -> 3 | wb_res -> w_sv (-3.20, rRF_s2's lead) |
+| S the store slot | -2.0 to -2.6 / -2.0 to -2.8 % (estimate; ceiling the measured bucket) | a gain | +80 to +120 | none on the lead; wb_sd +1 | none |
+| M the multiply's blocks registered | +0.04 / +0.10 % (count) | decided; still ahead of today's multiply | 0 to +30 | 1 level with 4-5 ns route -> inside the block; the sum behind the blocks -> M2 | op_xm -> m1_phh / m1_pmd / m1_pll (103), m1_pll -> m2_y / m2_o1 / m2_z1 (26) |
+| **the round** | **about -2.0 to -2.5 % / -1.9 to -2.8 %** | b1's +13.7 / +11.9 becomes about +11.2 to +11.7 / +9.1 to +10.0 | **+330 to +510** | | |
+
+The area is the cost of the round: b1's chip is 35-193 ALM under the line (40,710), so this round goes over it by about
+150-470 unless something comes out with it. What is on file to take out, none of it in this round: the bar (section
+24 measures it in a placed fit), fctiw / fctiwz out of the double unit (-25), pend_c by the flushed writers' numbers
+(-30), the timing copies section 20 lists.
+
+### 23.6 The hard blocks that are not in this round
+- **The D-cache's M10K reads** (rRF_s2: the tag RAM -> vt_q -2.43 (20), -> co_way -1.80, -> wb_hit -1.67, -> tx_wq,
+  ft_q, sh_q; the data RAMs -> m2_word -0.98 (22), -> wb_dq4, m2_wx): the lookup's address is EX's sum, so the RAMs'
+  output registers would need it a cycle ahead, which does not exist: **a cycle on every load (load-use 4 -> 5), not
+  built**. The ones read in WB's state machine (vt_q, co_way, ft_q, tx_wq: the miss, eviction and snoop states) could
+  have their address a state earlier; they are the D side's state machine, which waits for the decision (fill length,
+  write-validate) and goes in with it.
+- **M10K addresses and enables** (qn -> the I-side RAMs -1.35 (about 150 endpoints over eight blocks); m2_hwa -> the
+  data RAMs -2.06; wb_st -> the data RAMs' write -0.98; rpl_ea_q, run_d, ex_sca, run_e -> RAMs): the front end's fetch
+  enable and the lookup's own address. The integer pipeline's forms; the review (3.4) holds per-path work there until
+  this round's decision.
+- **dm_addr, rpa_q, db_brpn are not RAM ports.** dm_addr is the D side's memory-port address register (to cf_biu and the
+  system bus), loaded in WB's states (cob_q / sh_q -> dm_addr, 3 levels, -0.93 to -1.08, 27 endpoints): D side. rpa_q
+  (the RPA SPR) and db_brpn (the DBATs' upper words) are written from WB with the hold (run_e -> rpa_q -1.07, run_e /
+  exc_q -> db_brpn -1.45 / -0.23): their enables carry run_e's fan-out. A form: the write made a cycle later from
+  registers (the value and the select registered as the mtspr leaves WB), zero cycles if no reader can see the SPR in
+  the next cycle (to check: tlbld right behind mtspr RPA). Translation's forms: held with them.
+- **The translation and alignment paths** (lk_bn -> m2_okb / m2_hwb / m2_pv, rpl_ea_q -> lk_bat / lk_bn, wb_ea -> du_*,
+  ex_sca / run_d -> lk_ea, m2_y): TLBX's families (section 14), held by the round's rule.
+
+### 23.7 Proof for each piece (2b)
+- E1-E7 are zero-cycle against b1, so the strongest check is equality with b1: the replays' busy figures to the digit
+  and the latency loops equal, beside the differential round (1,300 programs, every mix, mtsrin seeds as known), tb75,
+  planted faults at 8 of 16 or more, Daytona 2's Real3D words. Checks in simulation: each register made a cycle ahead
+  against the same thing made in the cycle (operands, selects, pending, fzr_q, out_sv against fpu_sgl_val, xf against
+  x1's fields). Plants: a write-through missed (the head stays), the undo case's operands, a forward select from the
+  wrong candidate, out_sv wrong for a double result, fzr_q's WAW cover, xf not loaded on a push into hp + 1.
+- S: the slot's plants (the capture from the wrong write, the slot not freed by a flush, a second store let in), a
+  directed block in gen.py (a unit op and an FP store of its result right behind, stfd's two steps, a flush between).
+- M: the multiply's plants (the class left at 2; the OV / CR0 from M2), the bench sets' cycle counts change only where
+  a multiply's consumer is within three uops (the decision), the latency loops with a multiply.
+- Then the chip at 135, seeds 1-3, the reference row's flow (section 24).
+
+## 24. The reference row: today's core and b1 in the same fit, the bar off (2026-12-03, night)
+
+**Method.** `sm3-builds/cpu-ref/tools/reffit.sh NAME SEED T|N [SRC]`: cfit.sh's flow (tree135, 135 MHz, the double unit's
+multi-clock lines, dual SDRAM, M3_RELEASE, nothing relaxed) with the CPU's synthesis bar taken out of the fit's own
+Model3.sdc (the condition made false; the fit log says "the bar of 6.667 ns is off") and the CPU's files from a frozen
+folder (cpu-ref/src/b1 = cB1's sources to the byte). T is today's CPU (no M3_CPU_NEW, no CF_FP; the new files are in the
+project because m3_system names cf_cpu in its CPU_NEW branch: the first refT launch failed on that, error 10932). Fits
+in cpu-func-brd/fits/refT_s1..3, refB_s1..3 (refT_s1 and refB_s1 keep their databases). `cpu-ref/tools/row.py` reads
+them: the CPU's own worst a corner (cpurep.tcl), worst path = 7.407 less the slow-corner slack, failing endpoints counted
+over the 8,000 worst (8000 = 8,000 or more), the chip's fill (result.txt), the CPU's ALM (the fit's entity table).
+
+| fit | chip ALM / 41,910 | LABs / 4,191 | M10K | CPU ALM | CPU setup s100 / s-40 / f100 / f-40 | worst path s100 / s-40 (ns) | failing s100 / s-40 | CPU hold s100 / s-40 / f100 / f-40 |
+|---|---:|---:|---:|---:|---|---|---|---|
+| refT_s1 (today's) | 41,405 | 4,191 | 537 | 13,326 | -4.382 / -4.338 / +0.604 / +1.770 | 11.79 / 11.75 | 7,727 / 7,162 | +0.311 / +0.247 / +0.161 / +0.141 |
+| refT_s2 (today's) | 41,468 | 4,191 | 537 | 13,442 | -3.725 / -3.638 / +0.809 / +2.064 | 11.13 / 11.04 | 8,000+ / 7,431 | +0.305 / +0.287 / +0.161 / +0.139 |
+| refT_s3 (today's) | 41,422 | 4,191 | 537 | 13,485 | -3.950 / -3.673 / +1.095 / +2.115 | 11.36 / 11.08 | 7,666 / 7,225 | +0.374 / +0.293 / +0.178 / +0.151 |
+| refB_s1 (b1) | 39,529 | 4,191 | 548 | 12,484 | -4.738 / -5.149 / +1.055 / +2.117 | 12.14 / 12.56 | 4,807 / 4,125 | +0.264 / +0.244 / +0.155 / +0.137 |
+| refB_s2 (b1) | 40,490 | 4,187 | 548 | 12,582 | -4.964 / -5.415 / +1.174 / +2.049 | 12.37 / 12.82 | 4,482 / 3,843 | +0.301 / +0.275 / +0.165 / +0.148 |
+| refB_s3 (b1) | 40,564 | 4,189 | 548 | 12,547 | -5.489 / -5.913 / +0.998 / +1.822 | 12.90 / 13.32 | 4,372 / 4,114 | +0.349 / +0.276 / +0.177 / +0.132 |
+| cB1_s1..3 (b1, the bar on; section 22) | 40,517-40,675 | 4,186-4,188 | 548 | 12,633-12,673 | -5.16 to -5.33 / -5.64 to -5.75 | 12.57-12.74 / 13.04-13.16 | 4,450-6,135 | +0.12 or better |
+
+All measured (each fit's own files). The chip's system clock (every path, slow 100 / -40): refT -5.192 / -4.588,
+-3.725 / -3.638, -4.674 / -4.321 (u_geo leads on seeds 1 and 3); refB -4.738 / -5.149, -4.964 / -5.415, -5.489 / -5.913
+(the CPU leads). No hold failure in the CPU at any corner in any of the six.
+
+- **The reference: today's CPU's own worst path in this fit is 11.13-11.79 ns at slow 100 and 11.04-11.75 at -40
+  (three seeds), so -3.7 to -4.4 ns at 135.** all1_s1's 11.24 at 140 sits inside that band.
+- **b1 by the same fit: 12.14-12.90 / 12.56-13.32 ns, 0.36 to 1.54 ns behind today's seed for seed** (s100: +0.36,
+  +1.24, +1.54; s-40: +0.81, +1.78, +2.24). Today's core is ahead at -40 by more, because b1's lead (the FP issue's
+  issue cycle, below) carries more cell delay.
+- **The bar.** Taking it off moved b1 by +0.59 / +0.19 / -0.32 ns at slow 100 against cB1 (one seed against one seed: inside
+  the seeds' spread) and the chip by -988 / -185 / +11 ALM, the CPU by -166 / -91 / -86. So the bar costs about 90-170 ALM
+  in the CPU and buys no slack that the seeds can show. refB_s1's chip figure (39,529) is the low one of six; s2 and s3
+  are within 30 ALM of b1 with the bar on.
+- **Today's chip with today's CPU is full** (4,191 of 4,191 LABs, 41,405-41,468 ALM); b1's chip is 860-1,940 ALM smaller.
+- What leads. refT_s1: today's operand registers into its M-stage and D-cache (op_c -> m_rpx / m.rp / op_c, op_x -> the
+  D-cache's ready, 7-8 levels, -4.27 to -4.38). refB_s1: the FP issue's issue cycle as section 22 found it (h.rd -> the
+  single unit's r1_q, 12 levels, -4.738; h.rd -> the head's own registers, 8-9 levels, -3.71 to -4.08; o_p -> the single
+  unit and the estimate pipe, -3.67 to -3.99), then rpl_ea_q -> lk_bat (-4.04) and wb_res -> W's single bit (14 levels,
+  -3.88) (tools/grp.py on cpu_worst.txt).
+
+**The CPU alone, b1 (a record; `cpu-ref/tools/afit.sh b1alone src/b1 fit`, every pin virtual, 7.407 ns, the double
+unit's multi-clock lines, no bar):** see section 25's last table.
+
+## 25. c1-c3 built: the issue side from registers, the store slot, the multiply's cycle (2026-12-03, night)
+
+Files: rtl/frz/ipipe_c3.sv, rtl/frz/cf_fpx_c3.sv, rtl/frz/cf_fpu_units_c3.sv, rtl/frz/cf_fpu_fma_c3.sv (c1 and c2 frozen
+beside them; c1 and c2 carry the xf bug below). Working copies rtl/ipipe_c.sv and rtl/cf_fpx_c.sv (= c3, ipipe_c.sv with
+the MC3C plant added). rtl/cf_fpu_units.sv and rtl/cf_fpu_fma.sv are the c3 files in place: their changes sit behind
+cf_fpu_units' parameter C1 (default 0 = b1's unit, checked: b1 with them, 24 programs SAME, out_sv's check silent) and an
+unused port pair on cf_fpu_fma (x_sv / out_sv), so b1 and a1 still build from them. rtl/ipipe.sv and rtl/cf_fpx.sv are
+untouched (f27, a1) because the old plant chain builds from them.
+
+**What was built, against section 23's paper.**
+- E1-E7 as written, with two changes found on the bench:
+  - **pend_c stays** (section 22's area item "pend_c from the flushed writers' numbers" does not work here): the first
+    form cleared the bits of the FP writers in EX, M1, M2 and WB at a flush, and the check against b1's pend_c fired on
+    the first program (fpchk 16001): M2's valid is already 0 in exc_q's cycle while its writer (f18) is still pending.
+    The valids fall a cycle ahead of the flush, so the stages cannot say which writers were dropped. A tracked form (a
+    small FIFO of the unretired writers' numbers) costs what pend_c costs. Not built; b1's pend_c is kept.
+  - **x1's numbers on an undo with no head** (found by c3's run, int 17003, through the check "xf against x1's
+    fields"): the head taken back when the queue was empty leaves the push as x1, not the head register. c1 and c2 have
+    the first form; c3 has the fix.
+- "pend's decode shared": no form found that takes LUTs out (the set and clear decodes are 5 -> 32 each a bit already;
+  the pipeline has no 32-bit decode of the FP numbers to share). Not built.
+- fctiw / fctiwz out of the double unit: in (cf_fpu_units C1; CF_KEEPCTIW keeps them for the area measurement).
+- **S, the store slot: built in a narrower form than section 23.3.** A store whose frS is pending issues if frS's
+  result comes out of the units in one of the next three cycles (cf_fpx knows each unit op's FPR number and the units'
+  schedule, due[4:1], a cycle ahead), VE = ZE = 0, and no other slotted store is in EX, M1 or M2. The word is taken from
+  o_res as it comes; the store carries frc = 1 (a field stores never use) and takes the word as it moves from M2 into
+  WB, at least three cycles after its issue, so the word is always in by then (checked in simulation). There is no wait
+  in WB: section 23.3's form (S_DIV) would have to cover a slotted store that misses and posts (PSM writes wb_sd as it
+  leaves S_FW), which is the D side's state machine. So the slot takes three cycles a store at most, only from a unit
+  result, and the loads' W side is not slotted.
+- M, the multiply's cycle: v71m's form with the class at 3, the record / OE form's CR0 and OV made in WB from
+  registers loaded as the multiply moves into WB (its word's zero, mullwo's six group flags), as a divide's. BUS = 0
+  keeps v89c's multiply (MC3 = BUS), so the tb75 BUS = 0 sets keep v89c's cycle counts.
+
+**Proof of c3** (`tools/proof.sh c3 rtl/frz/ipipe_c3.sv 17001 rtl/frz/cf_fpx_c3.sv`, logs/proof_c3.txt; seeds 17001 on,
+so gen.py's asv, fsw, bwp and slot blocks are all in).
+- Differential bench, 1,300 programs: all, int, fpchk, pg, tlb 200 of 200 each, tlbs 100 of 100, tlbx 92 of 100, sys
+  100 of 100: **1,292 compared to the end and identical.** The eight of tlbx (17007, 17010, 17027, 17031, 17045, 17052, 17076, 17083) are today's core stopping on its own
+  assertion (ppc_core.sv 4753), each identical up to that instruction (their .cmp files: "ref (end)").
+- tb75 (logs/full_c3.txt): BUS = 0 sets pass with v89c's cycle counts (MC3 = BUS keeps v89c's multiply there); the
+  memory-port sets 51 of 52 (seed 14: the bench's order around a snooped write, as every version since f20), 16 of 16, 16 of 16 (evictions and snoops), ev / iev / ist 16 of 16.
+- The checks in simulation (every register made a cycle ahead against b1's form of it in the cycle; xf against x1;
+  out_sv against fpu_sgl_val; the slot's word in by M2 -> WB; the multiply's product against its operands in M2) are
+  silent on every program of the round.
+- Latency loops (diff/ulat.sh): u4 9, u8 17, u4s 9, u8s 17, u4a 33, u8a 57, g8 9, x4 9, r8 9, DTLB miss 36: b1's.
+- FP and multiply loops (`cpu-ref/tools/flat.sh`, cycles for 8 ops a loop; today's / b1 / c3): fadds 40 / 56 / 56, fadd
+  96 / 104 / 104, fmuls 40 / 56 / 56, fmadds 40 / 56 / 56, lfs then fadds 41 / 58 / 58, **fadds then stfs 65 / 65 / 56,
+  fadd then stfd 121 / 121 / 104**, 8 independent fadds 9 / 9 / 9, lwz then add 25 / 33 / 33, **mullw then add 33 / 33 /
+  41**. So the slot takes the store's wait off a dependent store entirely in a chain, and the multiply's cycle is one a
+  dependent use, against today's as well as against b1 (cpu-rebuild NOTES 151 had today's multiply holding two cycles
+  more; this loop does not show it).
+- Planted faults (logs/plant.txt; 16 programs each, seeds 17001 on): the new ones CWT (a staying head does not take
+  its FPR's write) 16 (fpchk) and 16 (all), CFS (a forward select made for the wrong candidate) 16 and 16, SLW (any
+  result to come taken as frS's) 14 (all), SLB (a second slotted store let in) 16 (all), SLC (stfs's word not converted
+  at the capture) 15 (all), MC3C (the multiply's class left at 2) 14 (int); carried onto c3: FBY 16, APD 16, BWW 16,
+  ASV 16, FCR 16, FST 16, AQS 16 (fpchk), FSW 16 (all), BWP (all) still running when this was written (each program runs to the 300 s limit: a hang; logs/plant.txt). SLW's first form (a result in the store's own
+  cycle taken as one to come) was 0 of 16, and is unobservable by construction: a result in the store's own cycle is
+  forwarded, so the store is not pending and the slot is not asked; replaced.
+- **Replays** (runs/c3, runs/c3_135; logs/acct_c3_*): busy at 200 MHz Daytona 2 0.7748 against today's 0.6850 (+13.1 %;
+  b1 +13.7), Sega Rally 2 0.5584 against 0.5043 (+10.7 %; b1 +11.9). As the board has it (new at 135, today's at 140):
+  1.1498 against 0.9743 (b1 1.1527) and 0.8243 against 0.7155 (b1 0.8317). Real3D: Daytona 2 4 of 4 at 200 and 3 of 3 at
+  135 / 140; Sega Rally 2 6 of 6 and 6 of 7 (its stream moves with speed: section 17).
+- **The pieces apart** (`cpu-ref/tools/split.sh`, at 200 MHz, busy cycles a frame, Daytona 2 / Sega Rally 2):
+
+| build | Daytona 2 | Sega Rally 2 | against b1 |
+|---|---:|---:|---|
+| b1 | 2,707,090 | 1,960,008 | |
+| c3e = c3 with NOSLOT and MC2 (E1-E7 alone) | 2,707,090 | 1,960,008 | **identical to the cycle** |
+| c3s = c3 with MC2 (E1-E7 and the slot) | 2,693,542 | 1,936,698 | -13,548 / -23,310 (-0.57 / -1.33 points of today's frame) |
+| c3 (and the multiply's cycle) | 2,693,676 | 1,938,186 | the multiply +134 / +1,488 (+0.006 / +0.085 points) |
+
+  The slot took 12,688 / 25,157 cycles out of "FP: store's frS not ready" (61,180 -> 48,492; 49,644 -> 24,487); the
+  rest of that bucket is stores whose frS comes later than three cycles or from the W side, which this form does not
+  slot. Section 23's estimate (-2.0 to -2.6 / -2.0 to -2.8) assumed the WB wait; the measured narrow form gives about a
+  quarter / a half of it.
+
+**b1's three plants without a catch (the handover's condition for building on b1).** gen.py has two directed blocks from
+seed 16000 on (older seeds byte-identical, checked): fsw_blk (mtfsfi sets RN, then at once ops whose rounding differs
+by mode; twice) and bwp_blk (a unit op, a run of nops drawn over the window, then six FP loads / moves, so a W write
+meets the unit result on the port). b1 unplanted on them: fpchk 16001-16012 and all 16001-16011, 23 of 23 SAME.
+- FSW 16 of 16 (fpchk, seeds 16001 on); BWP 16 of 16 (fpchk: every program runs to the 300 s limit, the reader of the
+  lost write never issuing).
+- **FKL is unobservable, measured:** a copy of b1 with a simulation-only counter (cpu-ref/meas/cf_fpx_b1_fkl.sv) built
+  with FKL_BREAK, on 30 programs (sys, tlbs and all, seeds 16001-16010; cpu-ref/logs/fklm.txt): 10,494 exception flushes,
+  1,336 of them with unit ops in flight. With the plant the retire point is left behind and walks past the killed ops one
+  a cycle; the longest walk was 3 cycles, and the shortest time from a flush to the next unit op's retirement was 8
+  cycles (the refetch). So the walk always ends before anything can retire through it, and the line FKL removes changes
+  nothing a program can see. FKL 0 of 16 on fpchk agrees.
+- b1 copied over nothing: rtl/cf_fpx.sv is still a1, because the old plant chain builds from it; c3 is built from
+  rtl/frz/cf_fpx_c3.sv by file name.
+
+**c3 in the chip** (cpu-ref/tools/reffit.sh rc3 SEED N src/c3; section 24's flow, the bar off; fits rc3_s1..3, s1 keeps
+its database). Measured.
+
+| fit | chip ALM | LABs | M10K | CPU ALM | CPU setup s100 / s-40 / f100 / f-40 | worst path s100 / s-40 | failing s100 / s-40 | CPU hold, four corners |
+|---|---:|---:|---:|---:|---|---|---|---|
+| rc3_s1 | 41,020 | 4,190 | 548 | 12,977 | -4.572 / -4.492 / +1.231 / +2.066 | 11.98 / 11.90 | 4,740 / 3,932 | +0.249 / +0.218 / +0.142 / +0.099 |
+| rc3_s2 | 41,024 | 4,186 | 548 | 12,990 | -3.957 / -3.889 / +1.137 / +2.143 | 11.36 / 11.30 | 4,413 / 3,881 | +0.262 / +0.196 / +0.148 / +0.117 |
+| rc3_s3 | 41,081 | 4,187 | 548 | 13,031 | -4.842 / -4.973 / +1.143 / +2.056 | 12.25 / 12.38 | 3,811 / 3,411 | +0.203 / +0.174 / +0.149 / +0.106 |
+| refB (b1), s1..3 | 39,529 / 40,490 / 40,564 | | 548 | 12,484-12,582 | -4.738 / -4.964 / -5.489 at s100; -5.149 / -5.415 / -5.913 at -40 | 12.14-12.90 | | |
+| refT (today's), s1..3 | 41,405-41,468 | 4,191 | 537 | 13,326-13,485 | -4.382 / -3.725 / -3.950; -4.338 / -3.638 / -3.673 | 11.13-11.79 | | |
+
+- **Against b1 seed for seed: +0.17 / +1.01 / +0.65 ns at slow 100, +0.66 / +1.53 / +0.94 at -40.** Against today's:
+  -0.19 / -0.23 / -0.89 at slow 100, -0.15 / -0.25 / -1.30 at -40 (behind by that much).
+- **Area: the chip 41,020-41,081, over the 40,710 line by 310-371** (b1's s2 / s3 40,490 / 40,564: +534 / +517; the CPU
+  +493 / +408 / +484). cf_fpx's own logic 946 ALM against b1's 643 (rc3_s1 against refB_s1): the head's operand
+  registers, the selects and the slot. Section 23.5 estimated +330 to +510: measured +410 to +530 in the chip. fctiw out of
+  the double unit is in this figure; the pend_c and decode items were not buildable (above). No offset found in this
+  round; what is left on file: the double unit's adders shared (up to -470, a decision), ipipe's timing copies (a few
+  hundred, each to be fitted out alone).
+- What leads now (tools/grp.py on cpu_worst.txt): s1 fw_a -> the small unit in RR -> ms_sv_q (13 levels, -4.572), ms_fl_q
+  (-3.85), ms_crc_q (-3.54); m2_v -> pn_* / cw_* / by_* (10-11 levels, -3.15 to -3.50: the slot's "busy" from the stages'
+  valids -> fz -> the issue -> the head's load -> the selects' candidates); s3 h.fk -> pn_* (12 levels, -4.16 to -4.84:
+  the same issue -> pending path); s2 the same families. The FP issue's issue-cycle families of b1 (h.rd / h.st -> r1_q,
+  ra_q, dr_*) are gone from the first page on all three seeds.
+
+## 26. c4: the small unit split at its test record, the selects with the issue last, the slot's busy as a register (2026-12-03)
+
+Goal from here (the author, 2026-12-03 night): **timing closure, not today's core**: the complete CPU in the full chip at
+135 MHz, nothing relaxed, setup >= 0 at both slow corners and hold >= +0.05 on at least one of seeds 1-3. refT is a
+diagnostic. Each step: the worst family of the last fit, a zero-cycle form, the proof, seeds 1-3.
+
+| family (rc3) | form (c4) | levels before -> after (counted) | ALM (estimate) |
+|---|---|---|---|
+| RR's choice -> the small unit -> ms_sv_q / ms_fl_q / ms_crc_q (13 / 11 / 10, -3.5 to -4.6) | ppc_fpu_misc split where its own PIPE option splits it: RR makes the test record (classes, the halves' magnitude compares) and the value fsel / fmr / fneg / fabs / fnabs start from, into registers at issue; EX joins the compare, makes the flags and the value from them, and W's single bit is made in EX before qm_c's write | RR: 13 -> about 5; EX: register -> join / value (2-3) -> crl_q / qm_c's write | about 0 (the same logic, registers move: +77 for the test record and value, -90 for ms_res_q / ms_fl_q / ms_crc_q / ms_sv_q) |
+| m2_v / h.fk -> fz -> issue -> h_ld -> the selects' candidates -> pn_* / cw_* / by_* / fw_* (10-12, -3.2 to -4.8) | each select made for both candidates and chosen by h_ld last; the pending bits' issue set (p_set) joined last; the slot's busy a register (a count of slotted steps between their issue and their move into WB), not the stages' valids | the issue to those registers: 5-7 -> 1-2 | +10 to +20 |
+
+- Zero cycles against c3, checked: 12 programs (fpchk, all, sys, seeds 17001-17004) with the same cycle count as c3 to the
+  cycle, results SAME, every check silent. A first form of the busy register (set at a slotted issue, cleared when a
+  slotted last step moved into WB) was slower than c3 (17002 fpchk +54 cycles): an stfd whose first step went slotted and
+  whose second did not left it set. The count replaced it; a check holds it equal to the stages' form outside the two
+  cycles around a flush.
+- Proof round: tools/proof.sh c4 rtl/frz/ipipe_c4.sv 17001 rtl/frz/cf_fpx_c4.sv (logs/proof_c4.txt), running when this
+  was written. Fits rc4_s1..3 (src cpu-ref/src/c4) launched behind it.

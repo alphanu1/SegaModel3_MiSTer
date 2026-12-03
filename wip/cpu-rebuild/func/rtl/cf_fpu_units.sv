@@ -91,7 +91,13 @@ module cf_fpu_units
   // CV: frsp / fctiw / fctiwz on a port of their own (cf_fpu_cvt, latency 4) where f_cvt says; 0: they take the
   // double unit
   parameter int CV     = 4,
-  parameter bit CVP    = 1'b0
+  parameter bit CVP    = 1'b0,
+  // (c1) C1 = 1: the conversion port's op and tag on ports of their own (f_opc, f_tagc: EX's uop in the core, while
+  // f_op / f_tag carry the head's for the units sent from RR); the double unit's operand register loaded whenever the
+  // multi-clock rule lets it (not in the two cycles after a double op), not on dbl_i, so the route and the issue are on
+  // its valid alone; fctiw / fctiwz never come to the double unit (A4: their decode bits are constants there).
+  // C1 = 0 is b1's unit exactly.
+  parameter bit C1     = 1'b0
 ) (
   input  logic            clk,
   input  logic            rst,
@@ -113,6 +119,10 @@ module cf_fpu_units
   // other units' operands come from RR's choice); CVP = 0: it is f_b
   input  logic [63:0]     f_bc,
   input  logic [TAGW-1:0] f_tag,
+  input  fma_op_t         f_opc,      // (c1, C1) the conversion port's op and tag
+  input  logic [TAGW-1:0] f_tagc,
+  output logic            f_due1,     // (c1) a result is on out_* next cycle (the schedule's own bit)
+  output logic [4:1]      f_due,      // (c1) a result is on out_* k cycles from now (the store slot)
   output logic            f_fast_ok,  // a fast op may issue this cycle (rule 3)
   input  logic            f_cvt,      // CV: this op (frsp, fctiw, fctiwz) goes to the conversion port
   output logic            f_cvt_ok,   // CV: a conversion may issue this cycle (rule 3)
@@ -133,7 +143,8 @@ module cf_fpu_units
   output logic [TAGW-1:0] out_tag,
   output logic            out_div,
   output logic [63:0]     out_res,
-  output fpu_flags_t      out_flags
+  output fpu_flags_t      out_flags,
+  output logic            out_sv      // (c1) out_res is a single value (fpu_sgl_val)
 );
 
   localparam int L   = fma_latency(P1A, P2, P3, P4A, P5A, P5, P6A, P6, P7);   // cf_fpu_fma, in_valid to result
@@ -218,13 +229,13 @@ module cf_fpu_units
   logic [63:0]     cv_res;
   fpu_flags_t      cv_flags;
   generate if (CV != 0) begin : g_cvt
-    cf_fpu_cvt #(.TAGW(TAGW)) u_cvt (
+    cf_fpu_cvt #(.TAGW(TAGW)) u_cvt (.o_sv (cv_sv),
       .clk (clk), .rst (rst),
-      .in_valid (f_valid & f_cvt), .in_op (f_op), .in_ctl (f_ctl), .in_b (CVP ? f_bc : f_b), .in_tag (f_tag),
+      .in_valid (f_valid & f_cvt), .in_op (C1 ? f_opc : f_op), .in_ctl (f_ctl), .in_b (CVP ? f_bc : f_b), .in_tag (C1 ? f_tagc : f_tag),
       .o_valid (cv_v), .o_tag (cv_tag), .o_res (cv_res), .o_flags (cv_flags)
     );
   end else begin : g_nocvt
-    assign cv_v = 1'b0; assign cv_tag = '0; assign cv_res = '0; assign cv_flags = '0;
+    assign cv_v = 1'b0; assign cv_tag = '0; assign cv_res = '0; assign cv_flags = '0; assign cv_sv = 1'b0;
   end endgenerate
 
   // the three never finish in one cycle (the single unit and the estimate pipe have one latency, one issue a cycle;
@@ -234,6 +245,11 @@ module cf_fpu_units
   wire [63:0]      x_res   = sf_v ? sf_res : cv_v ? cv_res : rq_res;
   fpu_flags_t      x_flags;
   assign x_flags = sf_v ? sf_flags : cv_v ? cv_flags : rq_flags;
+  // (c1) the result's single bit beside it: the single unit's always 1 (a single op's result; checked at the output);
+  // the conversion port's from its own C3 registers (frsp: 1; fctiw: {hi, lo} is a single value only for 0 or for the
+  // negative saturation 0xFFFFFFFF_80000000); the estimate pipe's from its result register
+  logic            cv_sv;
+  wire             x_sv = sf_v ? 1'b1 : cv_v ? cv_sv : fpu_sgl_val(rq_res);
 
   // ------------------------------------------------- the double unit's operands
   // Loaded on a double op alone (dfmc_top's r* registers): with rule 3's spacing they stand for the cycle after
@@ -241,6 +257,9 @@ module cf_fpu_units
   // exponent tests and counts, frB's normalise bit and the op's decode are made from the port in the issue cycle
   // and loaded beside them (PRE).
   wire             dbl_i = f_valid & ~f_fast & ~f_cvt;
+  fma_op_t         f_cop;                          // (c1) the conversion port's op
+  assign f_cop = C1 ? f_opc : f_op;
+  logic            dbl_q, dbl_b;
   logic            dr_v;
   logic [3:0]      dr_op;                           // (a plain vector, as dfmc_top's r_op: no enum register to re-encode)
   logic            dr_single;
@@ -252,7 +271,11 @@ module cf_fpu_units
   logic            dr_bn;
 
   logic [10:0]     pk_a, pk_b, pk_c;
-  wire  [7:0]      pk_dec = dec_of(f_op);
+`ifdef CF_KEEPCTIW
+  wire  [7:0]      pk_dec = dec_of(f_op);      // (measurement: fctiw / fctiwz kept in the double unit, for its area)
+`else
+  wire  [7:0]      pk_dec = dec_of(f_op) & ((C1 && CV != 0) ? 8'b1111_1001 : 8'hFF);
+`endif
   // frB normalised (cf_fpu_fma's bnrm: b_e0 & (single_e | UE) & ~cvt)
   wire             pk_bn  = pk_b[10] & (((f_single & ~pk_dec[2]) | pk_dec[0]) | f_ctl[5]) & ~pk_dec[2];
   cf_fpu_pre #(.LZ(1'b0)) u_pka (.clk (clk), .x (f_ad), .k (pk_a));
@@ -264,7 +287,7 @@ module cf_fpu_units
 `ifdef CF_DOP_BREAK
     if (1'b1) begin                                 // (planted: loaded every cycle)
 `else
-    if (dbl_i) begin
+    if (C1 ? !dbl_b : dbl_i) begin                  // (c1) C1: whenever the rule lets it; only dr_v says an op is there
 `endif
       dr_op  <= f_op;   dr_single <= f_single;  dr_ctl <= f_ctl;  dr_tag <= f_tag;
       dr_a   <= f_ad;   dr_b <= f_bd;  dr_c <= f_cd;
@@ -292,9 +315,9 @@ module cf_fpu_units
     .inj_payload (inj_payload), .inj_sign (inj_sign), .inj_q (inj_q), .inj_sticky (inj_sticky),
     .inj_e (inj_e), .inj_e0c (inj_e0c), .inj_sden (inj_sden), .inj_cap (inj_cap), .inj_single (inj_single), .inj_ctl (inj_ctl), .inj_xx_en (inj_xx_en),
     .inj_exc (inj_exc), .inj_invalid (inj_invalid), .inj_zdiv (inj_zdiv), .inj_tag (inj_tag),
-    .x_valid (x_valid), .x_tag (x_tag), .x_res (x_res), .x_flags (x_flags),
+    .x_valid (x_valid), .x_tag (x_tag), .x_res (x_res), .x_flags (x_flags), .x_sv (x_sv),
     .out_valid (out_valid), .out_tag (out_tag), .out_div (out_div), .out_res (out_res),
-    .out_flags (out_flags)
+    .out_flags (out_flags), .out_sv (out_sv)
   );
 
   // ------------------------------------------------- write-port schedule
@@ -320,13 +343,14 @@ module cf_fpu_units
 `endif
   assign f_cvt_ok  = CV != 0 && ((due >> (CV != 0 ? CV : LS)) == '0) && !d_busy;
   assign f_cvt_ok1 = CV != 0 && ((due >> ((CV != 0 ? CV : LS) + 1)) == '0) && !d_busy;
-  // DS = 3: no double op in the two cycles after another; dbl_b: one may not go this cycle
-  logic dbl_q, dbl_b;
+  // DS = 3: no double op in the two cycles after another; dbl_b: one may not go this cycle (declared above)
   always_ff @(posedge clk) begin
     dbl_q <= !rst && dbl_i;
     dbl_b <= !rst && (dbl_i || dbl_q);
   end
   assign f_dbl_ok = !dbl_b;
+  assign f_due1   = due[1];
+  assign f_due    = due[4:1];
 
   // synthesis translate_off
   always_ff @(posedge clk) if (!rst && dbl_b && dbl_i) $fatal(1, "cf_fpu_units: a double op less than three cycles after another");
@@ -334,8 +358,13 @@ module cf_fpu_units
   initial if (!P3 || !P6A) $error("cf_fpu_units: the double unit's MC needs P3 = P6A = 1");
   initial if (CV != 0 && CV != 4) $error("cf_fpu_units: CV = %0d is not supported", CV);
   always_ff @(posedge clk)
-    if (!rst && f_valid && f_cvt && (f_fast || CV == 0 || !(f_op == FMA_RSP || f_op == FMA_CTIW || f_op == FMA_CTIWZ)))
-      $fatal(1, "cf_fpu_units: f_cvt with op %0d (fast %b, CV %0d)", f_op, f_fast, CV);
+    if (!rst && f_valid && f_cvt && (f_fast || CV == 0 || !(f_cop == FMA_RSP || f_cop == FMA_CTIW || f_cop == FMA_CTIWZ)))
+      $fatal(1, "cf_fpu_units: f_cvt with op %0d (fast %b, CV %0d)", f_cop, f_fast, CV);
+  always_ff @(posedge clk) begin
+    if (!rst && out_valid && out_sv != fpu_sgl_val(out_res)) $fatal(1, "cf_fpu_units: the result's single bit differs from its value");
+    if (!rst && C1 && dbl_i && CV != 0 && (f_op == FMA_CTIW || f_op == FMA_CTIWZ))
+      $fatal(1, "cf_fpu_units: fctiw / fctiwz sent to the double unit with the conversion port built");
+  end
   always_ff @(posedge clk)
     if (!rst && dbl_i && {f_ad, f_bd, f_cd} != {f_a, f_b, f_c})
       $fatal(1, "cf_fpu_units: the double unit's operands differ from the port's");
@@ -381,7 +410,8 @@ module cf_fpu_cvt
   output logic            o_valid,
   output logic [TAGW-1:0] o_tag,
   output logic [63:0]     o_res,
-  output fpu_flags_t      o_flags
+  output fpu_flags_t      o_flags,
+  output logic            o_sv        // (c1) o_res is a single value
 );
   // ------------------------------------------------------------------ S1
   wire        s1  = in_b[63];
@@ -563,4 +593,7 @@ module cf_fpu_cvt
   assign o_tag   = c3.tag;
   assign o_res   = c3.rsp ? rs_r : ir_r;
   assign o_flags = fl;
+  // (c1) frsp's result is always a single value; fctiw's {hi, lo}: hi = 0 gives a single value only for lo = 0 (+0.0),
+  // hi = FFFFFFFF only with lo = 80000000 (the negative saturation: low 29 bits zero, exponent 7FF)
+  assign o_sv = c3.rsp ? 1'b1 : iv_inv ? !bigp : (c3.ia == 32'd0);
 endmodule

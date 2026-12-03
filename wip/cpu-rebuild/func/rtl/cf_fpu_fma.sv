@@ -178,12 +178,14 @@ module cf_fpu_fma
   input  logic [TAGW-1:0] x_tag,
   input  logic [63:0]     x_res,
   input  fpu_flags_t      x_flags,
+  input  logic            x_sv,       // (c1) x_res is a single value (fpu_sgl_val), made by its unit
 
   output logic            out_valid,
   output logic [TAGW-1:0] out_tag,
   output logic            out_div,    // the result is the iterative unit's
   output logic [63:0]     out_res,
-  output fpu_flags_t      out_flags
+  output fpu_flags_t      out_flags,
+  output logic            out_sv      // (c1) out_res is a single value (fpu_sgl_val), a register beside out_res
 );
   // (R140) the restructurings' own checks; R140_NOCHK turns them off for the planted-fault runs
 `ifdef R140_NOCHK
@@ -1719,6 +1721,7 @@ module cf_fpu_fma
   end
 
   fpu_flags_t flags8;
+  logic       out_flags_sv;
   always_comb begin
     flags8.wr      = wr8;
     flags8.frfi_we = 1'b1;
@@ -1739,8 +1742,12 @@ module cf_fpu_fma
       out_div   <= ~x_valid & sd8.div;
       out_res   <= x_valid ? x_res : res8f;
       out_flags <= x_valid ? x_flags : flags8;
+      // (c1) named under out_flags so the board SDC's multi-clock set for the output register takes it (its own result
+      // has three clocks from R6; x_sv is a register of the other units' last stage)
+      out_flags_sv <= x_valid ? x_sv : fpu_sgl_val(res8f);
     end
   end
+  assign out_sv = out_flags_sv;
 
   // synthesis translate_off
   // MC's rule, checked: no data register is loaded twice within three clocks (R8: by this unit's own results)
