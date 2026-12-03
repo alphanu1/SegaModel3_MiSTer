@@ -2775,6 +2775,29 @@ module ipipe
     dbat_hit = valid && &ok;
   endfunction
   wire  [19:0] eah = op_xc[31:12] + op_yc[31:12] + {18'd0, ram_s[13:12]};      // EA[31:12] of a load or store
+  // (c7) the DBATs' compare with the low add's carry chosen last. dbat_hit took its run's lowest bit from eah, which is
+  // the low add (ram_s, behind the replay's choice) chained into the page add (rc6_s1: rpl_ea_q -> ram_s -> eah -> the
+  // lowest bit -> bh_n -> lk_bat, three carry chains, -3.36 ns, the lead on two seeds). Here the page add is made for each
+  // carry the low part can give (0, 1, 2: 4095 + 4095 + 1 + 4 < 3 x 4096) straight from EX's registers, each BAT's lowest
+  // bit is tested on all three, and ram_s[13:12] picks one at the end; the other bits stay carry-free.
+  wire  [19:0] eh0 = op_xc[31:12] + op_yc[31:12], eh1 = op_xc[31:12] + op_yc[31:12] + 20'd1, eh2 = op_xc[31:12] + op_yc[31:12] + 20'd2;
+  function automatic logic dbat_cf(input logic [31:17] x, input logic [31:17] y, input logic [14:0] bepi, input logic [10:0] bl,
+                                   input logic valid);      // every compared bit but the run's lowest, carry-free
+    logic [14:0] um, rs, ok, gx;
+    um = {4'b1111, ~bl};
+    for (int j = 0; j < 15; j++) begin
+      rs[j] = um[j] && (j == 0 || !um[(j + 14) % 15]);
+      gx[j] = (x[17 + j] & y[17 + j]) | ((x[17 + j] ^ y[17 + j]) & ~bepi[j]);
+    end
+    for (int j = 0; j < 15; j++) ok[j] = !um[j] || rs[j] || ((x[17 + j] ^ y[17 + j] ^ bepi[j]) == gx[(j + 14) % 15]);
+    dbat_cf = valid && &ok;
+  endfunction
+  function automatic logic dbat_lo(input logic [14:0] sm, input logic [14:0] bepi, input logic [10:0] bl);      // the run's lowest bit
+    logic [14:0] um; logic r;
+    um = {4'b1111, ~bl}; r = 1'b0;
+    for (int j = 0; j < 15; j++) if (um[j] && (j == 0 || !um[(j + 14) % 15]) && sm[j] == bepi[j]) r = 1'b1;
+    dbat_lo = r;
+  endfunction
   logic [3:0]  uhs, bhs, bhr;      // the entries / the DBATs that hold the real EA (EX); the DBATs for the replay's EA
   always_comb for (int e = 0; e < 4; e++) begin
 `ifdef UHS_BREAK
@@ -2785,7 +2808,13 @@ module ipipe
 `ifdef BHS_BREAK
     bhs[e] = TX && msr_dr && bat_match(op_xc[31:17], db_bepi[e], db_bl[e], bvld(db_v[e], db_vp[e]));      // (planted: the base register's block)
 `else
-    bhs[e] = TX && msr_dr && dbat_hit(op_xc[31:17], op_yc[31:17], eah[19:5], db_bepi[e], db_bl[e], bvld(db_v[e], db_vp[e]));
+`ifdef BCS_BREAK
+    bhs[e] = TX && msr_dr && dbat_cf(op_xc[31:17], op_yc[31:17], db_bepi[e], db_bl[e], bvld(db_v[e], db_vp[e])) &&
+             dbat_lo(eh0[19:5], db_bepi[e], db_bl[e]);      // (planted: the low add's carry not taken)
+`else
+    bhs[e] = TX && msr_dr && dbat_cf(op_xc[31:17], op_yc[31:17], db_bepi[e], db_bl[e], bvld(db_v[e], db_vp[e])) &&
+             (ram_s[13] ? dbat_lo(eh2[19:5], db_bepi[e], db_bl[e]) : ram_s[12] ? dbat_lo(eh1[19:5], db_bepi[e], db_bl[e]) : dbat_lo(eh0[19:5], db_bepi[e], db_bl[e]));
+`endif
 `endif
     bhr[e] = TX && msr_dr && bat_match(rpl_ea_q[31:17], db_bepi[e], db_bl[e], bvld(db_v[e], db_vp[e]));
   end
@@ -2846,7 +2875,9 @@ module ipipe
     if (eah != ea[31:12]) $fatal(1, "the address add's upper part differs from the EA's page");
     for (int e = 0; e < 4; e++) begin
       if (!ram_s[13] && uhs[e] != (du_v[e] && du_m[e] == du_cur && du_pg[e] == ea[31:12])) $fatal(1, "the micro-TLB's carry-free compare differs from the EA's page");
+`ifndef BCS_BREAK
       if (!ram_s[13] && bhs[e] != (msr_dr && bat_match(ea[31:17], db_bepi[e], db_bl[e], bvld(db_v[e], db_vp[e])))) $fatal(1, "a DBAT's carry-free compare differs from the EA's block");
+`endif
     end
   end
 `endif

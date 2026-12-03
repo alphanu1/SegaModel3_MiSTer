@@ -1829,3 +1829,39 @@ reloads them at the uop's issue again. So the issue (fz -> issue, the head's FP 
 enables (rc4_s3: out_flags.wr -> ... -> fa_q 71, fb_q 63, mv_q 71). Zero area. Quick check 16 programs equal to c4 to
 the cycle, the EX checks (small unit, FPSCR instruction, store word against EX's one-part forms) silent. Plant EXE
 (loaded while EX holds its uop) 16 of 16 (fpchk 19001).
+
+### 28.5 c6 in the chip (rc6_s1..3, measured)
+
+| fit | chip ALM | gap to 40,710 | CPU ALM | CPU setup s100 / s-40 / f100 / f-40 | against c5 (s100 / s-40) | failing s100 / s-40 | CPU hold, four corners |
+|---|---:|---:|---:|---|---|---|---|
+| rc6_s1 | 41,156 | +446 | 13,054 | -3.360 / -3.848 / +1.553 / +2.514 | +0.08 / -0.23 | 3,962 / 3,635 | +0.359 / +0.244 / +0.178 / +0.116 |
+| rc6_s2 | 41,116 | +406 | 13,059 | -3.366 / -3.753 / +1.537 / +2.412 | +0.40 / -0.11 | 4,004 / 3,318 | +0.255 / +0.161 / +0.144 / +0.101 |
+| rc6_s3 | 41,160 | +450 | 13,114 | -3.219 / -3.257 / +1.518 / +2.478 | +0.40 / +0.48 | 3,991 / 3,348 | +0.337 / +0.196 / +0.177 / +0.124 |
+
+- Worst of three: s100 -3.765 -> -3.366, s-40 -3.733 -> -3.848 (seed 1's -40 worse). The CPU +102 / +102 / +141 against
+  c4 (c5 was +163 / +219 / +168): the fixes of 28.3 took 26-117 back.
+- Node by node (tools/paths.tcl, new; rc6_s1 kept): rpl_ea_q -> ram_s (Add52 + Add50, the replay's choice and the low
+  add with the +4 of a double's second word) -> eah (Add53) -> the run's lowest bit -> bh_n (two LUTs) -> lk_bat: three
+  carry chains, about 4.5 ns in them (rc6_s1 -3.36, rc6_s2 op_ya -> lk_bat -3.37). m2_v -> m2_ud -> the issue -> uk_n ->
+  fpw_q (-3.06): the issue in fpw_q's next state. out_flags_sv -> rr_sa -> rr_sgl -> fz -> the issue -> s_l1 (-2.86: the
+  route). ex_v -> ex_upend -> h_can -> fz -> issue_dk -> h_ld -> oc's enable (1.7 ns of route into 64 enables, -2.66).
+  lk_bn -> lk_pau -> m2_oka (-2.85, 2.8 ns of route out of lk_bn). wb_res -> lfs's count and shift -> w_val (-2.79).
+- Proof of c6 (logs/proof_c6.txt, seeds 19001 on, so vez, swc and rc1 blocks are in): all, int, fpchk, pg, tlb 200,
+  tlbs 100, tlbx 96 of 100 (the four today's assertion, tools/dchk.sh); replays to the cycle c4's; Daytona 2 Real3D 4 of
+  4 and 3 of 3. (sys, tb75 and the loops: below when done.)
+
+### 28.6 c7 (built; fits rc7_s1..3 launched)
+c6 + 28.4 (EX's FP registers on EX free) + the following, each zero cycles, each with its check:
+- The head's FP hazard decode as uop bits (fzd: the FPRs read, writes an FPR, FPSCR sync, compare, unit, divider,
+  fctiw, frsp), made in fpdec; fz, h_can, h_cvt and EX's ex_unit read them. Check against k_* of the head. Plant FZD
+  (the divider's ops not unit ops).
+- fpw_q's next state without RR's sends (the issue): read only while an Rc = 1 arithmetic op waits in WB, when nothing
+  issues; the check now holds it equal while rca_on has stood two cycles.
+- The DBATs' compare with the low add's carry chosen last (eh0 / eh1 / eh2: the page add for carry 0, 1, 2 from EX's
+  registers; each BAT's run-lowest bit tested on all three; ram_s[13:12] picks). +2 adders of 20 bits and the low-bit
+  tests (estimate +30 to +45 ALM). The ipipe check (bhs against bat_match of the real EA) holds it. Plant BCS (the carry
+  not taken) 16 of 16 on tlb 19001 with that check left out for the plant, through a new gen.py block (from seed 19000,
+  pmap mixes): a base 16-28 bytes under a BAT block's end (0x1FFF0, 0x181FFF0, 0x183FFF0) and a displacement that carries
+  into the next block. Older seeds byte-identical (checked 17001, 18001 on tlb and tlbx).
+- c7map: 11,696 registers (c6 11,545). Quick checks equal to c4 to the cycle (16 + 15 programs), c7 unplanted on the new
+  block's seeds (tlb, tlbs, tlbx 19001-19004) 12 of 12 SAME.

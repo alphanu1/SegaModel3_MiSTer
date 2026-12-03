@@ -333,7 +333,7 @@ module cf_fpx
 `else
   wire           rr_sgl = h.frt[4] | (h.frt[3] & h.fsg & (!h.frt[2] | rr_sa) & (!h.frt[1] | rr_sb) & (!h.frt[0] | rr_sc));
 `endif
-  wire           ex_unit  = ex_v && k_unit(ex);
+  wire           ex_unit  = ex_v && ex.fzd[3];      // (c7) the decode's bit (k_unit of EX's uop)
   wire           ex_upend = ex_unit && !ex_sent;      // EX holds a conversion or a divide, sent as it leaves
   wire           ex_cvt   = k_cvt(ex, fpscr_q[5]);
   wire           s_go  = ex_upend && ex_go && !kill_all && !kill_ex;
@@ -665,7 +665,14 @@ module cf_fpx
     by_a <= h_ld ? (wn_w && wb.rd == n_fa) : (wn_w && wb.rd == ha_n); by_b <= h_ld ? (wn_w && wb.rd == n_fb) : (wn_w && wb.rd == hb_n);
     by_c <= h_ld ? (wn_w && wb.rd == n_fc) : (wn_w && wb.rd == hc_n);
     ow_d <= (h_ld ? nx_r == n_rd : nx_r == hd_n) && nx_l && e_in == o_n && (u_c[o_n] || (wb_cu && c_t == o_n));
-    if (u_v_i || dv_go) rdl[a_i] <= rr_go ? h.rd : ex.rd;
+    // (c8) written whenever a number is free, not on the send: a_i is not in flight then, so nothing reads rdl[a_i] before
+    // the op that takes it is sent, and at that edge it gets the op's FPR as before (rc7_s3: m2_ist -> m2_ud -> the issue ->
+    // rdl's enables, -3.23, 40 endpoints)
+`ifdef RDL_BREAK
+    rdl[a_i] <= h.rd;      // (planted: EX's sends given the head's FPR)
+`else
+    if (!u_full) rdl[a_i] <= (cv_go || dv_go) ? ex.rd : h.rd;
+`endif
   end
   // (c2) the store slot
   // the results 2, 3 and 4 cycles from now (1 to 3 from the next cycle): their numbers follow o_n in order
@@ -792,7 +799,14 @@ module cf_fpx
         end
       end
       // a unit op sent: its number
-      if (u_v_i || dv_go) begin u_v[a_i] <= 1'b1; u_k[a_i] <= 1'b0; u_c[a_i] <= 1'b0; a_p <= a_p + 1'b1; end
+      // (c8) a free number's kill and retire bits are cleared whenever it is free (nothing reads them while u_v is 0, and a
+      // flush marks only numbers in flight), so only u_v and a_p wait on the send (rc7_s3: m2_ist -> the issue -> u_*)
+`ifdef UKC_BREAK
+      if (u_v_i || dv_go) begin u_v[a_i] <= 1'b1; a_p <= a_p + 1'b1; end      // (planted: the bits not cleared)
+`else
+      if (!u_full) begin u_k[a_i] <= 1'b0; u_c[a_i] <= 1'b0; end
+      if (u_v_i || dv_go) begin u_v[a_i] <= 1'b1; a_p <= a_p + 1'b1; end
+`endif
       // retirement
       if (a_p != c_p && u_k[c_i] && !wb_cu) c_p <= c_p + 1'b1;      // the retire point passes a flushed op
       if (wb_cu) begin u_c[c_t] <= 1'b1; c_p <= c_p + (c_t == c_i ? 2'd1 : 2'd2); end
@@ -827,6 +841,9 @@ module cf_fpx
   logic [4:0] sq_rd [QN];
   always_ff @(posedge clk) begin
     if (u_v_i || dv_go) sq_rd[a_i] <= rr_go ? h.rd : ex.rd;
+`ifndef RDL_BREAK
+    if (!rst) for (int k = 0; k < QN; k++) if (u_v[k] && rdl[k] != sq_rd[k]) $fatal(1, "cf_fpx c8: rdl[%0d] differs from the sent op's FPR", k);
+`endif
     if (!rst) begin
 `ifndef ASV_BREAK
 `ifndef ASV2_BREAK
@@ -907,7 +924,13 @@ module cf_fpx
   always_comb begin
     uv_n = u_v; uk_n = u_k; cp_n = c_p;
     if (o_dir || e_adv) uv_n[e_i] = 1'b0;
-    if (u_v_i || dv_go) begin uv_n[a_i] = 1'b1; uk_n[a_i] = 1'b0; end
+    // (c7) RR's sends (rr_go: the issue) left out: fpw_rdy is read only while an Rc = 1 arithmetic op waits in WB, and
+    // nothing issues from its issue to its retirement (rca_on); its own send from EX (cv_go, dv_go) is kept (rc6_s1: m2_v
+    // -> m2_ud -> the issue -> uk_n -> fpw_q, -3.06)
+`ifndef UKC_BREAK
+    if (!u_full) uk_n[a_i] = 1'b0;
+`endif
+    if (cv_go || dv_go) uv_n[a_i] = 1'b1;
     if (a_p != c_p && u_k[c_i] && !wb_cu) cp_n = c_p + 1'b1;
     if (wb_cu) cp_n = c_p + (c_t == c_i ? 2'd1 : 2'd2);
     if (kill_all) begin
@@ -933,7 +956,9 @@ module cf_fpx
   assign fpw_rdy = fpw_q;
   // synthesis translate_off
 `ifndef FPW_BREAK
-  always_ff @(posedge clk) if (!rst && fpw_q != (e_ne && e_i == c_t && !u_k[e_i] && !w_v))
+  logic rca_d;
+  always_ff @(posedge clk) rca_d <= rca_on;
+  always_ff @(posedge clk) if (!rst && rca_on && rca_d && fpw_q != (e_ne && e_i == c_t && !u_k[e_i] && !w_v))
     $fatal(1, "cf_fpx c6: fpw_rdy made ahead differs (%b)", fpw_q);
 `endif
   // synthesis translate_on
