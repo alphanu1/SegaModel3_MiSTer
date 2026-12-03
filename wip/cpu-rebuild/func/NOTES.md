@@ -8,6 +8,55 @@ nothing committed.
 
 ## Handover (kept current)
 
+**2026-12-03, midday handover (sections 15-17; read this first, then the decisions below).**
+- **The chip does not fit with the complete new CPU** (section 16): 42,841 ALM needed of 41,910, 4,314 LABs of 4,191,
+  seeds 1-3 (cpu-func-brd/fits/cF26w_s1..3). The CPU is 14,237 ALM in the chip against today's 13,287: the non-FP
+  side 1,880 smaller, the FP side 2,830 bigger (cf_fpx's own logic 2,377; the units 4,690 against 4,099). The line is
+  12,128: about 2,100 over. **No timing reading counts until it fits; area is now first.**
+- The same fit without the CPU's synthesis bar (cF26wnb_s1, env M3_NOBAR=1): 42,586 ALM, 4,288 LABs, the CPU 14,073,
+  cf_fpx 7,411 (own 2,457). So the bar costs about 165 ALM in the CPU and is not the cause. (The SDC's message prints
+  "ON" by executable only; that the bar was off is read from the netlist: 18,303 CPU keepers against 18,464.)
+- **Asked for next, in this order** (2026-12-03, after the fit):
+  1. (done above) the CPU's ALM with and without the bar, and on seed 3.
+  2. **Price cf_fpx's own 2,377 ALM by function, measured** (FPR file and its storage, the queue / hazard, the forward
+     and bypass muxes, issue control, FPSCR, load / store paths), against where today's ppc_core holds each; and the
+     units' 4,690 against 4,099 (single 969 against sfma 1,145, but convert 427 and rsqrte 338 against 214). Not done:
+     section 16 has only the list read off the declarations. A way to measure: the fit keeps its database with a
+     `--keepdb`-like change to cfit.sh (it deletes db/ at the end), or quartus_map of cf_fpx alone with one block
+     stubbed at a time.
+  3. **On paper, zero-cycle area reductions that bring the CPU to 12,128 or under**, each with its saving and timing
+     risk; build and prove only zero-cycle ones; anything that needs a cycle or removes behaviour is asked first.
+     Candidates I can name from the RTL, none measured, none built: (a) the result queue's 8 x 64 bits out of
+     registers into MLABs, one small memory a writer (the unit's result by tag, EX's small-unit result, the load's
+     word) with a two-bit "which holds it" an entry, the head's read from the three: takes most of 512 registers and
+     their input muxes, and the 8:1 x 64 head mux; risk: the head's read feeds RR's bypass (fq_wd -> rr_a/b/c) in
+     the issue cycle; (b) the hold register beside EX (hq_a / b / c, 192 registers and the sender's 64-bit two-way
+     choice on three operands): hold the op's operands by not loading fa / fb / fc instead, if the uop behind can be
+     shown never to need them in that cycle (a cycle question: check before building); (c) the pending test (32 FPRs
+     x 8 entries) made only for the three FPRs RR reads and the one it writes; (d) the conversion unit (427) against
+     today's, which has it inside the fma; (e) rsqrte 338 against today's 214: the same module (ppc_fpu_rsqe), so the
+     difference is how it is hooked up. The units' multi-clock form and sfn5 are closure decisions: not touched.
+- **f26w is proved** (section 15): 1,300 programs (1,285 compared to the end and identical; 14 tlbx where today's
+  core stops on its own assertion; sys 10098, a segment register read right after its write, where today's returns
+  the old value and every rebuilt version since f20 the new), tb75 as f25, planted 7-16 of 16, latency loops and
+  busy as f25, Real3D identical at 200. **rtl/ipipe.sv is still f25**; copy rtl/frz/ipipe_f26w.sv over it when the
+  next step starts (cfit.sh, proof.sh, speed.sh all take the file as an argument).
+- **f27 = f26w + the posted store miss** (section 17; rtl/frz/ipipe_f27.sv): differential round seeds 12001 on in
+  logs/big_f27.txt: all, int, fpchk, pg, tlb 200 of 200 each, tlbs 100 of 100, tlbx 93 of 100 (the seven are
+  today's core stopping on its assertion at ppc_core.sv 4753, each checked in its .out), sys 100 of 100: 1,293 compared to the end and
+  identical. Planted 16 of 16. Busy at 200: Daytona 2 +13.6 %, Sega Rally 2 +12.8 %
+  (f26w +14.0 / +13.3); as the board has it +18.4 % / +17.3 %. **Still to run on f27: tools/full.sh (tb75, both
+  forms) and diff/ulat.sh.** Not carried into anything yet. It adds about 6 registers.
+- **Sega Rally 2's Real3D words move with CPU speed** (section 17): today's own core at 177, 190 and 215 MHz leaves
+  its stream at 200. A difference there is not a fault by itself and not a pass either; Daytona 2 and the
+  differential bench carry the proof.
+- The six timing forms of section 14: none built. They were ranked on the BUS = 1 probe, which is no longer the gate;
+  rank again on the first full-chip fit that places.
+- New tools: tools/proof.sh (the whole round), diff/big2.sh (with tlbx), tools/speed.sh, tools/cfit.sh, tools/cpurep.tcl,
+  tools/csum.py, tools/ent.py. gen.py has the posted-store block from seed 12000 on (older seeds unchanged).
+- Rules kept: nothing committed, nothing on the board. cpu-rebuild/PLAN.md has the decisions of 2026-12-03 added
+  (the one edit there).
+
 **2026-12-03, decisions (binding; also in cpu-rebuild/PLAN.md).**
 1. f26w is carried forward: its full proof round first (the differential bench, 1,200 programs or more over every mix,
    the tb75 sets, planted faults, the latency loops, the replays with Real3D identical), then the six zero-cycle timing
@@ -642,3 +691,117 @@ release, the rest relaxed, cpu-rebuild's probe.tcl and fam.py read in place. PT_
      at the lookup (the EA's top four bits are the adder's last; or read by both candidates and chosen late).
 - So, side by side at this point: **speed +11.5 points of the 25.5 / +8.6 of the 21.9 recovered; timing 0.7 to 1.5 ns
   worse than the old form in this probe, with the six forms above not yet built; area 430 ALM better.**
+
+## 15. f26w's full proof round (2026-12-03)
+
+`tools/proof.sh f26w rtl/frz/ipipe_f26w.sv 10001` (logs/proof_f26w.txt; the round with the tlbx mix is diff/big2.sh).
+- **Differential bench, 1,300 programs, seeds 10001 on** (logs/big_f26w.txt): all 200 of 200, int 200, fpchk 200, pg 200,
+  tlb 200, tlbs 100 of 100, sys 99 of 100, tlbx 86 of 100. The 15 that are not "same":
+  - **14 of tlbx: today's core stops on its own assertion** ("the shared merge against ld_align for an unsplit load",
+    ppc_core.sv 4753; a misaligned store to an unmapped address, the case of seed 9606). Each is identical up to the
+    instruction today's stops at (checked: every one has that assertion in its .out). So 1,285 programs compared to
+    the end, identical; 14 identical as far as today's core runs.
+  - **sys seed 10098: one GPR write differs, and it is not f26w's: f25 and f20 give the same.** `mtsrin r12, r16`
+    (r12 = 0000008B, segment register 0) at 0x2108, then `mfsrin r6, r3` (segment register 0) at 0x210C: the rebuilt
+    CPU reads 0000008B, the value just written; today's core reads 00000040, the value before. Memory at the end and
+    every other write are equal. A read of a segment register in the instruction after its write: today's returns
+    the old value. For the study, and a decision: the rebuilt CPU follows the architecture here, not today's core.
+- **tb75**: BUS = 0, all nine sets pass with cycle counts equal to v89c's (t59 52, t59k 52, bt 12, real 12, hin 12,
+  t59k real 16, ev 16, iev 16, ist 16). Memory-port sets: 51 of 52, 16 of 16 (slow bus), 16 of 16 (evictions and
+  snoops); the one is seed 14, ROTF 0, the same run and the same line as f25's (section 13: the bench's order around
+  a snooped write).
+- **Planted** (logs/plant.txt, seeds 10001 on, 16 programs each): UXW 16, DWK 10, XTB 13, XCV 13, TCI 7 (tlb); TCI 8
+  (tlbx); BPP 13, BWK 15, SCD 14 (tlbs). C2_BREAK stays unreachable (section 12).
+- **Latency loops** (diff/ulat.sh): u4 9, u8 17, u4s 9, u8s 17, u4a 33, u8a 57, g8 9, x4 9, r8 9, DTLB miss round trip 36:
+  f25's.
+- **Replays** (runs/f26w, runs/f26w_135): busy at 200 MHz Daytona 2 0.7811 (+14.0 %), Sega Rally 2 0.5716 (+13.3 %):
+  f25's to the digit. As the board has it (new at 135, today's at 140): 1.1616 against 0.9743 (+19.2 %; over the
+  frame), 0.8415 against 0.7155 (+17.6 %). Real3D words at 200: Daytona 2 4 of 4 frames and all 18 running hash
+  points equal to today's; Sega Rally 2 6 of 6 frames and all 24 hash points equal. At 135 / 140: Daytona 2 3 of 3;
+  Sega Rally 2 2 of 7, and its hashes are f25's at 135 exactly (section 17 says why they differ from today's at 140).
+- **f26w is proved. rtl/ipipe.sv is still f25**: I left the copy to the next step, because the chip result below
+  changes what is built next.
+
+## 16. The first full-chip fit: the chip does not fit, and the CPU is bigger than today's (2026-12-03)
+
+**The gate's method** (decision 4). Tree `sm3-builds/cpu-func-brd/tree135`: the board tree (main's HEAD with CPU_NEW in
+m3_system) with the PLL at an 810 MHz VCO (pll_0002.v of cpu-rebuild/wt/pZ65c135: 135 MHz, 48 steps of 154.3 ps),
+SYS_HZ 135, the SDC's capture band 2.160 / 1.235 ns, and added at the SDC's end: the double FP unit's multi-clock lines
+(fpu/cf_fpu_units.sdc; the fit's log shows the sets non-empty: 231, 220, 308, 382, 230, 89 keepers) and the CPU's
+6.667 ns bar in synthesis and the fitter only (the double unit left out of it; env M3_NOBAR turns it off). Nothing is
+relaxed. `tools/cfit.sh NAME SEED [IPIPE] [FPX]`: the CPU's files copied into the fit's folder, dual SDRAM, M3_RELEASE,
+M3_CPU_NEW, CF_FP; fits in `cpu-func-brd/fits`; after the flow sys140's wp.tcl and fitsum.py, `tools/cpurep.tcl` (the
+CPU's own worst setup and hold a corner, its boundary paths, cpu_worst.txt for fam.py), cpu-rebuild's chipfail.tcl;
+`tools/csum.py FIT...` prints the report the decision asks for. `tools/ent.py RPT [NAME] [DEPTH]` lists the fitter's
+ALMs by block. No RBF is kept (outclk_0 is 20.25 MHz there: not a build to load).
+
+**Result: f26w, seeds 1, 2, 3: the fitter stops, the design does not fit.**
+
+| fit | ALM needed / 41,910 | LABs needed / 4,191 | the CPU (u_cpu) |
+|---|---|---|---|
+| cF26w_s1 | 42,841 (102 %) | 4,314 | 14,237 |
+| cF26w_s2 | the same netlist (stopped at the same place) | | |
+| cF26w_s3 | 42,905 | 4,323 | 14,281 |
+| today's chip (sys140/fits/t7_s1, 140 MHz) | 41,328 (99 %) | 4,191 | 13,287 |
+
+There is no timing reading: the fitter never placed it. (These are the fitter's estimates at the point it gave up,
+"ALMs needed".)
+
+**Where the CPU's 14,237 ALM are** (cF26w_s1's fit report; today's from t7_s1):
+
+| part | rebuilt | today's | |
+|---|---:|---:|---|
+| the pipeline with its caches and MMU, without the FP side | 6,860 (ipipe's own 6,302, its RAMs and the register file about 540, cf_biu 17) | about 8,740 (ppc_core's own 5,666 with its FP issue inside, alu / btb / decode / fetch queue / muldiv / predecode / register file about 1,300, D-cache 1,173, I-cache 597) | 1,880 smaller |
+| the FP side | 7,378 | about 4,550 (ppc_fpu_fast 4,099, FPR file, FPSCR, load / store conversions, the small unit about 450; the issue's own logic is inside ppc_core's 5,666 and not counted here) | 2,830 bigger |
+| of it: cf_fpx's own logic | **2,377** (4,002 LUTs, 1,256 registers) | | |
+| the units (cf_fpu_units) | 4,690: double 2,508, single 969, convert 427, divide 288, rsqrte 338, pre-counts 88, own 73 | 4,099: double 2,462, single 1,145, divide 278, rsqrte 214 | +590: the conversion unit is a block of its own (427), rsqrte +124, the pre-counts and operand register |
+| FPR file, FPSCR, conversions, small unit | 312 | about 450 | |
+| **the CPU** | **14,237** | **13,287** | **+950** |
+
+**So the line (at least about 1,200 free against 13,328, that is 12,128 or less) is missed by about 2,100 ALM, and the
+projection of 11,700 was wrong**: it was made from the pipeline's probe figures plus the units, and never held
+cf_fpx's own 2,377. What cf_fpx's own logic is, from its declarations (rtl/cf_fpx.sv; not yet measured piece by
+piece): the result queue, eight entries of 64 bits as registers with three writers at three indexes (a unit's result
+by tag, EX's small-unit result, a load's word at commit) and the head's 8:1 read (512 of the 1,256 registers, and
+their input and output muxes); the operand registers fa / fb / fc and the hold register beside EX (384 registers,
+with RR's three-way choice and the sender's two-way choice, 64 bits wide, three operands); the pending test (32 FPRs
+against eight entries' numbers); the single unit's route test on three operands in RR; the FPSCR and the flags.
+Today's core has no queue (a result is written to the FPR file as it comes) and no hold register.
+
+The diagnostic without the synthesis bar (cF26wnb_s1) is in the Handover.
+
+## 17. The posted store miss (f27, PSM), and what Sega Rally 2's Real3D words can and cannot prove (2026-12-03)
+
+**Design** (decision 2; rtl/frz/ipipe_f27.sv = f26w + PSM, localparam PSM = BUS). Today's core: "a store that misses
+waits in the miss holder and is merged after the line arrives" (ppc_dcache), one posted store, nothing else posted
+while a fill runs. Here: a plain store (wb_st) whose line is not in the cache starts the fill (S_FS) and leaves S_FW
+in its first cycle, as a touch or dcbz already does, with wb_hit the fill's way; it writes its lanes as it leaves WB.
+The line is read critical word first, so the store's word is the fill's first word: that word is written without
+the store's lanes (dfl_km, four registers loaded at S_FS; dfw_f marks the first word in the write register). Either
+order of the two writes is right, and in one cycle the store goes first as before. Nothing else changes: any later
+access to a word of that set that is not in yet waits for it (wb_wait, lk_nf), so only the posted store can be ahead
+of the fill and only in the first word; this is checked in simulation (three assertions, "PSM: ..."). Cost: 6
+registers and one more input on the data RAMs' write enable. BUS = 0 builds v89c's form.
+- **Proof so far**: differential bench with a directed block for it in every mix (gen.py, seeds 12000 on: a line
+  thrown out, a store of any size, then up to four of: the word read back, a byte or half of it, another lane
+  stored, another word of the line read or stored, another line read, an FP load): the round's result is in the
+  Handover. Planted (logs/plant.txt): PSM_BREAK (the fill's first word written over the store) 16 of 16 (tlbx) and
+  16 of 16 (all); PSM2_BREAK (the whole word kept out) 16 and 16. **Not yet run on f27: the tb75 sets (tools/full.sh)
+  and the latency loops.**
+- **Speed** (tools/speed.sh; runs/t27, t27_135; logs/speed_t27.txt, acct_t27_*): busy at 200 MHz Daytona 2 0.7782
+  (+13.6 %; f26w +14.0 %), Sega Rally 2 0.5689 (+12.8 %; f26w +13.3 %). As the board has it: 1.1532 against 0.9743
+  (+18.4 %), 0.8391 against 0.7155 (+17.3 %). The gain is 0.4 to 0.5 points: after a store miss the next access is
+  most often to the same line, and it waits for its word as before. The larger piece is still today's
+  write-validate (section 13, item 1a).
+- **Real3D**: Daytona 2 identical to today's (4 of 4 frames, 18 of 18 hash points at 200; 3 of 3 at 135 / 140).
+  **Sega Rally 2 at 200 differs from today's from word 43,711 on (frame 4), and that is not evidence of a fault,
+  because today's own core does the same when only its clock changes.** Measured with the word log (`--htrace`,
+  runs/ht/, logs/htcmp.txt): today's core at a bench clock of 177 MHz and of 215 MHz leaves today's stream at 200 at
+  that same word 43,711; at 190 MHz at word 72,565; each then carries 23 words more a frame edge. The game's output
+  on this replay moves with CPU speed (the snapshot's I/O replay and interrupts meet the game's loop at another
+  point). f26w happens to stay on today's stream at 200; f27, 0.5 % faster, does not.
+  **What follows for the method: Sega Rally 2's Real3D words are a proof only while the stream stays today's; a
+  difference there must be checked against today's core at other clocks before it is called a fault, and cannot be
+  called clean either. Daytona 2's stream did not move in any run so far. The differential bench is the proof of
+  function.** Section 13's reading of the 23 words ("the next frame's first words, placed by speed") was right about
+  the cause and wrong about the content: the stream's words differ after that point.
