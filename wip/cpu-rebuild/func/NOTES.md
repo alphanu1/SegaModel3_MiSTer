@@ -286,3 +286,95 @@ DTLB's registered read and compare (v35, v57: four cycles from the address), the
 **v89c lines changed** (for the merge): `merge/ipipe_v89c_to_func.diff` (unified, 118 hunks) and `merge/hunks.txt`
 (each hunk's v89c line range against mine). Every addition is behind BUS / FP / UKEEP / ULRU / UPY / UFAST / UGX or an
 ifdef, so BUS = 0 builds v89c's behaviour.
+
+## 11. The data side's translation: what it is, what today's core does, and the form that replaces the guess (2026-12-03)
+
+Design note, written before the RTL. Loops: `diff/uloop.py`, `diff/ulat.sh` (cycles a loop of eight loads, no bus waits).
+
+**(a) The rebuilt CPU as it stands (f20), cycle by cycle.** c0 = the access's EX cycle.
+- c0 EX: the arrays' index is a 12-bit add of its own (ram_s). The micro-TLB (four entries, pages of 4 KiB, BAT blocks and
+  real mode included: each new 4 KiB page of a BAT block or of real mode is an entry of its own) is compared against the
+  **base register's page** (op_x[31:12]; with UPY the other operand's when the first adds nothing), and that is the
+  access's page only if the other operand's upper 20 bits are zero with no carry out of the low 12 (samepg): lk_pv.
+- c1 M1: arrays out; the four tags against du_pa[lk_ue] (halves into registers); the predicted way's word.
+- c2 M2: the hit from registers; m2_bad if the page was not valid (guess failed, or no entry), or a miss / wrong way.
+  The hold falls for c3.
+- A failed guess (the page is in the micro-TLB, the base's page was another): S_WAIT, S_RDA (the lookup again with
+  the registered EA, exact compare), S_RDB, S_RDC, S_FIX: 5 held cycles.
+- No entry (UFAST): S_WAIT, S_WAIT (the DTLB's read address is M2's EA from c2; its output registered twice: v35, v57),
+  S_TA (segment register, BAT compares), S_TB (entry compares), S_TC (outcome; the entry written), then the replay
+  S_RDA, S_RDB, S_RDC, S_FIX: 9 held cycles, and the uop behind it in M2 has a stale lookup and replays too. Measured
+  11.5 cycles a miss in a stream of loads (u8: 101 cycles a loop of eight against 9 on four pages).
+- A DTLB miss: the same walk to S_TC, S_FIX with the flush: 6 held cycles before the exception.
+
+**(b) Today's core (ppc_core / ppc_dcache), cycle by cycle.**
+- c0 EX: an address adder of its own; the four DBATs and the four micro-TLB entries (page translations only) are
+  compared against the **real EA** without waiting for the adder (x + y = K tested a bit at a time from x, y, K at the
+  bit and the one below; the carry into bit 12 from the 12-bit low add; a BAT's lowest compared bit against the sum).
+  Real mode needs nothing. The request leaves EX with its physical page; the DTLB's block RAMs are read every cycle at
+  EX's EA[15-19].
+- c1: the D-cache compares its tags against the registered page. c2: the answer (load-use 3).
+- A micro-TLB miss (RPX): the request leaves EX with its page pending; in c1 MEM compares the DTLB's two entries (read
+  in c0) and registers the outcome; in c2 it gives the page to the D-cache (d_xgo) and fills the micro-TLB; the cache
+  compares in c3. Measured: +2 cycles a miss in a stream of loads (u8: 26 a loop against 9), +3 when the next
+  instruction uses the value (u8a 49 against 25). No refetch, no replay of the instruction.
+- A DTLB miss: the outcome is in registers after c1, the exception is taken from MEM in c2.
+
+| loop (cycles a loop of 8) | today's | rebuilt, f20 |
+|---|---:|---:|
+| u4: four pages, all hit | 9 | 9 |
+| u8: eight pages (every load misses the micro-TLB, hits the DTLB) | 26 | 101 |
+| u8s: the same with stores | 26 | 101 |
+| u4a / u8a: each load's value used by the next instruction | 25 / 49 | 33 / 121 |
+| g8: the page is not the base register's (displacement over the page's end) | 9 | 16 |
+| x4: lwzx with the base in rB | 9 | 9 (UPY) |
+| r8: eight pages in real mode | 9 | 101 |
+| DTLB miss, minimal handler, round trip (a new line each time) | 25 | 44 |
+
+**(c) Why the guess was there, and why it costs.** It was never a cycle saving. Section 3 of the closure notes (v3):
+"the page comes from the base register's micro-TLB match made in EX (taken on trust while the displacement stays in
+the page; a replay translates its registered EA exactly), so M1 compares four tags against one registered page
+instead of sixteen tag and entry pairs". The measurement behind it was v1 / v2's fits (124-135 MHz at a 165 constraint)
+and v4's list (op_xb -> lk_pa -1.23 ns): it took the adder out of the micro-TLB compare for the clock. The bench it was
+proved on kept its pointers inside four mapped pages, so the guess almost never failed there and refills were not
+counted as a cost (section 60 of those notes says so: "which game code does not do at that rate").
+In the games (rprof9, a frame of Daytona 2 / Sega Rally 2): 177 k / 92 k cycles of guess replays and 308 k / 139 k of
+refills, 20.4 % / 13.2 % of today's busy frame. Counted on the replay (runs/k0, per 4.19 M cycles): Daytona 2 31,900
+walks = 3,079 real mode + 3,104 BAT + 22,300 pages + 3,415 faults; **Sega Rally 2 19,510 walks, every one a BAT page**.
+Today's core translates real mode and the BATs in EX at no cost and keeps its four entries for pages; the rebuilt one
+spends its four entries, and a walk each, on 4 KiB pieces of BAT blocks and of real mode. That is most of the refill
+bucket, and all of it on Sega Rally 2.
+
+**(d) The form that replaces it (parameter TLBX; 0 builds the old form).** Today's scheme, in this pipeline's stages:
+- c0 EX. (1) The micro-TLB against the real EA by today's carry-free test (sum_is: op_x, op_y, the entry's page, the
+  carry into bit 12 from ram_s): one LUT a bit, the AND in two levels, then the entry's number: three to four levels
+  from registers, no adder (the guess's compare plus samepg was four to five). (2) The four DBATs against the real EA
+  by today's dbat_hit (carry-free bits; a run's lowest bit against the address adder's upper part, a 20-bit add of
+  its own behind ram_s's carry). (3) Real mode: nothing to compare. The lookup's registers take a kind (entry, BAT,
+  real), the entry's or the BAT's number, "a store may use it". (4) The DTLB's two block RAMs are read with the
+  arrays, at the same lookup's EA[15-19] (the address add's low five bits), every lookup.
+  One corner is not exact in the carry-free tests: a double's second word (EA + 4 as a third term) when the low 12 bits
+  carry 2. ram_s is made 14 bits; that carry makes the lookup "no page", and its replay (the registered EA) is exact.
+- c1 M1. The page for the tag compare is chosen from registers by the kind: an entry's du_pa, a BAT's BRPN with the
+  EA's bits under BL, or the EA (two LUT levels where the entry's 4:1 was one; the tag RAM's side is the long one).
+  Beside it, for a lookup with no page: the DTLB's two entries (RAM out) against the segment register's VSID (MLAB
+  read at the lookup's EA) and EA[4-14], and each entry's RPN against the four tags (RAM against RAM, two levels,
+  halves), into registers with M2's. No walk states.
+- c2 M2. m2_bad as before when the page is not valid. From M2's registers, in the same cycle: the walk's outcome
+  (hit, way, protection, C, the cause), and "the DTLB's entry's way hits tag k".
+- c3, the one held cycle. A page found, its line in the cache, a plain load or store of a cacheable page: S_FIX
+  directly, WB's hit taken from the DTLB entry's compare, the entry written to the micro-TLB. **A micro-TLB miss
+  costs what a wrong way costs: one held cycle** (today's core: two). A fault: S_TC in c3 (the outcome's registers),
+  the flush from S_FIX in c4: two held cycles where there were six. Anything else (the line not there, a store
+  behind the load, an inhibited page, a cache operation): the entry is written and the old replay runs (S_RDA ...)
+  with the page now in the micro-TLB.
+- A replay's lookup reads the DTLB too, so a replay that finds no page decides from its own read (S_RDC -> S_TB ->
+  S_TC / S_FIX): S_TA and both S_WAITs of the walk are gone, with the DTLB's output registers and the compare's
+  registers of v35 / v57.
+- Shared in each cycle, levels from registers: EX has the entry compares (3-4) and the BAT compares (the address
+  add's chain, then 2-3); M1 has the page's choice (2) into the tag compare (2), and RAM against RAM (2); M2 has the
+  outcome (4-5) into the state, WB's hit and the micro-TLB's write, none of it into the hold's copies, which fall on
+  m2_bad as before.
+- The micro-TLB holds page translations only (BAT blocks and real mode never enter it), as today's.
+- The 603e's behaviour is unchanged: the same DTLB, BATs, segment registers, protection, C, the three miss
+  exceptions and their registers; the micro-TLB stays a subset of the DTLB (D-88).

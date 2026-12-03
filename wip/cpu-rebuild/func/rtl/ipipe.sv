@@ -4932,9 +4932,10 @@ module ipipe
   longint pf_n = 0;
   logic [5:0] pf_b /*verilator public_flat_rd*/;      // the last cycle's bucket, for the replay driver (a cycle late)
   // events (not cycles): 0 walks in real mode, 1 walks translated, 2 walks that fault, 3 page-guess replays, 4 wrong ways
-  // (a hit in another way), 5 D misses, 6 exceptions taken (wb_x 1), 7 rfi
-  longint pf_ev [0:7];
-  initial for (int k = 0; k < 8; k++) pf_ev[k] = 0;
+  // (a hit in another way), 5 D misses, 6 exceptions taken (wb_x 1), 7 rfi, 8 walks answered by a BAT, 9 walks for a store,
+  // 10 walks whose page a micro-TLB entry already has (a store the entry does not allow), 11 spare
+  longint pf_ev [0:11];
+  initial for (int k = 0; k < 12; k++) pf_ev[k] = 0;
   initial for (int k = 0; k < 64; k++) pf_c[k] = 0;
   // the slow path's cause, taken as it starts: 1 a micro-TLB refill (the walk, no fault), 2 a DTLB miss (the walk, the
   // exception), 3 no page in M1 but the replay finds it (the base register's page guess), 4 a D miss, 5 a wrong
@@ -4993,6 +4994,9 @@ module ipipe
     if (sh_q[S_RUN]) begin pf_cs <= pf_cn; pf_walk <= 1'b0; pf_fl <= 1'b0; end
     if (sh_q[S_TA]) begin pf_walk <= 1'b1; if (msr_dr) pf_ev[1] <= pf_ev[1] + 1; else pf_ev[0] <= pf_ev[0] + 1; end
     if (sh_q[S_TC] && t_fq) pf_ev[2] <= pf_ev[2] + 1;
+    if (sh_q[S_TC] && msr_dr && t_bany) pf_ev[8] <= pf_ev[8] + 1;
+    if (sh_q[S_TC] && wb.st) pf_ev[9] <= pf_ev[9] + 1;
+    if (sh_q[S_TC] && |(du_v & {du_pg[3] == wt_ea[31:12], du_pg[2] == wt_ea[31:12], du_pg[1] == wt_ea[31:12], du_pg[0] == wt_ea[31:12]})) pf_ev[10] <= pf_ev[10] + 1;
     if (sh_q[S_RUN] && m2_bad && pf_cn == 5'd3) pf_ev[3] <= pf_ev[3] + 1;
     if (sh_q[S_RUN] && m2_bad && pf_cn == 5'd5) pf_ev[4] <= pf_ev[4] + 1;
     if (sh_q[S_RUN] && m2_bad && pf_cn == 5'd4) pf_ev[5] <= pf_ev[5] + 1;
@@ -5017,9 +5021,15 @@ module ipipe
     if (pf_n[21:0] == 22'h3FFFFF) begin
       $write("PROF %0d:", pf_n + 1);
       for (int k = 0; k < 64; k++) $write(" %0d", pf_c[k]);
-      $write(" | ev"); for (int k = 0; k < 8; k++) $write(" %0d", pf_ev[k]);
+      $write(" | ev"); for (int k = 0; k < 12; k++) $write(" %0d", pf_ev[k]);
       $write("\n");
     end
+  end
+  final begin
+    $write("PROF end %0d:", pf_n);
+    for (int k = 0; k < 64; k++) $write(" %0d", pf_c[k]);
+    $write(" | ev"); for (int k = 0; k < 12; k++) $write(" %0d", pf_ev[k]);
+    $write("\n");
   end
 `endif
 `ifdef DWDBG
