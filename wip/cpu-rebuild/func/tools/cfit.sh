@@ -36,5 +36,5 @@ timeout 40m systemd-run --user --scope -q -p MemoryMax=7G $Q/quartus_sta -t $A/t
 python3 $A/tools/fitsum.py $D > result.txt 2>&1
 timeout 60m systemd-run --user --scope -q -p MemoryMax=7G $Q/quartus_sta -t $F/tools/cpurep.tcl > sta_cpu.log 2>&1
 timeout 60m systemd-run --user --scope -q -p MemoryMax=7G $Q/quartus_sta -t $F/../cpu-rebuild/tools/chipfail.tcl > sta_chip.log 2>&1
-rm -rf incremental_db db output_files/*.sof output_files/*.rbf
+[ -n "$KEEPDB" ] || rm -rf incremental_db db; rm -f output_files/*.sof output_files/*.rbf      # KEEPDB=1 keeps the database (per-entity tables, more reports)
 date +"%T done"; echo done > done.txt

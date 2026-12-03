@@ -8,6 +8,18 @@ nothing committed.
 
 ## Handover (kept current)
 
+**2026-12-03, evening handover (sections 21-22; read this first).**
+- **The FP issue is rebuilt on today's method: rtl/frz/cf_fpx_b1.sv** (paper: section 21; results: section 22). No result
+  queue, no hold register: a unit's result is written from the units' output register as it comes, a busy bit an FPR
+  (pend, with pend_c for flushes), the WB side through one register (W), RR the only sender for the single unit, the
+  estimate pipe and the double unit, the conversion port and the divider from EX's registers. Beyond today's: a kill
+  bit a unit op in flight and a side store E for a result that comes before its op retires (a stall case).
+- rtl/cf_fpu_units.sv has two additions for it (the conversion port's own operand input f_bc behind parameter CVP, and
+  the output f_cvt_ok1); the file as it was is rtl/frz/cf_fpu_units_a1.sv. a1 builds with the new file as before (CVP 0).
+- rtl/cf_fpx.sv is still a1 until b1's round is read: copy rtl/frz/cf_fpx_b1.sv over it then.
+- diff/gen.py has the directed block the ASV plants needed (asv_blk, seeds 15000 on; older seeds unchanged).
+- State of the proof and the chip fits: section 22's last lines.
+
 **2026-12-03, afternoon handover (sections 18-20; read this first).**
 - **The chip places with the FP issue's new form** (rtl/cf_fpx.sv = rtl/frz/cf_fpx_a1.sv: the queue's values in MLABs, the
   pending test for three FPRs, the route from one bit an operand; rtl/ipipe.sv = f27). cA1_s1..3: chip 40,938 / 40,878 /
@@ -1032,3 +1044,122 @@ Not zero-cycle or not zero-risk (for a decision; none built):
 | no forward of a unit's result into RR (UFWD = 0) | -92 LUT cells: about -60 | yes (section 10's gain given back) | better | section 10 has its gain |
 | no send from RR (URS and the double from RR off) | -92 LUT cells: about -60 | yes: +1 on every unit op | much better: the lead path loses the units' first stage | section 10 |
 | ipipe: the operand registers' timing copies (665 LUTs, 330 registers), the four ways' words carried to WB (549 LUTs, 371 registers) | a few hundred | none | each was put in to close timing | none |
+
+## 21. The FP issue rebuilt on today's method (cf_fpx b1): paper (2026-12-03)
+
+**Why.** Sections 18-19: a1's queue is the highest offender in both area (827-870 ALM own logic + 222 MLAB cells) and
+timing (every lead family starts at q_h). It was built on the function track without the gates. The agreed design is
+cpu-rebuild NOTES section 84 group E (1,330 ALM with today's 471 of entities: the FPR file with the per-FPR count, the
+multi-clock double unit at latency 12 with no thirteenth clock, three 64-bit operand forwards, the port schedule) under
+PLAN's gate (no cycle added against today's FP timing). The queue departed from it. This section is that design brought
+up to date against today's core (rtl/cpu/ppc_core.sv, "floating point", lines 2917-3760), with every place I differ
+named.
+
+**What today's core does** (read off ppc_core): the FPR file read in ID into fa_q / fb_q / fc_q; a unit op issued as it
+leaves EX (fp_go: "once issued nothing older can fault"), the result written to the file from the unit's output register
+(fo_res) when it comes, its flags into fpscr_q in the same cycle; pend[32], set as the producer leaves EX, cleared by
+the write; RAW and WAW wait in ID unless the write lands this cycle; small-unit results and FP loads written from WB
+(wb_fdat_q, the load slot fl_*), held off the port's cycles by the schedule fr_at; forwards from registers only (fo_res,
+wb_fdat_q, the slot), selects made a cycle ahead; FPSCR instructions, compares, mffs and Rc = 1 moves wait until
+nothing older can change the FPSCR (fs_idle); an Rc = 1 arithmetic op waits in MEM for its result; EX waits when a
+unit cannot take its op. No queue, no hold register.
+
+**What the rebuilt pipeline changes, and the two things it forces.** A uop here issues RR -> EX -> M1 -> M2 -> WB and an
+exception flushes from WB (exc_q), so a unit op is in its unit before anything older is known not to fault, and a
+stall in front (a miss in WB) can keep it uncommitted until after its result is out (the shortest result is 4 cycles
+after EX, the commit 3 cycles after EX with no stall, so only a stall does it). Today's "once issued nothing older can
+fault" does not hold. So, beyond today's:
+- **a kill bit per unit op in flight** (eight, with a taken and a committed bit: 24 registers and four 4-bit pointers):
+  a flushed op's result is dropped as it comes out, in order (the units give results in issue order, rule 4);
+- **a side store for a result that comes before its op is committed** (E: one MLAB, 8 x 92: value, flags, FPR number;
+  written by the units' output register, read into the write port only). It is off every issue path: nothing is
+  forwarded from its read.
+
+**The form (b1).**
+- *Pending FPRs.* pend[32], set at issue, cleared by the write (today's). pend_c[32]: the same for writers that have
+  retired; a flush loads pend from it (the flushed writers' bits go; today needs none because nothing issued is
+  flushed). A redirect that drops EX's uop clears its bit. A reader waits while its FPR is pending; a writer waits
+  while its FPR is pending (WAW, today's rule; a1 had none), each unless the write lands this cycle.
+- *Writes.* One port, one write a cycle, three sources, all registers or the side store:
+  1. W, the WB side's register (today's wb_fdat_q and load slot in one): loaded as a small-unit op, an FPSCR
+     instruction, a compare or an FP load retires (the small unit's value carried from EX in an 8 x 87 MLAB by a
+     3-bit number; lfs converted; lfd's high word kept from its first step), written the cycle after. First on the port.
+  2. A unit's result straight from the units' output register (o_res), in the cycle it comes out, when its op has
+     retired, W is not writing and E is empty: the case in every run without a stall.
+  3. E's oldest entry, once its op has retired and W is not writing. A result goes into E when it is early, when W
+     has the port, or when E is not empty (order).
+- *Forwards into RR's operand choice*: o_res in the cycle the result comes out (whether it is then written or goes
+  to E; a result of a flushed op is not forwarded), and W in its write cycle. Both registers; the file is the third
+  input. Three 64-bit 3:1 choices, as section 84 has them. A reader that misses the o_res cycle of a result that went
+  to E waits for E's write and reads the file the cycle after (a stall case only).
+- *FPSCR order.* A unit result's flags are applied with its write (results come in issue order, so in program order
+  among themselves). FPSCR instructions, mffs and Rc = 1 moves wait in RR until nothing FP is outstanding; nothing FP
+  issues behind an FPSCR writer in flight (a1's rules; today's fs_idle). A compare's flags are applied from W as it
+  retires (a1 the same through its queue); an older unit result still to come then applies everything but FPRF, FR
+  and FI (the sticky bits are order-free; FPRF, FR and FI are the youngest's): a 4-bit mark "results up to here are
+  older than the last compare applied". The FPSCR is only read when nothing is outstanding, so it is exact where it
+  can be seen. FE0 / FE1 = 00 as the games run; other settings are not built here (a1's state, section 5).
+- *Flushes and exceptions.* An exception's flush: every unit op in flight not retired gets its kill bit, E's
+  entries not retired are dropped as they reach its head, pend <- pend_c, the WB side's carried values are given
+  back. A redirect: EX's uop's bits only. Nothing a flush drops is written to an FPR or the FPSCR: precise, as a1.
+  FP unavailable and the alignment exceptions are the pipeline's (unchanged).
+- *Rc = 1.* Moves, fsel, FPSCR instructions: CR1 in EX with nothing outstanding (unchanged). Arithmetic: serializes
+  as in a1; it waits in WB for its result, which comes early by definition and stands at E's head; CR1 is the FPSCR
+  with that entry's flags (fpw_rdy / fpw_cr1 unchanged at the port).
+- *Loads and stores.* Word steps of the pipeline, unchanged. A load's value into W as it retires and to the file and
+  the forward the cycle after: a1's timing exactly. A store's word from EX's operand register, unchanged.
+- *The units.* One sender for the single unit, the estimate pipe and the double unit: RR, in the issue cycle, with
+  RR's operand choice (so the double unit's operand register loads where EX's does: latency 12 from EX, no
+  thirteenth clock; the single unit's seven stages give today's six from EX). An op waits in RR until its unit can
+  take it (today: EX waits). The conversion port and the divider are sent from EX's operand registers as the uop
+  leaves EX (a1's timing; today's too), on operand ports of their own (cf_fpu_units gets f_bc for the conversion
+  port: the wrapper's wiring only, no unit touched), and issue only when their unit will take them. **No hold
+  register, no second sender, no sender's mux.**
+
+**The issue paths, levels counted from the RTL.**
+
+| path | a1 (measured, cA1_s1) | b1 (counted) |
+|---|---|---|
+| a forwarded value into a unit's first register | q_h -> three MLAB reads -> the 3:1 by q_ld / q_sm -> bypass compare -> RR's 3:1 -> the sender's 2:1 -> the unit's first stage: 13-16 | o_res or W (registers) -> RR's 3:1 (its selects two levels from o_tag / W's number and the head's fields, beside the data) -> the unit's first stage: the first stage plus 1 on the data, 3 on the select |
+| the conversion port, the divider | the same path (the port is shared), 14 and 8 | EX's operand registers -> the first stage: no forward in it |
+| the hazard into the head's registers (fz) | q_h -> the entries' reads -> 8 compares x 3 -> fz: 10 | pend[32] by the head's four numbers (3 levels) beside the two write numbers' compares, then fz: 5-6. New in it: the route (which unit) and that unit's "may take" bit, 2 levels beside |
+
+The forward into the first register in the issue cycle stays: with the units as they are (the single unit's first
+register behind its first-stage logic, seven stages for today's six) no form at zero cycles sends a forwarded
+operand without it, and today's core has the same path (FBYP: fo_res -> fa_x -> the unit, one clock). What goes is
+everything in front of it: the path starts at a register and has one choice. What section 84 adds beyond this, **the
+per-FPR count** (the double unit's exponent tests and counts kept beside each FPR), I leave out of this build and say
+why: the file's read is not the path that leads; on a forward the count has to be made from o_res in that cycle
+either way (the units cannot give it without their last stage changed), so it would move 88 ALM of counts in front
+of the choice and add 33 MLAB cells for no level on the lead path. It stays on the list as the form for the file's
+side if the read ever leads.
+
+**Area, expected in the chip** (a1's measured map counts as the base):
+
+| piece | a1 | b1 expected | today's |
+|---|---|---|---|
+| values waiting for the port | 222 MLAB cells (three writers) | 92 (E) + 87 (the WB side's carrier) = 179 MLAB cells, W 92 registers, lfd's high word 32 | wb_fdat_q, ms_res_q, the slot: about 256 registers |
+| control | queue: 8 x 15 registers and pointers, about 310 LUT cells | 8 x 3 bits, four pointers, two 3-bit numbers, the FPRF mark: about 60 registers, 120 LUT cells | fr_at / fr_ix 78 registers, pend 149 LUT + 32 |
+| pending test | 24 five-bit compares with the entries' flags, about 200 LUT cells | pend, pend_c 64 registers, set / clear decode and four 32:1 reads about 170 LUT cells | hd_fz 241, hd_fn 87 |
+| into the units | RR's 3:1 and the sender's 2:1 on 192 bits x 2 ports, the hold register 205 registers | RR's 3:1 on 192 bits; none | fa_x / fb_x / fc_x, fx_a / b / c 192 registers |
+| the write port's choice | at the head: 3:1 on 87 bits | 3:1 on 92 bits | 2:1 to 4:1 on 64 |
+| EX's operand registers, FPSCR, conversions, small unit | as now | as now | as now |
+| **own logic** | **827-870 ALM + 222 MLAB cells** | **about 600-680 ALM + 179 MLAB cells** | about 1,464 flat (section 84's stub figure; with the 470 of entities 1,934) |
+
+Against section 84's 1,330 (issue 850 + entities 480): b1's 600-680 own plus the entities' about 310 (section 16) is
+about 910-990.
+
+**Cycles against today's core, piece by piece: none added.** RAW with the write-cycle forward: today's. WAW: today's
+rule. The unit busy: today holds EX, here RR, the same uops wait. The WB side's write the cycle after retirement:
+today's slot. Compares do not wait for the units to drain (today's do): a gain kept from a1. Against a1 two places can
+lose and are measured before anything else: a writer behind a pending write of its FPR (a1 had no WAW), and a uop
+behind a unit op that waits in RR (a1 moved it to the hold register). The profile counts both (fz reasons 9 and 11).
+E's cases (a stall in front of a unit op in flight, or W and a unit result in one cycle) cost a reader that
+comes after the result's cycle one or two cycles against a1; today's core in the same stall issues the op after it.
+
+**Differences from section 84, in one place.** (1) No per-FPR count yet (above). (2) The kill bits and the side store
+E: section 84 priced "the port schedule" as today's; the pipeline's later commit point needs these instead. (3) The
+schedule itself stays inside cf_fpu_units (its `due` bits and the three "may take" outputs); cf_fpx keeps no copy of
+fr_at / fr_ix. (4) The forward selects are not made a cycle ahead (today's are): two levels beside the data;
+the form for it (the result's FPR number a cycle before the output register) needs a tag tap in the units and is
+left for the fit to ask for.

@@ -90,7 +90,8 @@ module cf_fpu_units
   parameter bit P7     = 1'b1,
   // CV: frsp / fctiw / fctiwz on a port of their own (cf_fpu_cvt, latency 4) where f_cvt says; 0: they take the
   // double unit
-  parameter int CV     = 4
+  parameter int CV     = 4,
+  parameter bit CVP    = 1'b0
 ) (
   input  logic            clk,
   input  logic            rst,
@@ -108,10 +109,14 @@ module cf_fpu_units
   input  logic [63:0]     f_ad,
   input  logic [63:0]     f_bd,
   input  logic [63:0]     f_cd,
+  // (b1) CVP = 1: the conversion port's operand on a port of its own (EX's operand register in the core, where the
+  // other units' operands come from RR's choice); CVP = 0: it is f_b
+  input  logic [63:0]     f_bc,
   input  logic [TAGW-1:0] f_tag,
   output logic            f_fast_ok,  // a fast op may issue this cycle (rule 3)
   input  logic            f_cvt,      // CV: this op (frsp, fctiw, fctiwz) goes to the conversion port
   output logic            f_cvt_ok,   // CV: a conversion may issue this cycle (rule 3)
+  output logic            f_cvt_ok1,  // (b1) ... next cycle, if nothing but a conversion goes this cycle
   output logic            f_dbl_ok,   // an op may go to the double unit this cycle (rule 3)
 
   input  logic            d_start,
@@ -215,7 +220,7 @@ module cf_fpu_units
   generate if (CV != 0) begin : g_cvt
     cf_fpu_cvt #(.TAGW(TAGW)) u_cvt (
       .clk (clk), .rst (rst),
-      .in_valid (f_valid & f_cvt), .in_op (f_op), .in_ctl (f_ctl), .in_b (f_b), .in_tag (f_tag),
+      .in_valid (f_valid & f_cvt), .in_op (f_op), .in_ctl (f_ctl), .in_b (CVP ? f_bc : f_b), .in_tag (f_tag),
       .o_valid (cv_v), .o_tag (cv_tag), .o_res (cv_res), .o_flags (cv_flags)
     );
   end else begin : g_nocvt
@@ -314,6 +319,7 @@ module cf_fpu_units
   assign f_fast_ok = ((due >> LS) == '0) && !d_busy;
 `endif
   assign f_cvt_ok  = CV != 0 && ((due >> (CV != 0 ? CV : LS)) == '0) && !d_busy;
+  assign f_cvt_ok1 = CV != 0 && ((due >> ((CV != 0 ? CV : LS) + 1)) == '0) && !d_busy;
   // DS = 3: no double op in the two cycles after another; dbl_b: one may not go this cycle
   logic dbl_q, dbl_b;
   always_ff @(posedge clk) begin
