@@ -2730,6 +2730,16 @@ module ipipe
   // way's tag, the page, the page's W | I and W | I | G. v89c replayed every miss first (S_WAIT, S_RDA, S_RDB): three
   // cycles a fill.
   localparam bit MFA = BUS;
+  // (cpu-func, FWF) the fill's word in: S_FIX at once, with M1's lookup read again in S_FIX's own cycle (v89c: S_RN, then
+  // S_FIX; the arrays' read lands on the same edge relative to the tag's write, a cycle before the hold rises)
+  localparam bit FWF = BUS;
+  // (cpu-func, SSM) M2's lookup is stale after a fill's start or a line thrown out only if it is in that set (the tags
+  // and words of no other set change), or if it is a load behind a store to its word (the store log is emptied at the
+  // fill's start, and only the replay's read has the stores). v89c marked every one: a replay (five cycles) for the
+  // uop behind nearly every miss. m2_vok: the victim's tag kept from M1 is still the victim's (MFA)
+  localparam bit SSM = BUS;
+  logic        m2_vok;
+  wire         ms_same = m2_ea[11:5] == (sh_q[S_EI] ? co_set : wb_ea[11:5]);
   logic [19:0] m2_vt, m2_pa;
   logic        m2_wi, m2_wg;
   logic [1:0]  lk_bn;
@@ -3479,7 +3489,9 @@ module ipipe
   // a store's data is taken late from WB as before. v89c took every one back: the put-back costs the issue and a cycle
   // for the head's selects, two cycles on every lookup that was not good.
   localparam bit UDM = BUS;
-`ifdef UDM_BREAK
+`ifdef UDM0_BREAK
+  (* keep = 1 *) wire h_dm2 = 1'b0;      // (planted: never taken back)
+`elsif UDM_BREAK
   (* keep = 1 *) wire h_dm2 = |((h.da | h.db) & s_m2);      // (planted: the store-data slot not looked at)
 `else
   (* keep = 1 *) wire h_dm2 = !UDM || |((h.da | h.db | h.ds) & s_m2);
@@ -3809,7 +3821,7 @@ module ipipe
 `ifdef MFI_BREAK
   wire         mf_go  = MFA && sh_q[S_RUN] && m2_bad && !u_ic(m2) && m2_miss && !m2_np && !tx_t;      // (planted: a stale lookup's miss taken as it stands)
 `else
-  wire         mf_go  = MFA && sh_q[S_RUN] && m2_bad && !u_ic(m2) && m2_miss && !m2_ist && !m2_np && !tx_t;
+  wire         mf_go  = MFA && sh_q[S_RUN] && m2_bad && !u_ic(m2) && m2_miss && !m2_ist && !m2_np && !tx_t && (!SSM || m2_vok);
 `endif
   wire         tch_n  = (TX && sh_q[S_RUN]) ? m2.ld && u_cb(m2) == 2'd1 : wb_tch;
 `ifdef VERILATOR
@@ -4158,7 +4170,7 @@ module ipipe
     sh_n = '0;
     sh_n[S_RUN] = (sh_q[S_RUN] && !(m2_bad || m2_dw || ev_go)) || (sh_q[S_FIX] && !wb_brv) || sh_q[S_BRV] || (sh_q[S_DIV] && dv_end) || (sh_q[S_UC] && uc_end && !wb_brv) ||
                   (sh_q[S_ICX] && !ic_blk && !wb_brv) || (sh_q[S_FM2] && !wb_brv);
-    sh_n[S_FIX] = (sh_q[S_RUN] && m2_bad && !u_ic(m2) && !m2_miss && !m2_stl) || (sh_q[S_ICX] && ic_blk) || (sh_q[S_TC] && t_fq) || sh_q[S_RN] || tx_f || tb_f || tx_fs || tb_fs ||
+    sh_n[S_FIX] = (sh_q[S_RUN] && m2_bad && !u_ic(m2) && !m2_miss && !m2_stl) || (sh_q[S_ICX] && ic_blk) || (sh_q[S_TC] && t_fq) || sh_q[S_RN] || tx_f || tb_f || tx_fs || tb_fs || (FWF && sh_q[S_FW] && fwc) ||
                   (sh_q[S_RDC] && !rl_ist && pvok && (r_alg || (!ma_on && !ucg && (wb_ev ? rl_hit == 4'd0 : fixc))));
     sh_n[S_UC]  = (sh_q[S_RDC] && rdc_go && ucg) || (mrd && ma_ph == 2'd2) || (sh_q[S_UC] && !uc_end);
     sh_n[S_BRV] = (sh_q[S_FIX] || sh_q[S_FM2] || (sh_q[S_ICX] && !ic_blk) || (sh_q[S_UC] && uc_end)) && wb_brv;
@@ -4190,7 +4202,7 @@ module ipipe
     sh_n[S_CO]  = (sh_q[S_FB] && !dfl_act && vdz && cbf) || (sh_q[S_CO] && ck_q != 4'd8) || (sh_q[S_EC] && vt_q != INVT && !eic && cbf);
     sh_n[S_FS]  = (sh_q[S_FB] && !dfl_act && !vdz) || (sh_q[S_CO] && ck_q == 4'd8 && !ev_m) || (sh_q[S_FS] && wbk_act);
     sh_n[S_FW]  = (sh_q[S_FS] && !wbk_act) || (sh_q[S_FW] && !fwc);
-    sh_n[S_RN]  = (sh_q[S_FW] && fwc) || (sh_q[S_EC] && vt_q == INVT && !ma_on) || (sh_q[S_EW] && !ma_on);
+    sh_n[S_RN]  = (!FWF && sh_q[S_FW] && fwc) || (sh_q[S_EC] && vt_q == INVT && !ma_on) || (sh_q[S_EW] && !ma_on);
     sh_n[S_EB]  = sh_q[S_EA];
     sh_n[S_SN]  = sh_q[S_EB] && sn_ev;
     sh_n[S_EC]  = (sh_q[S_EB] && !sn_ev) || sh_q[S_SN] || (sh_q[S_EC] && vt_q != INVT && !eic && !cbf);
@@ -4212,8 +4224,12 @@ module ipipe
     wbk_we <= 1'b0;
 `ifdef DTY_BREAK
     dty_q <= dty_r[co_way] && !sh_q[S_FB];
+`elsif DTF_BREAK
+    dty_q <= dty_r[co_way];      // (planted: the dirty bit's write of this cycle not seen; v89c's line, which the replay's cycles covered)
 `else
-    dty_q <= dty_r[co_way];
+    // (MFA) a store that left WB as the miss came in writes its line's dirty bit in this cycle: if that line is the
+    // victim the registered bit takes the value being written (the replay's three cycles used to cover it)
+    dty_q <= (MFA && ddw_we && ddw_set == co_set && (dtw_all || ddw_way == co_way)) ? ddw_d : dty_r[co_way];
 `endif
 `ifndef DTY_BREAK
     if (!rst && (sh_q[S_FB] || sh_q[S_EC]) && dty_q != dty_r[co_way]) $fatal(1, "the registered dirty bit is stale");
@@ -4319,7 +4335,7 @@ module ipipe
                         st_q <= S_RDC; rl_h4 <= m2_h4; rl_ha <= m2_hwa; rl_hb <= m2_hwb; rl_pv <= 1'b1; rl_wok <= m2_wok; rl_ist <= 1'b0; ralg_q <= 1'b0;
                         rl_wi <= m2_wi; rl_wg <= m2_wg; rl_unc <= 1'b0; rl_ic <= 1'b0; vt_q <= m2_vt; lpa_q <= m2_pa; co_set <= m2_ea[11:5]; co_way <= dvic_q;
                       end end      // (TLBX) no page: the walk's outcome is here
-        sh_q[S_FIX]:  st_q <= wb_brv ? S_BRV : S_RUN;
+        sh_q[S_FIX]:  begin st_q <= wb_brv ? S_BRV : S_RUN; if (FWF) begin rp_q <= 2'd0; rp_on_q <= 1'b0; end end      // (FWF: M1's lookup was read again in this cycle)
         sh_q[S_BRV]:  st_q <= S_RUN;
         sh_q[S_DIV]:  if (dv_end) st_q <= S_RUN;
         // (v50) icbi (603e 3.7.8, not translated): the four tags of its set made invalid through the I-cache's tag port, in a
@@ -4458,7 +4474,7 @@ module ipipe
 `endif
                 end
         // (v50) a touch or dcbz does not wait for a word: the rest streams in with the pipeline running, as after a miss's word
-        sh_q[S_FW]:   if ((dfw_we && dfw_wb) || wb_tch || wb_dz) begin st_q <= S_RN; rp_q <= 2'd2; rp_on_q <= 1'b1; rpl_ea_q <= m1_ea; end
+        sh_q[S_FW]:   if ((dfw_we && dfw_wb) || wb_tch || wb_dz) begin st_q <= FWF ? S_FIX : S_RN; rp_q <= 2'd2; rp_on_q <= 1'b1; rpl_ea_q <= m1_ea; end
         sh_q[S_RN]:   begin st_q <= S_FIX; rp_q <= 2'd0; rp_on_q <= 1'b0; ev_m <= 1'b0; end
         // the line thrown out: its set read, its tag caught, the copy if dirty, the tag cleared
         sh_q[S_EA]:   st_q <= S_EB;
@@ -4649,7 +4665,12 @@ module ipipe
     for (int k = 0; k < 4; k++)
       wb_dq4[k] <= (!rst && run_q4) ? dq4_mn[k] : sh_q[S_RDB] ? dq4_rd[k] : dq4_sf[k] ? dq4_fw : wb_dq4[k];      // (v61; v58's dq4_sl kept for the check)
 `endif
-    if ((sh_q[S_FS] && !wbk_act) || sh_q[S_EI]) m2_ist <= 1'b1;   // (its lookup was made before the line changed)
+`ifdef SSM_BREAK
+    if (((sh_q[S_FS] && !wbk_act) || sh_q[S_EI]) && (!SSM || ms_same)) m2_ist <= 1'b1;      // (planted: a load behind a store kept though the log is emptied)
+`else
+    if (((sh_q[S_FS] && !wbk_act) || sh_q[S_EI]) && (!SSM || ms_same || m2_stl)) m2_ist <= 1'b1;   // (its lookup was made before the line changed)
+`endif
+    if (SSM && sh_q[S_FS] && !wbk_act) m2_vok <= 1'b0;      // (the victim's turn moves on: the tag kept from M1 is another way's)
     wb_res <= (!rst && run_wr) ? wb_mn : wb_sl;      // (v62) its own hold copy
     undo_q <= 1'b0;
     // the direction table: a conditional bc's outcome against the static rule, written a cycle later
@@ -4845,7 +4866,7 @@ module ipipe
 `else
                 alsel6(lk_sz, lk_bo, lk_sx);
 `endif m2_pv <= lk_pv; m2_wok <= lk_wok; m2_pw <= pw;
-        if (MFA) begin m2_vt <= tq_w[dvic_q]; m2_pa <= lk_pau; m2_wi <= lk_wi; m2_wg <= lk_wg; end      // (v62) m2_dq4 below, on its own hold copy
+        if (MFA) begin m2_vt <= tq_w[dvic_q]; m2_pa <= lk_pau; m2_wi <= lk_wi; m2_wg <= lk_wg; m2_vok <= 1'b1; end      // (v62) m2_dq4 below, on its own hold copy
         // (v50) group C into M2: the alignment exception in place of the lookup; dcbst, dcbf, dcbz, dcbi and icbi always to
         // WB's paths (the hold falls as for a replay); a touch tested as a store is (a way hits: nothing to do), and one of a
         // W / I / G page is nothing at all; byte 1's gate
@@ -5221,7 +5242,7 @@ module ipipe
   int         pf_rd;              // cycles since the last flush or redirect
   always_ff @(posedge clk) begin
     if (run_d) pf_im <= {inj_m || lk_nf, m1_cbs, m1_ic, m1_unc, m1_ma, 1'b0};
-    if ((sh_q[S_FS] && !wbk_act) || sh_q[S_EI]) pf_im[0] <= 1'b1;
+    if (((sh_q[S_FS] && !wbk_act) || sh_q[S_EI]) && (!SSM || ms_same || m2_stl)) pf_im[0] <= 1'b1;
   end
   always_comb begin
     pf_cn = 5'd18;

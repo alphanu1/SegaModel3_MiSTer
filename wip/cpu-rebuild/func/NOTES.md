@@ -8,24 +8,33 @@ nothing committed.
 
 ## Handover (kept current)
 
-**2026-12-03, later (the TLBX work, section 11; read this first).** The data side's translation is being replaced:
-parameter TLBX on ipipe (1 with BUS; 0 = f20's form, frozen as rtl/frz/ipipe_f20.sv; f21 = f20 + profile counters).
-Built in rtl/ipipe.sv: exact carry-free micro-TLB and DBAT compares on the real EA in EX, real mode direct, the DTLB read
-with every lookup (x_* registers beside M2's), a micro-TLB miss answered in S_FIX (tx_f), faults through S_TC (tx_c),
-a replay with no page through S_TB (tb_f); S_TA and the walk's WAITs unused with TLBX. Also fixed on the way, both found
-by the new page-mapped mixes of the differential bench (gen.py mixes `tlb`, `tlbs`: data mapped by pages with DTLB
-handlers, eight pages over four entries): FP unavailable ahead of the data exceptions (m2_chk), and a stwcx. without the
-reservation translated as a store (m1_scd / m2_scd / wb_scd; 603e 4.5.3). State: latency loops (diff/ulat.sh tx) u8 29
-(today's 26, f20 101), g8 9, r8 9, DTLB round trip 40 (25; f20 44); differential bench all / int / fpchk / sys / pg 60 of
-60 each on the first TLBX build, tlb 2 of 2, tlbs 7 of 8 (seed 5 differs in memory: open). Not yet done: the tb75
-benches (tools/full.sh), planted faults (defines UHS_BREAK, BHS_BREAK, BPP_BREAK, C2_BREAK, BWK_BREAK, BPG_BREAK,
-XCV_BREAK, XCA_BREAK, XTB_BREAK, XHW_BREAK, TH4_BREAK, TCI_BREAK, TXS_BREAK, UXW_BREAK, SCD_BREAK, FPU_BREAK are in the
-RTL), `quartus_map --analyze_file`, the replay speed (also wanted: the new CPU at a 135 MHz bench clock against today's
-at 140: tools/rbuild.sh takes the clock), tools/acct.py, the island fit at 135 (cpu-rebuild's tools/prbm.sh, tree
-wt/pZ89c), then every other slower bucket of the accounting, largest first, each at zero cycles against today's (the
-author's widened scope: wrong way's replay, store log, singles, stale lookup, snoop, load-use, the hazard register's
-lag after a fix, the FP units' latencies, the FP store's frS, write-validate, RPX, the FP store slot). Stop and report
-only for an added cycle, a bad timing cost, or the context's end.
+**2026-12-03, evening (sections 11-14; read this first).** rtl/ipipe.sv is **f25** (rtl/frz/ipipe_f25.sv): the data
+side's translation replaced (parameter TLBX, 1 with BUS; 0 builds the page guess), plus four cycle fixes behind
+localparams (UDM, MFA, FWF, SSM) and three behaviour fixes (FP unavailable's priority, stwcx. without the reservation
+translated, the dirty bit's write seen by the registered read). Frozen copies: f20 the start, f21 = f20 + profile
+counters, f23 TLBX alone, f25 current, **f26w = f25 + two timing reworks of TLBX (the entry written in S_FIX from
+registers; "a load may use the page" made in M1), tested on 30 programs and the loops only, not the whole round**.
+- Speed (section 13): busy at 200 MHz Daytona 2 0.781 (+14.0 % against today's 0.685; was +25.5 %), Sega Rally 2 0.572
+  (+13.3 %; was +21.9 %). As the board has it, new at 135 MHz against today's at 140: 1.162 against 0.973 (+19 %, over
+  the frame) and 0.843 against 0.717 (+17.6 %). Every later change is to be measured the same way: tools/rbuild.sh new
+  TAG 200000000 / 135000000 with +define+PROF -CFLAGS -DCPUREP_PROF, tools/run1.sh, tools/acct.py against runs/h_rr200
+  (today's at 200) and runs/rr140 (today's at 140).
+- Proof of f25: differential bench 1,200 of 1,200 identical to today's core (logs/big_f25.txt: all, int, fpchk, pg, tlb
+  200 each; tlbs, sys 100 each; diff/big.sh TAG FROM N); tb75 memory-port sets 51 / 52, 16 / 16, 16 / 16 (the one is the
+  bench's order around a snooped write, section 13); BUS = 0 on f22 all nine sets at v89c's cycle counts, f25's round
+  in logs/full_f25.txt (was running when this was written: read its last lines); planted faults in logs/plant.txt
+  (every one at 8 of 16 or more on some mix: DTF and SSM need the mix `tlbx`, UDM the form UDM0_BREAK).
+- Timing (section 14): the BUS = 1 form in the probe at 135 MHz (tools/pfit.sh, tree wt/pT with rtl/frz/ipipe_f22.sv,
+  macro PT_TLBX0 for the old form; wt/pT2 holds f26w). fits/pT1_s1..3 TLBX, pT0_s1..3 the old form, pT2_s1..3 f26w.
+- gen.py's mixes now: all, int, fpchk, sys, pg, tlb, tlbs, tlbx (section 12; seeds under 4000 / 5000 / 7000 / 9500 keep
+  the older programs). A program of tlbx (seed 9606) stops **today's core** on its own assertion ("the shared merge
+  against ld_align for an unsplit load", ppc_core.sv 4753) at a misaligned store to an unmapped address: not chased,
+  for the study.
+- Next, in the order of section 13's table: the store miss that does not wait for its word (1b), S_TC -> S_RDC (1c),
+  the FP store slot and the FPSCR rule (2), then the questions that are the author's (the FP units' stages, load-use,
+  write-validate in full). For timing: the BAT compare's form of section 14.
+- Rules kept: nothing committed, nothing on the board, cpu-rebuild not edited (its tools are read in place; the probe
+  tree and fit scripts are copies under cpu-func/wt and cpu-func/tools).
 
 **2026-12-03, handover.** Function proven on the replay: both CPUs at 200 MHz give identical Real3D hashes on Daytona 2
 frames 1-4 and Sega Rally 2 frames 1-6. Groups D and F are in, the misaligned split included (section 8); the FP issue
@@ -491,3 +500,62 @@ guess 0 / 0 (was 177 k / 92 k); "refill" 144 k / 0 (was 308 k / 139 k), and what
 is the D miss of an access whose page was also new: 22,600 micro-TLB misses a frame, 71 % answered in the fix cycle,
 12 % DTLB misses, the rest go on to a fill. D fills 14,000 / 7,600 a frame against today's 10,900 / 5,900: the
 difference is today's write-validate.
+
+## 13. f25: the cycle fixes beyond the translation; speed at both clocks; what is left (2026-12-03)
+
+**f25** (rtl/ipipe.sv = rtl/frz/ipipe_f25.sv) = f23 + UDM + MFA (section 12) and:
+- **the dirty bit's write seen by the registered read** (DTF): with MFA a store that left WB as the miss came in is
+  still writing its line's dirty bit when the victim's bit is registered. If that line is the victim it would have
+  been dropped without its cast-out. The existing assertion ("the registered dirty bit is stale") caught it in one
+  program of 200 (all, seed 8057). The registered bit now takes the value being written.
+- **FWF**: the fill's word in, S_FIX at once, M1's lookup read again in S_FIX's own cycle (was S_RN, then S_FIX).
+- **SSM**: M2's lookup is marked stale by a fill's start or a line thrown out only if it is in that set, or is a load
+  behind a store to its word (the store log is emptied at the fill's start). m2_vok keeps MFA from using a victim tag
+  kept from before the victim's turn moved.
+
+**Speed** (runs/t25, t25_135, t21_135; today's runs/h_rr200, rr140; logs/acct_t25_*.txt):
+
+| | Daytona 2, frames 1-4 | Sega Rally 2, frames 1-6 |
+|---|---:|---:|
+| busy at 200 MHz: today's | 0.685 | 0.504 |
+| f20 (the start) | 0.859 (+25.5 %) | 0.615 (+21.9 %) |
+| f23 (TLBX) | 0.801 (+17.0 %) | 0.576 (+14.1 %) |
+| **f25** | **0.781 (+14.0 %)** | **0.572 (+13.3 %)** |
+| frame time as the board has it: today's at 140 MHz | 0.973 | 0.717 |
+| f20 at 135 MHz | 1.278 (+31 %) | 0.907 (+27 %) |
+| f23 at 135 MHz | 1.197 (+23 %) | 0.849 (+18.5 %) |
+| **f25 at 135 MHz** | **1.162 (+19 %)** | **0.843 (+17.6 %)** |
+
+At 135 MHz Daytona 2 is over the frame (1.16): the new CPU misses the vblank there where today's core at 140 makes it
+with 3 % to spare. Real3D words: Daytona 2 identical to today's at 200 and at 135 / 140 (frames 1-3). Sega Rally 2 at
+200: frames 1-6 identical to today's with f25; the 23 words that f20 and f23 had early at frame 6's edge are the next
+frame's first words, placed by speed, not a difference in what is written (at 135 they fall before frame 5's edge).
+
+**Proof of f25.** Differential bench, seeds 8001 on (logs/big_f25.txt): all 200 of 200, int 200, fpchk 200, pg 200, tlb
+200, tlbs 100 of 100; sys: see the Handover. tb75 memory-port sets (logs/fullbus_f25.txt): 51 of 52, 16 of 16 (slow
+bus), 16 of 16 (evictions and snoops). **The one failure (seed 14, ROTF 0) is the bench's order, not the RTL's**: a
+snooped write hits the very line a load has just read; the load is in WB with its word when the snoop starts, and
+retires after the acknowledge, where the model already has the snoop's words. In the system the other master's write
+comes after the acknowledge and the load came before it. v89c's flow is the same (the uop that leaves M2 as an
+eviction starts has always kept its lookup); it took this run's timing to land the snoop on that line. Turning any one
+of UDM / MFA / FWF / SSM off moves the timing and the run passes. BUS = 0: f22 passes all nine sets with v89c's cycle
+counts (logs/full_f22.txt); f25's round is logs/full_f25.txt.
+Planted on f25 (logs/plant.txt, 16 programs each): MFI 16; TXS 8; DWK 12; UHS 16; XCA 16; XTB 8; XHW 16; TH4 16; TCI 9;
+UXW 16; XCV 13 (tlb); SCD 9; FPU 9; BWK 15; BPP 12; MFI 16 (tlbs). **Under 8, on the seeds before the directed blocks
+for them existed: DTF 0, SSM 0, UDM 2** (UDM's planted form only drops the store-data slot, which is nearly always
+harmless: UDM0_BREAK, never taken back, is the stronger one). Their rerun on seeds 9500 on is in the Handover.
+
+**The accounting after f25** (cycles a frame; % of today's busy frame; Daytona 2 / Sega Rally 2), largest first, with
+what each would take:
+
+| # | what is left | Daytona 2 | Sega Rally 2 | cause, and the zero-cycle form if there is one |
+|---|---|---:|---:|---|
+| 1 | D misses | +130 k (5.5 %) | +93 k (5.3 %) | 14,000 / 7,600 fills a frame against today's 10,900 / 5,900: **today's write-validate** (a store miss in work RAM allocates without a read). Each fill is 33-37 cycles here against 28-30. Zero-cycle forms: (a) write-validate as today's (a U bit a byte, the 9th bit of the lanes; a large piece); (b) cheaper and most of the time: a store miss does not wait for its word (the line allocated, the store's lanes kept out of the fill's write by a 32-bit mask; loads of that word wait as now), which is today's posted store; (c) S_TC -> S_RDC when the walk's own compare already says "no way" (3 cycles on 3,800 misses a frame); (d) S_RDC folded into S_RUN's edge (1 a fill; needs the victim's dirty bit read in M1) |
+| 2 | FP waits | +93 k (3.9 %) | +68 k (3.9 %) | the single unit's seven stages (+2 a dependent op: 218 k / 124 k of waits in all), the double's operand register (+1), a store's frS (61 k / 55 k: the FP store slot is not built), FPSCR writers serialised (45 k / 0). **The unit latencies are closure decisions: zero here means the five-stage unit, which did not close; the author decides.** The store slot and the FPSCR rule are zero-cycle work in cf_fpx |
+| 3 | integer hazards | +63 k (2.6 %) | +77 k (4.4 %) | load-use is 4 here against today's 3 (89 k / 77 k): M1 compares, M2 forwards. **Structural (the load path's three stages); the author decides.** The put-back head's extra cycle (49 k / 29 k left after UDM): its selects made for the uop in EX as a third candidate each cycle; in the operand network, so a timing question |
+| 4 | issue | +40 k (1.7 %) | +20 k (1.2 %) | more uops than instructions: a double's load or store is two word steps, update forms two. A double as one step needs a 64-bit load path |
+| 5 | exceptions, syncs | +18 k (0.8 %) | +7 k (0.4 %) | the refetch through nine stages at every exception and rfi (11,200 of each a frame on Daytona 2) |
+| 6 | other D slow paths | +18 k (0.7 %) | 0 | the line being filled (22 k: a load of a word not yet in waits, then replays), store log merges, the stale lookup (20 k left) |
+| - | front end | -101 k (-4.3 %) | -17 k (-1.0 %) | the new front end is ahead of today's |
+
+The DTLB miss round trip (25 today's, 36 now) is items 1 (the fill's path), 3 (mfspr into its reader) and 5.
