@@ -187,3 +187,41 @@ RR's FP operand choice in the issue cycle (for the closure track).
 - First run: the game looped in its ITLB-miss vector: `ba 0x1FBC` at 0x1000 went to 0x2FBC. **The prototype took every b /
   bc displacement from the branch's address (AA ignored).** Fixed in BUS builds (F2's target and the BTB check's base); not
   a group of section 84's list, a gap of the prototype's decode against today's core.
+- (later, 2026-12-03) Daytona 2 then ran into unaligned lhz (pc 0005fd8c, ea 0010838f, a half at an odd address): the
+  prototype has no misaligned split (section 8).
+
+## 8. The misaligned split (group F), 2026-12-03
+
+- An integer load or store not aligned to its size (a half at an odd address, a word not on a word; lmw / stmw, lwarx /
+  stwcx., the byte-reversed and the FP accesses keep their own rules) is marked in M1 (m1_ma), made "not good" in M2 and
+  done in WB: phase 0 looks its line up again (the replay) and throws it out as dcbf does if it is there (S_EA ... S_EW,
+  copied if dirty); phase 1 does the same for the next word's line when the access reaches a second word; phase 2 looks
+  the first line up once more and goes to S_UC, which reads or writes each word alone (MC_RD / MC_WR) on the access's
+  lanes and puts the loaded value together from the two words. The page walk takes the phase's word (wt_ea), so a
+  second word on the next page is translated (and faults) on its own page.
+- Cost: no cycle on aligned code. A split costs one or two lookups and evictions and one or two single accesses (with
+  the replay bench's SDRAM about 40 to 60 clocks); Daytona 2's unaligned loads are a few a frame. Today's core does
+  them inside its cache; mine is slower per access and simpler (no second line in flight).
+- A bug of my first form, found by the sys mix (section 9): the eviction's mark (ev_m) was left set when the split went
+  back to S_WAIT, so the next ordinary miss threw its victim out instead of filling (a zero read). Daytona 2's frame 1
+  hash differed from today's because of it; with it fixed the hash is today's.
+- Planted: MA2_BREAK (the second word never taken).
+
+## 9. The system mix in the differential bench, 2026-12-03
+
+- gen.py's mix `sys` adds, at one block in four: tw / twi, an illegal word, sc, MSR[FP] off before an FP op (FP
+  unavailable), mfsr / mfsrin, mtsr / mtsrin, BAT read-back, the spare BATs / HID1 / IABR / EAR written and read, mfpvr,
+  HID0, lwarx / stwcx., stmw, dcbz, a misaligned lfs (alignment), a misaligned lwarx, mfmsr, and misaligned integer
+  loads and stores (D and X forms, all three regions, some across a line). Handlers at 0x700 / 0x600 (skip and read
+  SRR1, DAR, DSISR), 0xC00 and 0x800 (sets MSR[FP] in SRR1). The end now stores back all three regions' lines (a
+  real-mode stretch can leave I / W lines dirty in the cache: seed 5's only difference was such a line, cast out by my
+  core and still in today's).
+- Bugs found in my RTL, fixed: mtsrin wrote rS as a byte copied into four lanes (the uop had byte size, so the store
+  data path replicated it: 8B8B8B8B); an Rc = 1 FP op that takes FP unavailable waited in WB for a result that never
+  comes (the run hung at the first such op); the split's eviction mark (section 8).
+- A difference that is not a bug of either core: a spare BAT written valid can map the program over BAT 0 (two BATs on
+  one address, which the manual leaves undefined; seed 106). The generator now clears Vs / Vp / PP first.
+- A difference that is today's core's (seed 104): `sthx` of a half at 0x4029D (bytes 1-2 of a cached word), then `lha`
+  of 0x4029C. Memory after the stfd and the sthx holds 00 00 at 0x4029C (r22 = 0), so lha must give 0, which mine
+  gives; today's core gives FFFFDEAD, the bench's marker for unmapped memory. Not chased into today's RTL (it is not
+  mine to change); recorded for the study.

@@ -2634,13 +2634,45 @@ module ipipe
   wire         h_dce = hid0_q[14], h_dlock = hid0_q[12], h_noopti = hid0_q[0];
   logic        rl_unc, rl_ic, uc_rq, uc_wt;
   logic [1:0]  du_rr;
+  // (cpu-func) UKEEP: the data micro-TLB kept over exceptions and rfi. Each entry carries the state it was made in
+  // ({MSR[DR], MSR[PR]}, du_m) and is used only in that state, so a handler's real-mode entries and the program's
+  // translated ones live side by side. What can change a translation still empties it: tlbld / tlbie take out every entry
+  // of the DTLB set they write (EA[16:12], either way: the micro-TLB stays a subset of the DTLB, as D-88 requires: no hit
+  // where the 603e would take a miss), mtsr / mtsrin and a BAT write empty it, mtmsr and the MMU syncs as before. v89c
+  // emptied it at every exception and rfi: about 26,000 refills a frame on Daytona 2, each a dozen clocks (R-entry).
+  localparam bit UKEEP = BUS;
+  logic [3:0][1:0] du_m;
+  // (cpu-func) ULRU: the walk's new entry replaces the least recently used one (an empty one first), as today's core
+  // (ppc_core DRP = 1); v89c took them in turn. Ages 0 (newest) to 3, made from M1's lookup as the uop leaves M1.
+  localparam bit ULRU = BUS;
+  logic [3:0][1:0] du_age;
+  logic [1:0]  du_vic;
+  always_comb begin
+    du_vic = du_rr;
+    if (ULRU) begin
+      du_vic = 2'd0;
+      for (int e = 3; e >= 0; e--) if (du_age[e] == 2'd3) du_vic = 2'(e);
+      for (int e = 3; e >= 0; e--) if (!du_v[e]) du_vic = 2'(e);
+    end
+  end
+  wire  [1:0]  du_cur = {msr_dr, msr_pr};
   always_comb begin
     lk_pa = '0;
     for (int e = 0; e < 4; e++) begin
-      uhb[e] = du_v[e] && du_pg[e] == op_xc[31:12]; uhr[e] = du_v[e] && du_pg[e] == rpl_ea_q[31:12];
+      uhb[e] = du_v[e] && du_pg[e] == op_xc[31:12] && (!UKEEP || du_m[e] == du_cur);
+      uhr[e] = du_v[e] && du_pg[e] == rpl_ea_q[31:12] && (!UKEEP || du_m[e] == du_cur);
       lk_pa |= {20{lk_uh[e]}} & du_pa[e];
     end
   end
+  // the ages: a hit (M1's lookup, the uop leaving M1) or a new entry (S_TC's, rfi's prefill) becomes 0, the younger ones
+  // age by one
+  wire        age_hit = ULRU && lk_any && m1_v && (m1.ld || m1.st) && run_d;
+  wire        age_new = ULRU && ((sh_q[S_TC] && !t_fq) || (exc_q && wb_x == 2'd2 && pf_v && srr1_q[4] && pf_pr == srr1_q[14]));
+  wire [1:0]  age_e   = age_new ? du_vic : lk_ue;
+  always_ff @(posedge clk)
+    if (rst) du_age <= {2'd3, 2'd2, 2'd1, 2'd0};
+    else if (age_hit || age_new)
+      for (int e = 0; e < 4; e++) du_age[e] <= (2'(e) == age_e) ? 2'd0 : (du_age[e] < du_age[age_e]) ? du_age[e] + 2'd1 : du_age[e];
   wire        lk_wi = lk_any && du_wi[lk_ue], lk_wg = lk_any && du_wg[lk_ue];      // (v50) the lookup's page's W | I, W | I | G (v60: by number)
   wire        lk_wok = lk_any && du_w[lk_ue];                                       // (v60) M1's, by number (v59: a register made at the lookup)
   wire        samepg = ram_s[12] ? op_yc[31:12] == 20'hFFFFF : op_yc[31:12] == 20'd0;
@@ -3530,7 +3562,7 @@ module ipipe
 `ifdef VERILATOR
   // (v56) a micro-TLB entry is used only in the state it was made in: MSR[PR] changes only at a context sync, which
   // empties both micro-TLBs or puts back an entry made for the state returned to
-  always_ff @(posedge clk) if (!rst && ((iu_v && iu_t != msr_pr) || |(du_v & (du_t ^ {4{msr_pr}}))))
+  always_ff @(posedge clk) if (!rst && ((iu_v && iu_t != msr_pr) || (!UKEEP && |(du_v & (du_t ^ {4{msr_pr}})))))
     $fatal(1, "a micro-TLB entry made in the other state (MSR[PR])");
   always_ff @(posedge clk) begin logic h0, h1;
     h0 = dt0_r[62] && dt0_r[61:38] == t_srq[23:0] && dt0_r[37:27] == wb_ea[27:17]; h1 = dt1_r[62] && dt1_r[61:38] == t_srq[23:0] && dt1_r[37:27] == wb_ea[27:17];
@@ -3940,10 +3972,23 @@ module ipipe
 `ifdef V34_OFF
     if (exc_q) du_v <= '0;
 `else
-    if (exc_q) begin
+    if (exc_q && UKEEP) begin
+      // (cpu-func, UKEEP) an exception or rfi keeps the entries; rfi's prefill goes in by the round robin
+      if (wb_x == 2'd2 && pf_v && srr1_q[4] && pf_pr == srr1_q[14]) begin
+        du_v[du_vic] <= 1'b1; du_pg[du_vic] <= pf_pg; du_pa[du_vic] <= pf_pa; du_w[du_vic] <= pf_w; du_wi[du_vic] <= pf_at[1]; du_wg[du_vic] <= pf_at[0];
+        du_i[du_vic] <= pf_iw[1]; du_wt[du_vic] <= pf_iw[0]; du_rr <= du_rr + 2'd1; du_t[du_vic] <= pf_pr; du_m[du_vic] <= {1'b1, pf_pr};
+      end
+      else if (wb_x == 2'd3) du_v <= '0;
+      pf_v <= 1'b0;
+    end
+    else if (exc_q) begin
       if (wb_x == 2'd2 && pf_v && srr1_q[4] && pf_pr == srr1_q[14]) begin du_v <= 4'b0001; du_pg[0] <= pf_pg; du_pa[0] <= pf_pa; du_w[0] <= pf_w; du_wi[0] <= pf_at[1]; du_wg[0] <= pf_at[0]; du_i[0] <= pf_iw[1]; du_wt[0] <= pf_iw[0]; du_rr <= 2'd1; du_t[0] <= pf_pr; end
       else du_v <= '0;
       pf_v <= 1'b0;
+    end
+    if (UKEEP) begin
+      for (int e = 0; e < 4; e++) if ((cw_tld || cw_tie) && du_pg[e][4:0] == cw_y[16:12]) du_v[e] <= 1'b0;
+      if (cw_sr || cw_bat) du_v <= '0;
     end
     // tlbld for the page of the DTLB miss last taken, readable under its segment's key: ready for the retry
     if (cw_tld && !last_i_q && cw_y[31:12] == dmiss_q[31:12] && !(pf_key && rpa_q[1:0] == 2'b00)) begin
@@ -3966,7 +4011,7 @@ module ipipe
     else begin
       run_q <= run_n;
       unique case (1'b1)      // (v59) the one-hot state registers
-        sh_q[S_RUN]:  begin wcnt_q <= inj_n; if (m2_bad) st_q <= u_ic(m2) ? S_IC : m2_miss ? S_WAIT : m2_stl ?
+        sh_q[S_RUN]:  begin wcnt_q <= inj_n; ma_ph <= 2'd0; if (m2_bad) st_q <= u_ic(m2) ? S_IC : m2_miss ? S_WAIT : m2_stl ?
 `ifdef FM2C
                           S_FM1
 `else
@@ -4112,8 +4157,8 @@ module ipipe
         sh_q[S_TC]:   if (t_fq) st_q <= S_FIX;      // (v50) the fault, or a touch's no-op (v55: from S_TB's registers)
                 else begin
                   st_q <= S_WAIT; wcnt_q <= 4'd0;
-                  du_v[du_rr] <= 1'b1; du_pg[du_rr] <= wt_ea[31:12]; du_pa[du_rr] <= t_paq; du_w[du_rr] <= t_wokq; du_rr <= du_rr + 2'd1; du_t[du_rr] <= msr_pr;
-                  du_wi[du_rr] <= t_atq[1]; du_wg[du_rr] <= t_atq[0]; du_i[du_rr] <= t_iwq[1]; du_wt[du_rr] <= t_iwq[0];
+                  du_v[du_vic] <= 1'b1; du_pg[du_vic] <= wt_ea[31:12]; du_pa[du_vic] <= t_paq; du_w[du_vic] <= t_wokq; du_rr <= du_rr + 2'd1; du_t[du_vic] <= msr_pr; du_m[du_vic] <= du_cur;
+                  du_wi[du_vic] <= t_atq[1]; du_wg[du_vic] <= t_atq[0]; du_i[du_vic] <= t_iwq[1]; du_wt[du_vic] <= t_iwq[0];
                 end
         // the miss: the fill unit free; then the victim's copy if it is dirty and a buffer is free
         sh_q[S_FB]:   if (!dfl_act) begin
@@ -4158,7 +4203,7 @@ module ipipe
         // (cpu-func) the snoop's push out whole before its acknowledge, the hold down meanwhile: no access of this CPU may
         // come between the push and the other master's access, which m3_bus grants at the acknowledge
         sh_q[S_SW]:   if (cb_v == 2'b00 && !wbk_act) begin st_q <= S_EW; sn_ack <= 1'b1; sn_st <= 3'd4; end
-        sh_q[S_EC]:   if (vt_q == INVT && ma_on) begin st_q <= S_WAIT; rp_q <= 2'd0; rp_on_q <= 1'b0; wcnt_q <= 4'd0; ma_ph <= (ma_ph == 2'd0 && ma_2) ? 2'd1 : 2'd2; end
+        sh_q[S_EC]:   if (vt_q == INVT && ma_on) begin st_q <= S_WAIT; ev_m <= 1'b0; rp_q <= 2'd0; rp_on_q <= 1'b0; wcnt_q <= 4'd0; ma_ph <= (ma_ph == 2'd0 && ma_2) ? 2'd1 : 2'd2; end
                 else if (vt_q == INVT) begin st_q <= S_RN; rp_q <= 2'd2; rp_on_q <= 1'b1; rpl_ea_q <= m1_ea; if (!BUS || sn_ev) evp_q <= 1'b0; if (sn_ev) begin sn_ack <= 1'b1; sn_st <= 3'd4; end end
 `ifdef CBI_BREAK
                 else if (!dty_q) st_q <= S_EI;                                  // (planted: dcbi copies its line out, as dcbf)
@@ -4167,7 +4212,7 @@ module ipipe
 `endif
                 else if (cb_v != 2'b11 && !wbk_act) begin st_q <= S_CO; ck_q <= 4'd0; cob_q <= cb_v[0]; rp_q <= 2'd1; rp_on_q <= 1'b1; rpl_ea_q <= {20'd0, co_set, 5'd0}; end
         // (the tag is written an edge after S_EI; M1's lookup is read again an edge after that)
-        sh_q[S_EW]:   if (ma_on) begin st_q <= S_WAIT; wcnt_q <= 4'd0; ma_ph <= (ma_ph == 2'd0 && ma_2) ? 2'd1 : 2'd2; end
+        sh_q[S_EW]:   if (ma_on) begin st_q <= S_WAIT; ev_m <= 1'b0; wcnt_q <= 4'd0; ma_ph <= (ma_ph == 2'd0 && ma_2) ? 2'd1 : 2'd2; end
                 else begin st_q <= S_RN; rp_q <= 2'd2; rp_on_q <= 1'b1; rpl_ea_q <= m1_ea; end
         sh_q[S_EI]:   begin st_q <= sn_ev ? S_SW : S_EW; if (!BUS || sn_ev) evp_q <= 1'b0;
                       dtw_we <= ev_k != 2'd1; dtw_way <= co_way; dtw_set <= co_set; dtw_d <= INVT;      // (v50) dcbst: the line stays, clean
@@ -4547,9 +4592,9 @@ module ipipe
 `endif
         wb_we <= m2.we && !m2_fault; wb_rd <= m2.rd; wb_ea <= m2_ea; wb_ma <= m2_ma && !m2_fault;
 `ifdef MA2_BREAK
-        ma_ph <= 2'd0; ma_2 <= 1'b0;                                                       // (planted: the split's second word never taken)
+        ma_2 <= 1'b0;                                                       // (planted: the split's second word never taken)
 `else
-        ma_ph <= 2'd0; ma_2 <= (m2.sz == 2'd2 && m2_ea[1:0] != 2'd0) || (m2.sz == 2'd1 && m2_ea[1:0] == 2'd3);
+        ma_2 <= (m2.sz == 2'd2 && m2_ea[1:0] != 2'd0) || (m2.sz == 2'd1 && m2_ea[1:0] == 2'd3);
 `endif      // (v52) wb_res above
         wb_st <= m2.st && !m2_fault && m2_v && !exc_q && u_cb(m2) == 2'd0; wb_exc <= m2_fault; wb_cause <= m2_cause;      // (v50) dcbz / dcbi write no data
 `ifdef BRF_BREAK
@@ -4834,6 +4879,58 @@ module ipipe
     ma_n <= ma_n + 1; if (ma_n < 8) $display("MISALIGNED %0s pc %08X ea %08X size %0d", m1.ld ? "load" : "store", {m1.pc, 2'b00}, m1_ea, m1.sz);
   end
   final $display("COVMA integer accesses not aligned %0d", ma_n);
+`endif
+`ifdef STDBG
+  // (cpu-func) cycle by cycle from cycle STDBG for 60 cycles: the state, the hold, the head, each stage's pc
+  int sd_c = 0;
+  always_ff @(posedge clk) begin sd_c <= rst ? 0 : sd_c + 1;
+    if (sd_c >= `STDBG && sd_c < `STDBG + 60)
+      $display("SD %0d %-5s run %b iss %b hv %b hz %b fz %b fl %b | h %08X ex %b%08X m1 %b%08X m2 %b%08X wb %b%08X msr %04X",
+               sd_c, st_q.name(), run_a, issue, h_v, hz_q, fz, flush, {h.pc, 2'b00}, ex_v, {ex.pc, 2'b00}, m1_v, {m1.pc, 2'b00},
+               m2_v, {m2.pc, 2'b00}, wb_v, {wb.pc, 2'b00}, msr_q[15:0]);
+  end
+`endif
+`ifdef PROF
+  // (cpu-func) where the cycles go, for the replay: each cycle one of issue, a WB slow state (by state), RR's head empty,
+  // the head's hazard (hz_q), the FP issue's hazard (fz), a flush, the drain; printed every 2^22 cycles (cumulative)
+  longint pf_c [0:NST+7];
+  longint pf_n = 0;
+  longint pf_z [0:8];
+  longint pf_m [0:7];
+  initial for (int k = 0; k < 8; k++) pf_m[k] = 0;
+  initial for (int k = 0; k < 9; k++) pf_z[k] = 0;
+  initial for (int k = 0; k < NST + 8; k++) pf_c[k] = 0;
+  always_ff @(posedge clk) if (!rst) begin
+    int b;
+    if (issue) b = NST;
+    else if (!sh_q[S_RUN]) begin b = 0; for (int k = 1; k < NST; k++) if (sh_q[k]) b = k; end
+    else if (!run_a) b = NST + 1;
+    else if (!h_v) b = NST + 2;
+    else if (hz_q) b = NST + 3;
+    else if (fz) b = NST + 4;
+    else if (flush) b = NST + 5;
+    else if (!drain0_q) b = NST + 6;
+    else b = NST + 7;
+    pf_c[b] <= pf_c[b] + 1; pf_n <= pf_n + 1;
+    // M2's slow-path entries by cause: 0 no page (micro-TLB), 1 not good (ist), 2 a wrong predicted way, 3 a miss, 4 a
+    // store without write permission in the micro-TLB, 5 the store log (FM2), 6 an icache op, 7 other
+    if (sh_q[S_RUN] && m2_bad) begin
+      int c;
+      c = u_ic(m2) ? 6 : m2_ist ? 1 : m2_stl ? 5 : !m2_pv ? 0 : (!m2_ldp && m2_nw) ? 4 : m2_lx ? 2 : (hit == 4'd0) ? 3 : 7;
+      pf_m[c] <= pf_m[c] + 1;
+    end
+`ifdef CF_FP
+    if (b == NST + 4) for (int k = 0; k < 9; k++) if (g_fp.u_fpx.fzr[k]) pf_z[k] <= pf_z[k] + 1;
+`endif
+    if (pf_n[21:0] == 22'h3FFFFF) begin
+      $write("PROF %0d:", pf_n + 1);
+      for (int k = 0; k < NST + 8; k++) $write(" %0d", pf_c[k]);
+      $write(" | m2"); for (int k = 0; k < 8; k++) $write(" %0d", pf_m[k]);
+      $write(" | fz");
+      for (int k = 0; k < 9; k++) $write(" %0d", pf_z[k]);
+      $write("\n");
+    end
+  end
 `endif
 `ifdef DWDBG
   int dw_c = 0;

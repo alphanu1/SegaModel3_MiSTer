@@ -124,7 +124,23 @@ module cf_fpx
   wire         byp_a = fq_w && fq_wf && fq_wa == f_a(h),
 `endif byp_b = fq_w && fq_wf && fq_wa == h.rb, byp_c = fq_w && fq_wf && fq_wa == f_c(h);
   wire  [63:0] rr_a = byp_a ? fq_wd : rf_qa, rr_b = byp_b ? fq_wd : rf_qb, rr_c = byp_c ? fq_wd : rf_qc;
-  wire  [31:0] pend_r = pend & ~({32{fq_w && fq_wf}} & (32'd1 << fq_wa));      // what is still pending after this cycle's write
+  // (WAW off) An FPR is pending while a live entry (taken, not killed, not written by the head this cycle) writes it: read
+  // from the queue itself, so a second write of an FPR does not wait for the first (the head writes in program order, so
+  // the younger lands last). v1 kept one bit an FPR, cleared by the head's write, and made a writer wait behind a pending
+  // write of its FPR (WAW): 252,000 held clocks in 4.2 million on Daytona 2 (R-entry).
+  logic [QN-1:0] q_ld;
+  function automatic logic pq(input logic [4:0] r);
+    pq = 1'b0;
+    for (int k = 0; k < QN; k++)
+      if (q_v[k] && !q_k[k] && q_wf[k] && q_rd[k] == r && !(fq_w && QB'(k) == qh_i)
+`ifdef FPD_BREAK
+          && !q_ld[k]      // (planted: a load's FPR not pending)
+`endif
+         ) pq = 1'b1;
+  endfunction
+  wire  [31:0] pend_r = {pq(5'd31), pq(5'd30), pq(5'd29), pq(5'd28), pq(5'd27), pq(5'd26), pq(5'd25), pq(5'd24), pq(5'd23), pq(5'd22),
+                         pq(5'd21), pq(5'd20), pq(5'd19), pq(5'd18), pq(5'd17), pq(5'd16), pq(5'd15), pq(5'd14), pq(5'd13), pq(5'd12),
+                         pq(5'd11), pq(5'd10), pq(5'd9), pq(5'd8), pq(5'd7), pq(5'd6), pq(5'd5), pq(5'd4), pq(5'd3), pq(5'd2), pq(5'd1), pq(5'd0)};
 
   // ------------------------------------------------------------ the result queue
   logic [QN-1:0]       q_v, q_k, q_c, q_d, q_wf, q_fs;      // taken, killed, committed, done, writes an FPR, applies to the FPSCR
@@ -245,7 +261,6 @@ module cf_fpx
     if (rca_on) fz = 1'b1;                                           // an Rc = 1 arithmetic op serializes everything
     else if (h.fp && !h.cont) begin
       if ((rdm[2] && pend_r[f_a(h)]) || (rdm[1] && pend_r[h.rb]) || (rdm[0] && pend_r[f_c(h)])) fz = 1'b1;
-      if (h_wr && k_fpr(h) && pend[h.rd]) fz = 1'b1;                 // a write behind a pending write of the same FPR
       if (h_wr && q_full) fz = 1'b1;
 `ifndef FSW_BREAK
       if (fsw_on) fz = 1'b1;      // (FSW_BREAK planted: FP ops issued behind an FPSCR writer)
@@ -258,6 +273,30 @@ module cf_fpx
     end
   end
 
+`ifdef PROF
+  // (profile) fz's reasons: 0 the Rc = 1 serializer, 1 a read of a pending FPR whose value is done in the queue (only the
+  // commit is waited for), 2 a read of a pending FPR not done, 3 WAW, 4 full, 5 an FPSCR writer in flight, 6 an FPSCR
+  // reader / writer waiting for the empty queue, 7 the unit's slot busy, 8 a store's later step
+  logic [8:0] fzr;
+  always_comb begin
+    logic [31:0] dn; dn = '0;
+    for (int k = 0; k < QN; k++) if (q_v[k] && !q_k[k] && q_wf[k] && q_d[k]) dn[q_rd[k]] = 1'b1;
+    fzr = '0;
+    if (rca_on) fzr[0] = 1'b1;
+    else if (h.fp && !h.cont) begin
+      if ((rdm[2] && pend_r[f_a(h)]) || (rdm[1] && pend_r[h.rb]) || (rdm[0] && pend_r[f_c(h)])) begin
+        if ((!rdm[2] || !pend_r[f_a(h)] || dn[f_a(h)]) && (!rdm[1] || !pend_r[h.rb] || dn[h.rb]) && (!rdm[0] || !pend_r[f_c(h)] || dn[f_c(h)])) fzr[1] = 1'b1;
+        else fzr[2] = 1'b1;
+      end
+      if (h_wr && k_fpr(h) && pend[h.rd]) fzr[3] = 1'b1;
+      if (h_wr && q_full) fzr[4] = 1'b1;
+      if (fsw_on) fzr[5] = 1'b1;
+      if (k_fsy(h) && !q_empty) fzr[6] = 1'b1;
+      if (h_unit && (hq_v || (ex_upend && !(ex_go && !hq_v && s_ok)))) fzr[7] = 1'b1;
+    end
+    else if (h.fp && h.st && pend_r[f_a(h)]) fzr[8] = 1'b1;
+  end
+`endif
   // ------------------------------------------------------------ the queue, the hold register, the FPSCR
   wire [QB-1:0] qa_p = qa_i - QB'(1);
   wire          h_rca = k_rca(h);
@@ -274,7 +313,7 @@ module cf_fpx
         fa_q <= rr_a; fb_q <= rr_b; fc_q <= rr_c;
         if (h_wr) begin
           q_v[qa_i] <= 1'b1; q_k[qa_i] <= 1'b0; q_c[qa_i] <= 1'b0; q_d[qa_i] <= 1'b0; q_rd[qa_i] <= h.rd;
-          q_wf[qa_i] <= k_fpr(h); q_fs[qa_i] <= !h.ld; q_dir[qa_i] <= k_fsw(h);
+          q_wf[qa_i] <= k_fpr(h); q_fs[qa_i] <= !h.ld; q_dir[qa_i] <= k_fsw(h); q_ld[qa_i] <= h.ld;
           ex_tag <= qa_i; q_a <= q_a + 1'b1;
           if (rr_go) q_unit[qa_i] <= 1'b1;
 `ifdef FPD_BREAK
