@@ -2617,6 +2617,7 @@ module ipipe
   logic [19:0] lk_pa;
   logic        lk_pv;
   logic [3:0]  uhb, uhr, lk_uh;
+  logic [3:0]  uhy;      // (cpu-func, UPY) the other operand's page: rB's, or the displacement's with rA = 0
   function automatic logic [19:0] pasel(input logic [3:0] h, input logic [3:0][19:0] pa);
     pasel = '0; for (int e = 0; e < 4; e++) pasel |= {20{h[e]}} & pa[e];
   endfunction
@@ -2661,6 +2662,7 @@ module ipipe
     for (int e = 0; e < 4; e++) begin
       uhb[e] = du_v[e] && du_pg[e] == op_xc[31:12] && (!UKEEP || du_m[e] == du_cur);
       uhr[e] = du_v[e] && du_pg[e] == rpl_ea_q[31:12] && (!UKEEP || du_m[e] == du_cur);
+      uhy[e] = UPY && du_v[e] && du_pg[e] == op_yc[31:12] && (!UKEEP || du_m[e] == du_cur);
       lk_pa |= {20{lk_uh[e]}} & du_pa[e];
     end
   end
@@ -2676,6 +2678,13 @@ module ipipe
   wire        lk_wi = lk_any && du_wi[lk_ue], lk_wg = lk_any && du_wg[lk_ue];      // (v50) the lookup's page's W | I, W | I | G (v60: by number)
   wire        lk_wok = lk_any && du_w[lk_ue];                                       // (v60) M1's, by number (v59: a register made at the lookup)
   wire        samepg = ram_s[12] ? op_yc[31:12] == 20'hFFFFF : op_yc[31:12] == 20'd0;
+  // (cpu-func, UPY) the EA's page is the second operand's when the first's adds nothing to it (rA's page 0, or FFFFF with
+  // the low half's carry): lwzx with the base in rB, an absolute address with rA = 0. v89c guessed only rA's page and
+  // replayed the rest: about 69,000 replays a frame on Daytona 2 (section 10)
+  localparam bit UPY = BUS;
+  wire        samepy = UPY && (ram_s[12] ? op_xc[31:12] == 20'hFFFFF : op_xc[31:12] == 20'd0);
+  wire        upy_on = !samepg && samepy;
+  wire [3:0]  uhx = upy_on ? uhy : uhb;
   wire        ram_en = run_d || rp_on_q;
   // the D side's fill unit, the dirty bits, two cast-out buffers and the backing memory (the bench's stand-in for the
   // bus): declared here, the logic is with the hold
@@ -3017,12 +3026,23 @@ module ipipe
   logic        m2_crw; logic [3:0] m2_crv, m2_cbm; logic [2:0] m2_crf; logic m2_xw, m2_dec; logic [2:0] m2_xv;
   logic [31:0] m2_y;
   logic [3:0]  hit;
+  // (cpu-func, UGX) a load whose page guess failed but whose exact page is in the micro-TLB (ux1, M1): the tags compared in
+  // M1 against that entry's page too (m1_hx), so M2 has the right way's hit and the load takes S_FIX (the wrong way's
+  // one-cycle fix, wb_dq4 by wb_hit) in place of the replay. Not for stores, inhibited pages or a lookup not good.
+  localparam bit UGX = BUS;
+  logic [3:0]  ux1;      // M1's exact page in the micro-TLB (made with UFAST's m2_nx, below)
+  logic [3:0]  m1_hx, m2_hx;
+  logic        m2_xok;
+  wire  [19:0] m1_pax = du_pa[enc4(ux1)];
+  always_comb for (int k = 0; k < 4; k++) m1_hx[k] = tq_w[k] == m1_pax;
+  wire         m1_xok = UGX && |ux1 && !du_i[enc4(ux1)] && lk_v && lk_ld;
+  wire         m2_gfx = UGX && !m2_pv && m2_xok && !m2_ist && !m2_stl;
   // a load reading a word a store ahead has not written yet (a store writes as it leaves WB)
   wire         stl = lk_rp != 2'd1 && ((m2_v && m2.st && lk_ea[11:2] == m2_ea[11:2]) || (wb_v && wb_st && lk_ea[11:2] == wb_ea[11:2]) ||
                                        (pw_st && lk_ea[11:2] == pw_ea[11:2]));
   // (v61) the page-valid joined into m2_hw / m2_okq as M2 loads (M1's cycle: the tag RAM -> the groups -> the AND, lk_pv a
   // register into the AND's last LUT), so the hit is a register (m2_pv -> hit -> m2_miss -> m2_bad -> run_ah was -0.80 ns, 6 levels)
-  always_comb for (int k = 0; k < 4; k++) hit[k] = m2_pv && m2_hwa[k] && m2_hwb[k];      // (v62)
+  always_comb for (int k = 0; k < 4; k++) hit[k] = (m2_pv && m2_hwa[k] && m2_hwb[k]) || (m2_gfx && m2_hx[k]);      // (v62; UGX)
   // (v50) byte 1 gated on its own: a byte load's is zero (M2's gate, as the load's gate already is: no level)
   // (v53) the word's gate from a register per bit (m2_wm, m2_ld / m2_lb1 copied): m2_ld into every bit of m2_val was the
   // start of m2_ld -> op_y / op_xb (probeZ51, probeZ52 seeds 1, 2: -0.15 to -0.23 ns)
@@ -3326,7 +3346,7 @@ module ipipe
   (* keep = 1 *) wire m2_bl = m2_ux || !m2_pv || m2_lx || (!m2_ldp && hn01 && hn23);
 `endif
 `ifdef VERILATOR
-  always_ff @(posedge clk) if (!rst && m2_bl != (m2_ist || m2_stl || (m2_ldp ? !m2_okp : (hit == 4'd0 || m2_nw)))) $fatal(1, "M2's lookup part differs from its terms");
+  always_ff @(posedge clk) if (!rst && m2_bl != (m2_ist || m2_stl || !m2_pv || (m2_ldp ? !m2_okp : (hit == 4'd0 || m2_nw)))) $fatal(1, "M2's lookup part differs from its terms");
 `endif
   (* keep = 1 *) wire m2_qu = m2_v && m2_chk && !m2_exc && !irq_take;
   wire m2_bad   = m2_qu && m2_bl;
@@ -3388,7 +3408,7 @@ module ipipe
   wire        lxo_m = m2_v && m2_lm && m2.loe, lxo_w = wb_v && !wb_exc && wb_ld && wb.loe;
   wire [1:0]  lxo   = lxo_m ? {m2_so, m2_ovm} : {wb_so, dv_spec};      // SO, OV
 `ifdef VERILATOR
-  always_ff @(posedge clk) if (!rst && m2_okp != hit[m2_pw]) $fatal(1, "the predicted way's own compare differs");
+  always_ff @(posedge clk) if (!rst && m2_okp != (m2_pv && m2_hwa[m2_pw] && m2_hwb[m2_pw])) $fatal(1, "the predicted way's own compare differs");
   // (v19) no miss, wrong way or fix is ever started for a uop behind a faulting one: it would be a bus access the program never makes
   always_ff @(posedge clk) if (!rst && exc_q && m2_bad && sh_q[S_RUN]) $fatal(1, "M2's lookup acted on behind a fault");
   always_ff @(posedge clk) if (!rst && exc_q && m2_dw && sh_q[S_RUN]) $fatal(1, "a divide waited for behind a fault");
@@ -3413,7 +3433,14 @@ module ipipe
   logic [19:0] ma_pa0, ma_pa1;
   logic [31:0] ma_w0;
   wire  [31:0] ma_ea = {wb_ea[31:2] + {29'd0, ma_ph == 2'd1}, 2'b00};
-  wire  [31:0] wt_ea = (BUS && wb_ma) ? ma_ea : wb_ea;
+  // (cpu-func, UFAST) the slow lookup's address is M2's EA while WB runs, so the DTLB read and the compares are a cycle
+  // ahead when M2's uop enters WB without a page: the walk starts without the replay first (section 10)
+  localparam bit UFAST = BUS;
+  wire  [31:0] wt_ea = (UFAST && sh_q[S_RUN]) ? m2_ea : (BUS && wb_ma) ? ma_ea : wb_ea;
+  // M1's exact page in the micro-TLB (the EA, not the operands' guess): none means a walk is certain
+  logic        m2_nx, ta_go, du_chg;      // du_chg: a walk filled an entry since M2's uop was looked up (m2_nx is stale)
+  always_comb for (int e = 0; e < 4; e++) ux1[e] = du_v[e] && du_pg[e] == m1_ea[31:12] && (!UKEEP || du_m[e] == du_cur);
+  wire         ta_fast = UFAST && sh_q[S_RUN] && m2_bad && !u_ic(m2) && !m2_ist && !m2_stl && !m2_pv && m2_nx && !du_chg;
   wire         ma_on = BUS && wb_ma;
 
   // ------------------------------------------------------------------------- (v25) the data MMU, 603e chapter 5
@@ -3644,7 +3671,7 @@ module ipipe
     if (!$onehot0(lk_uh)) $fatal(1, "a page in two micro-TLB entries");
     if (lk_pv && (lk_pau != lk_pa || lk_wok != lk_wokr) && ((run_d && m1_v) || sh_q[S_RDB])) $fatal(1, "the entry chosen in M1 differs from the micro-TLB's");
     if ({lk_wi, lk_wg} != {|(lk_uh & du_wi), |(lk_uh & du_wg)}) $fatal(1, "the entry's W / I / G by number differ");
-    if (hit != ({4{m2_pv}} & {&m2_h4[3], &m2_h4[2], &m2_h4[1], &m2_h4[0]}) || m2_okp != (m2_pv && &m2_ph)) $fatal(1, "M2's compares in halves differ from the groups");
+    if ((m2_gfx ? 4'd0 : hit) != ({4{m2_pv}} & {&m2_h4[3], &m2_h4[2], &m2_h4[1], &m2_h4[0]}) || m2_okp != (m2_pv && &m2_ph)) $fatal(1, "M2's compares in halves differ from the groups");      // (UGX: the guess fix's hit is its own)
     if (sh_q[S_RDC] && rl_hit != ({4{rl_pv}} & {&rl_h4[3], &rl_h4[2], &rl_h4[1], &rl_h4[0]})) $fatal(1, "the replay's compares in halves differ from the groups");
   end
 `endif
@@ -3919,9 +3946,9 @@ module ipipe
     sh_n[S_FM1] = 1'b0;      // (v75) H3: the merge in one cycle; S_FM1's work is done as the load leaves M2
     sh_n[S_FM2] = sh_q[S_RUN] && m2_bad && !u_ic(m2) && !m2_miss && m2_stl;
 `endif
-    sh_n[S_WAIT] = (sh_q[S_RUN] && m2_bad && !u_ic(m2) && m2_miss) || (sh_q[S_WAIT] && !(wcnt_q == 0 && !wb_wait)) || (sh_q[S_RDC] && rl_ist) ||
-                   (sh_q[S_TC] && !t_fq) || (mrd && ma_ph != 2'd2 && rl_hit == 4'd0) || (sh_q[S_EC] && vt_q == INVT && ma_on) || (sh_q[S_EW] && ma_on);
-    sh_n[S_RDA] = sh_q[S_WAIT] && wcnt_q == 0 && !wb_wait;
+    sh_n[S_WAIT] = (sh_q[S_RUN] && m2_bad && !u_ic(m2) && m2_miss) || (sh_q[S_WAIT] && (ta_go ? wcnt_q != 4'd0 : !(wcnt_q == 0 && !wb_wait))) || (sh_q[S_RDC] && rl_ist) ||
+                   (sh_q[S_TC] && !t_fq && !(UFAST && !wb_wait)) || (mrd && ma_ph != 2'd2 && rl_hit == 4'd0) || (sh_q[S_EC] && vt_q == INVT && ma_on) || (sh_q[S_EW] && ma_on);
+    sh_n[S_RDA] = (sh_q[S_WAIT] && !ta_go && wcnt_q == 0 && !wb_wait) || (UFAST && sh_q[S_TC] && !t_fq && !wb_wait);
     sh_n[S_RDB] = sh_q[S_RDA];
 `ifdef EVF_BREAK
     sh_n[S_RDC] = sh_q[S_RDB] || (mrh && dfl_act);
@@ -3930,7 +3957,7 @@ module ipipe
     sh_n[S_RDC] = sh_q[S_RDB] || (sh_q[S_RDC] && rdc_go && wb_ev && rl_hit != 4'd0 && dfl_act) || (mrh && dfl_act);
     sh_n[S_EA]  = (sh_q[S_RUN] && !m2_bad && !m2_dw && ev_go) || (sh_q[S_RDC] && rdc_go && wb_ev && rl_hit != 4'd0 && !dfl_act) || (mrh && !dfl_act);
 `endif
-    sh_n[S_TA]  = sh_q[S_RDC] && !rl_ist && !pvok;
+    sh_n[S_TA]  = (sh_q[S_RDC] && !rl_ist && !pvok) || (sh_q[S_WAIT] && ta_go && wcnt_q == 4'd0);
     sh_n[S_TB]  = sh_q[S_TA];
     sh_n[S_TC]  = sh_q[S_TB];
     sh_n[S_FB]  = (sh_q[S_RDC] && rdc_go && !ma_on && !wb_ev && !fixc && !ucg) || (sh_q[S_FB] && (dfl_act || (vdz && !cbf)));
@@ -4010,8 +4037,9 @@ module ipipe
     if (rst) begin st_q <= S_RUN; run_q <= 1'b1; rp_q <= 2'd0; rp_on_q <= 1'b0; dfl_act <= 1'b0; dfw_we <= 1'b0; dvic_q <= '0; cb_v <= '0; wbk_act <= 1'b0; evp_q <= 1'b0; ev_m <= 1'b0; end
     else begin
       run_q <= run_n;
+      if (run_d) du_chg <= 1'b0;
       unique case (1'b1)      // (v59) the one-hot state registers
-        sh_q[S_RUN]:  begin wcnt_q <= inj_n; ma_ph <= 2'd0; if (m2_bad) st_q <= u_ic(m2) ? S_IC : m2_miss ? S_WAIT : m2_stl ?
+        sh_q[S_RUN]:  begin wcnt_q <= ta_fast ? 4'd1 : inj_n; ta_go <= ta_fast; ma_ph <= 2'd0; if (m2_bad) st_q <= u_ic(m2) ? S_IC : m2_miss ? S_WAIT : m2_stl ?
 `ifdef FM2C
                           S_FM1
 `else
@@ -4081,7 +4109,8 @@ module ipipe
                         fb_sel[b] <= mh[0] ? 2'd1 : mh[1] ? 2'd2 : mh[2] ? 2'd3 : 2'd0;
                       end end
         sh_q[S_FM2]:  st_q <= wb_brv ? S_BRV : S_RUN;
-        sh_q[S_WAIT]: if (wcnt_q == 0 && !wb_wait) begin st_q <= S_RDA; rp_q <= 2'd1; rp_on_q <= 1'b1; rpl_ea_q <= ma_on ? ma_ea : wb_ea; end
+        sh_q[S_WAIT]: if (ta_go) begin if (wcnt_q == 0) begin st_q <= S_TA; ta_go <= 1'b0; end else wcnt_q <= wcnt_q - 4'd1; end
+                else if (wcnt_q == 0 && !wb_wait) begin st_q <= S_RDA; rp_q <= 2'd1; rp_on_q <= 1'b1; rpl_ea_q <= ma_on ? ma_ea : wb_ea; end
                 else if (wcnt_q != 0) wcnt_q <= wcnt_q - 4'd1;
         sh_q[S_RDA]:  begin st_q <= S_RDB; rp_q <= 2'd2; rpl_ea_q <= m1_ea; co_set <= wb_ea[11:5]; co_way <= dvic_q; end
         sh_q[S_RDB]:  begin st_q <= S_RDC; rp_q <= 2'd0; rp_on_q <= 1'b0; rl_h4 <= m1_h4; rl_ha <= m1_ha; rl_hb <= m1_hb; rl_pv <= lk_pv; rl_wok <= lk_wok; rl_ist <= inj_m || lk_nf;
@@ -4156,7 +4185,9 @@ module ipipe
         sh_q[S_TB]:   st_q <= S_TC;
         sh_q[S_TC]:   if (t_fq) st_q <= S_FIX;      // (v50) the fault, or a touch's no-op (v55: from S_TB's registers)
                 else begin
-                  st_q <= S_WAIT; wcnt_q <= 4'd0;
+                  if (UFAST && !wb_wait) begin st_q <= S_RDA; rp_q <= 2'd1; rp_on_q <= 1'b1; rpl_ea_q <= ma_on ? ma_ea : wb_ea; end
+                  else begin st_q <= S_WAIT; wcnt_q <= 4'd0; end
+                  du_chg <= 1'b1;
                   du_v[du_vic] <= 1'b1; du_pg[du_vic] <= wt_ea[31:12]; du_pa[du_vic] <= t_paq; du_w[du_vic] <= t_wokq; du_rr <= du_rr + 2'd1; du_t[du_vic] <= msr_pr; du_m[du_vic] <= du_cur;
                   du_wi[du_vic] <= t_atq[1]; du_wg[du_vic] <= t_atq[0]; du_i[du_vic] <= t_iwq[1]; du_wt[du_vic] <= t_iwq[0];
                 end
@@ -4319,7 +4350,7 @@ module ipipe
     // the lookup's own registers follow the arrays' address
     if (ram_en) begin
       lk_ea <= rp_on_q ? rpl_ea_q : ea; lk_rp <= rp_q;
-      lk_uh <= rp_on_q ? uhr : uhb; lk_ue <= enc4(rp_on_q ? uhr : uhb); lk_any <= |(rp_on_q ? uhr : uhb); lk_pv <= rp_on_q ? |uhr : (|uhb && samepg); lk_wokr <= |((rp_on_q ? uhr : uhb) & du_w);
+      lk_uh <= rp_on_q ? uhr : uhx; lk_ue <= enc4(rp_on_q ? uhr : uhx); lk_any <= |(rp_on_q ? uhr : uhx); lk_pv <= rp_on_q ? |uhr : (|uhb && samepg) || (|uhy && upy_on); lk_wokr <= |((rp_on_q ? uhr : uhx) & du_w);
       if (rp_q == 2'd1) begin lk_v <= wb_v && (wb.ld || wb.st); lk_ld <= wb.ld; lk_sz <= wb.sz; lk_bo <= wb_ea[1:0]; lk_sx <= wb.sx; {lk_b0, lk_b1, lk_hu, lk_hs} <= alsel(wb.sz, wb_ea[1:0], wb.sx, u_rv(wb));
 `ifdef VERILATOR
                   lk_rv <= u_rv(wb);
@@ -4518,9 +4549,9 @@ module ipipe
         // M1 -> M2
         // (v19) the uop behind a faulting one is dropped as it enters M2, so M2's "not good" needs no look at exc_q
 `ifdef EXQ_BREAK
-        m2_v <= m1_v && !exc_q; m2 <= m1; m2_ea <= m1_ea; msp_q <= spk(m1);
+        m2_v <= m1_v && !exc_q; m2 <= m1; m2_ea <= m1_ea; msp_q <= spk(m1); m2_nx <= ~|ux1;
 `else
-        m2_v <= m1_v && !exc_q && !m2_fault && !m2_sync; m2 <= m1; m2_ea <= m1_ea; msp_q <= spk(m1);
+        m2_v <= m1_v && !exc_q && !m2_fault && !m2_sync; m2 <= m1; m2_ea <= m1_ea; msp_q <= spk(m1); m2_nx <= ~|ux1;
         // (v84) the uop's own part of "M2 flushes", joined as it enters M2
         m2_k1 <= m1.xf || m1.sc || m1.ill || m1.il2 || m1.rfi || m1.msrw || m1.isy || m1_trap || (FP && m1.fp && !msr_q[13]);
         m2_ks <= m1.mmw == 2'd1 || (m1.spw && m1.sprn == 6'd37); m2_trap <= m1_trap;
@@ -4551,6 +4582,7 @@ module ipipe
 `endif
 `endif m2_ph <= m1_h4[pw]; 
         m2_hwa <= m1_ha; m2_hwb <= m1_hb; m2_oka <= m1_ha[pw]; m2_okb <= m1_hb[pw];      // (v62) halves, the page-valid in M2
+        m2_hx <= m1_hx; m2_xok <= m1_xok;
          m2_al <=
 `ifdef BRV_WB10
                 {lk_b0, lk_b1, lk_hu, lk_hs};
@@ -4891,43 +4923,101 @@ module ipipe
   end
 `endif
 `ifdef PROF
-  // (cpu-func) where the cycles go, for the replay: each cycle one of issue, a WB slow state (by state), RR's head empty,
-  // the head's hazard (hz_q), the FP issue's hazard (fz), a flush, the drain; printed every 2^22 cycles (cumulative)
-  longint pf_c [0:NST+7];
+  // (cpu-func) where the cycles go, for the replay against today's core. Each cycle one bucket:
+  //   0 issue; 1-31 the WB slow paths, by what started them (pf_sc below); 32 the hold in S_RUN; 33-35 RR's head empty
+  //   (33 an I fill streaming, 34 within four cycles of a flush or redirect, 35 other); 36-47 the head's hazard by its
+  //   cause (pf_hz below); 48-60 the FP issue's hazard (cf_fpx fzr + 48); 61 a flush; 62 the drain; 63 other.
+  // Printed every 2^22 cycles, cumulative.
+  longint pf_c [0:63];
   longint pf_n = 0;
-  longint pf_z [0:8];
-  longint pf_m [0:7];
-  initial for (int k = 0; k < 8; k++) pf_m[k] = 0;
-  initial for (int k = 0; k < 9; k++) pf_z[k] = 0;
-  initial for (int k = 0; k < NST + 8; k++) pf_c[k] = 0;
+  logic [5:0] pf_b /*verilator public_flat_rd*/;      // the last cycle's bucket, for the replay driver (a cycle late)
+  // events (not cycles): 0 walks in real mode, 1 walks translated, 2 walks that fault, 3 page-guess replays, 4 wrong ways
+  // (a hit in another way), 5 D misses, 6 exceptions taken (wb_x 1), 7 rfi
+  longint pf_ev [0:7];
+  initial for (int k = 0; k < 8; k++) pf_ev[k] = 0;
+  initial for (int k = 0; k < 64; k++) pf_c[k] = 0;
+  // the slow path's cause, taken as it starts: 1 a micro-TLB refill (the walk, no fault), 2 a DTLB miss (the walk, the
+  // exception), 3 no page in M1 but the replay finds it (the base register's page guess), 4 a D miss, 5 a wrong
+  // predicted way, 6 the store log's merge, 7 the line being filled, 8 a cast-out buffer's line, 9 a cache op (icbi /
+  // dcb*), 10 an inhibited / write-through access, 11 the misaligned split, 12 M2's lookup made stale (another ist), 13 a
+  // divide, 14 an FP Rc = 1 op, 15 the snoop, 16 a fault / sync to S_FIX (exception, rfi, mtmsr, ...), 17 an icache op
+  // (S_IC), 18 other
+  logic [4:0] pf_cs, pf_cn;
+  logic [5:0] pf_im, pf_imq;      // M1's ist causes registered into M2: {lk_nf, m1_cbs, m1_ic, m1_unc, m1_ma, late}
+  logic       pf_walk, pf_fl;
+  int         pf_rd;              // cycles since the last flush or redirect
+  always_ff @(posedge clk) begin
+    if (run_d) pf_im <= {inj_m || lk_nf, m1_cbs, m1_ic, m1_unc, m1_ma, 1'b0};
+    if ((sh_q[S_FS] && !wbk_act) || sh_q[S_EI]) pf_im[0] <= 1'b1;
+  end
+  always_comb begin
+    pf_cn = 5'd18;
+    if (ev_go && !m2_bad && !m2_dw) pf_cn = 5'd15;
+    else if (m2_dw) pf_cn = m2_fw ? 5'd14 : 5'd13;
+    else if (u_ic(m2)) pf_cn = 5'd17;
+    else if (m2_ist) pf_cn = pf_im[5] ? 5'd7 : pf_im[4] ? 5'd8 : pf_im[3] ? 5'd9 : pf_im[1] ? 5'd11 : pf_im[2] ? 5'd10 : 5'd12;
+    else if (m2_stl) pf_cn = 5'd6;
+    else if (!m2_miss) pf_cn = 5'd16;
+    else if (!m2_pv) pf_cn = 5'd3;
+    else if (!m2_ldp && m2_nw) pf_cn = 5'd3;
+    else if (hit == 4'd0) pf_cn = 5'd4;
+    else if (m2_lx) pf_cn = 5'd5;
+  end
+  // the head's hazard: 36 a load's result (load-use), 37 lha / lhax (from WB), 38 an SPR / mfcr / mfmsr read, 39 a
+  // multiply, 40 a shift / rotate of the slow class, 41 another late producer, 42 LR / CTR, 43 CR0 read by a branch
+  // behind a record form, 44 the serializer (lrc / loe), 45 a divide behind a divide, 46 a store's data from lha, 47 none
+  // found (the registered hazard's own lag)
+  function automatic logic [5:0] kindof(input uop_t u, input logic [1:0] cl);
+    kindof = (u.ld && cl == 2'd3) ? 6'd37 : u.ld ? 6'd36 : u.sprd ? 6'd38 : u.md != 2'd0 ? 6'd39 : u.slow ? 6'd40 : 6'd41;
+  endfunction
+  logic [5:0] pf_hz;
+  always_comb begin
+    logic [3:0] dep; logic found;
+    dep = h.da | h.db | (h.st ? 4'd0 : h.ds); found = 1'b0; pf_hz = 6'd47;
+    for (int k = 3; k >= 0; k--)
+      if (dep[k] && ((s_st[k] == 3'd0 && s_cl[k] != 2'd0) || (s_st[k] == 3'd1 && s_cl[k][1]) || (s_st[k] == 3'd2 && s_cl[k] == 2'd3))) begin
+        found = 1'b1;
+        pf_hz = s_st[k] == 3'd0 ? kindof(ex, s_cl[k]) : s_st[k] == 3'd1 ? kindof(m1, s_cl[k]) : kindof(m2, s_cl[k]);
+      end
+    if (!found) begin
+      if (h.st && |(h.ds & {s_st[3] <= 3'd2 && s_cl[3] == 2'd3, s_st[2] <= 3'd2 && s_cl[2] == 2'd3, s_st[1] <= 3'd2 && s_cl[1] == 2'd3, s_st[0] <= 3'd2 && s_cl[0] == 2'd3})) pf_hz = 6'd46;
+      else if (s_ser) pf_hz = 6'd44;
+      else if (h.md[1] && ex_dv) pf_hz = 6'd45;
+      else if ((h.ylr || h.yctr) && ((ex_v && (ex.lr_we || ex.ctr_we)) || (m1_v && (m1.lr_we || m1.ctr_we)))) pf_hz = 6'd42;
+      else if (crrd(h) && ((ex_v && ex.rc) || (m1_v && m1.rc))) pf_hz = 6'd43;
+    end
+  end
   always_ff @(posedge clk) if (!rst) begin
     int b;
-    if (issue) b = NST;
-    else if (!sh_q[S_RUN]) begin b = 0; for (int k = 1; k < NST; k++) if (sh_q[k]) b = k; end
-    else if (!run_a) b = NST + 1;
-    else if (!h_v) b = NST + 2;
-    else if (hz_q) b = NST + 3;
-    else if (fz) b = NST + 4;
-    else if (flush) b = NST + 5;
-    else if (!drain0_q) b = NST + 6;
-    else b = NST + 7;
-    pf_c[b] <= pf_c[b] + 1; pf_n <= pf_n + 1;
-    // M2's slow-path entries by cause: 0 no page (micro-TLB), 1 not good (ist), 2 a wrong predicted way, 3 a miss, 4 a
-    // store without write permission in the micro-TLB, 5 the store log (FM2), 6 an icache op, 7 other
-    if (sh_q[S_RUN] && m2_bad) begin
-      int c;
-      c = u_ic(m2) ? 6 : m2_ist ? 1 : m2_stl ? 5 : !m2_pv ? 0 : (!m2_ldp && m2_nw) ? 4 : m2_lx ? 2 : (hit == 4'd0) ? 3 : 7;
-      pf_m[c] <= pf_m[c] + 1;
-    end
+    pf_rd <= (redir_q || exc_q) ? 0 : (pf_rd < 100 ? pf_rd + 1 : pf_rd);
+    if (sh_q[S_RUN]) begin pf_cs <= pf_cn; pf_walk <= 1'b0; pf_fl <= 1'b0; end
+    if (sh_q[S_TA]) begin pf_walk <= 1'b1; if (msr_dr) pf_ev[1] <= pf_ev[1] + 1; else pf_ev[0] <= pf_ev[0] + 1; end
+    if (sh_q[S_TC] && t_fq) pf_ev[2] <= pf_ev[2] + 1;
+    if (sh_q[S_RUN] && m2_bad && pf_cn == 5'd3) pf_ev[3] <= pf_ev[3] + 1;
+    if (sh_q[S_RUN] && m2_bad && pf_cn == 5'd5) pf_ev[4] <= pf_ev[4] + 1;
+    if (sh_q[S_RUN] && m2_bad && pf_cn == 5'd4) pf_ev[5] <= pf_ev[5] + 1;
+    if (exc_q && wb_x == 2'd1) pf_ev[6] <= pf_ev[6] + 1;
+    if (exc_q && wb_x == 2'd2) pf_ev[7] <= pf_ev[7] + 1;
+    if (sh_q[S_TC] && t_fq) pf_fl <= 1'b1;
+    if (issue) b = 0;
+    else if (!sh_q[S_RUN]) b = (pf_cs == 5'd3 && pf_walk) ? (pf_fl || (sh_q[S_TC] && t_fq) ? 2 : 1) : int'(pf_cs);
+    else if (!run_a) b = 32;
+    else if (!h_v) b = (fl_act || im_req) ? 33 : (pf_rd < 4) ? 34 : 35;
+    else if (hz_q) b = int'(pf_hz);
+    else if (fz) b = 48
 `ifdef CF_FP
-    if (b == NST + 4) for (int k = 0; k < 9; k++) if (g_fp.u_fpx.fzr[k]) pf_z[k] <= pf_z[k] + 1;
+                     + int'(g_fp.u_fpx.fzr)
 `endif
+                     ;
+    else if (flush) b = 61;
+    else if (!drain0_q) b = 62;
+    else b = 63;
+    pf_b <= 6'(b);
+    pf_c[b] <= pf_c[b] + 1; pf_n <= pf_n + 1;
     if (pf_n[21:0] == 22'h3FFFFF) begin
       $write("PROF %0d:", pf_n + 1);
-      for (int k = 0; k < NST + 8; k++) $write(" %0d", pf_c[k]);
-      $write(" | m2"); for (int k = 0; k < 8; k++) $write(" %0d", pf_m[k]);
-      $write(" | fz");
-      for (int k = 0; k < 9; k++) $write(" %0d", pf_z[k]);
+      for (int k = 0; k < 64; k++) $write(" %0d", pf_c[k]);
+      $write(" | ev"); for (int k = 0; k < 8; k++) $write(" %0d", pf_ev[k]);
       $write("\n");
     end
   end

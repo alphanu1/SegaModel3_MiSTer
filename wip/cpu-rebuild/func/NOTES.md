@@ -8,15 +8,16 @@ nothing committed.
 
 ## Handover (kept current)
 
-**2026-12-03, 01:30.** Built and benched: the memory ports (section 1), group D (2), group F without the misaligned split (3),
-the FP issue `rtl/cf_fpx.sv` with the units `rtl/cf_fpu_units.sv` (5; the double unit sent from RR so it keeps today's 12
-cycles, 4), the wrapper `rtl/cf_cpu.sv`. The differential bench `diff/` (6) runs today's ppc_cpu and cf_cpu on the same
-random program: identical on every program run so far after the fixes in section 6. The replay bench `rep/` (7) runs the
-new CPU on the game snapshots: the stub and the game's TLB-miss handlers run; frames are being compared. Builds:
-`diff/build.sh ref|new TAG`, `diff/run.sh SEED N MIX`, `diff/batch.sh`; `tools/rbuild.sh ref|new TAG HZ`,
-`tools/run1.sh TAG SNAP FRAMES OUT`. Integer bench: `tools/sim.sh`, `tools/full.sh TAG RTL` (BUS = 0 must equal v89c's cycles).
-Not yet: the misaligned split (group F), planted faults for the FP issue, a system-instruction mix in the differential
-bench (traps, sc, FP unavailable, alignment, mfsr / mtsrin, BAT read-back), the board build.
+**2026-12-03, 01:15 (later).** Function proven: with both CPUs at a 200 MHz bench clock (no frame overrun) the Real3D
+hashes are identical on Daytona 2 frames 1-4 and Sega Rally 2 frames 1-6 (`runs/h_rn200`, `runs/h_rr200`). Group F's
+misaligned split is in (section 8); the sys mix (section 9) runs. Differential batches all SAME (sections 6, 9). Speed is
+now the work (section 10): the new CPU is +39 % (Daytona 2) and +31 % (Sega Rally 2) busy against today's at the same
+clock. Done for speed so far, all bench-equal: the data micro-TLB kept over exceptions (UKEEP), LRU replacement (ULRU),
+no FPR WAW wait; together -2.3 % / -1.9 % busy. Next: the per-frame cycle accounting against today's (tools/acct.py on
+`runs/acc_*`: the new CPU's buckets from ipipe's PROF through the replay driver, today's from its own causes), then the
+largest items. The board-test build is prepared (`tools/bfit.sh`, tree `sm3-builds/cpu-func-brd/tree` with CPU_NEW in
+m3_system) and waits behind the speed work; cf_cpu synthesises alone in Quartus 17 (11,830 registers, 515 kbit).
+Frozen copies for builds: `rtl/frz/`. Builds take IP= / FX= for frozen ipipe / cf_fpx.
 
 ## The plan (2026-12-02)
 
@@ -225,3 +226,57 @@ RR's FP operand choice in the issue cycle (for the closure track).
   of 0x4029C. Memory after the stfd and the sthx holds 00 00 at 0x4029C (r22 = 0), so lha must give 0, which mine
   gives; today's core gives FFFFDEAD, the bench's marker for unmapped memory. Not chased into today's RTL (it is not
   mine to change); recorded for the study.
+
+## 10. Speed against today's core, 2026-12-03
+
+**Method.** The replay bench (rep/) at 200 MHz for both CPUs (no frame overruns, so both run the same game work),
+Daytona 2 frames 1-4 and Sega Rally 2 frames 1-6, busy cycles only. The new CPU's cycles are bucketed by ipipe's PROF
+block (`+define+PROF`, the bucket passed to the replay driver with `-DCPUREP_PROF`, one line "nb" a frame); today's by the
+driver's own causes. `tools/acct.py NEW REF` makes the table. Today's core as main builds it (`runs/h_rr200`).
+- Like for like: same bus, SDRAM model, snapshots, D-cache geometry. The I-cache is 32 KiB in both (v73's geometry,
+  confirmed: 6,701 I fills a frame on Daytona 2 against today's 7,816 at ISB = 1 and 22,506 at ISB = 0). My first table
+  said the new CPU had 16 KiB: wrong, from not reading v73's header.
+- Today's features the new CPU lacks, priced on today's core (each turned off alone, `tools/price.sh`): WV
+  (write-validate) +1.9 % Daytona 2 / +1.6 % Sega Rally 2; RPX +2.8 % / 0; RPE 0 / 0 (no effect with RPX on).
+
+**Busy a frame** (today's 0.685 Daytona 2, 0.504 Sega Rally 2):
+
+| build | change | Daytona 2 | Sega Rally 2 |
+|---|---|---:|---:|
+| rn200 | the function build | 0.951 | 0.659 |
+| rprof6 | micro-TLB kept over exceptions (UKEEP), LRU (ULRU), no FPR WAW wait | 0.925 | 0.644 |
+| rprof7 | + the page guess from either operand (UPY) | 0.900 | 0.643 |
+| rprof8 | + the walk without the replay first (UFAST) | 0.883 | 0.633 |
+| rprof9 | + a unit's result forwarded into RR (UFWD), single-unit ops sent from RR (URS) | 0.859 | 0.614 |
+
+**Latency loops** (diff/lat.py, diff/tlbloop.py; cycles a dependent op or a loop):
+
+| loop | today's | v1 | now |
+|---|---:|---:|---:|
+| fadds chain | 5 | 9 | 7 |
+| fadd chain (double) | 12 | 14 | 13 |
+| fadds then stfs | 8.1 | 10.1 | 8.1 |
+| lwz then add | 3.1 | 4.1 | 4.1 |
+| DTLB miss, minimal handler, round trip | 25 | 46 | 44 |
+
+**Where the rest is** (rprof9, cycles a frame, % of today's busy frame, Daytona 2): micro-TLB refills 308 k (13.0;
+18,400 walks a frame, about today's count of micro-TLB misses, but each costs the two WAITs, TA-TC, the replay and FIX,
+and a new page's line is often a miss too), D misses 266 k (11.2; today's whole D wait is 332 k), single-unit waits
+218 k (9.1: sfn5 is seven stages), page-guess replays 177 k (7.4), double-unit waits 97 k (4.1), load-use 89 k (one
+cycle more than today's on every load-use pair), FP store's frS 61 k, stale M2 lookups 53 k.
+
+**What is left structurally** (not fixable inside the WB machine without undoing a closure decision): the single unit's
+seven stages (+2 a dependent single op against today's), the double's operand register (+1), the load-use cycle, the
+DTLB's registered read and compare (v35, v57: four cycles from the address), the replay's three cycles after a walk.
+
+**Findings recorded on the way.**
+- WAW on FPRs was never needed: the queue writes in program order. Removing it is bench-equal.
+- The profiler's first form counted a predicted-way load's miss as a "wrong way"; the table I sent first had 186 k
+  "wrong way" on Daytona 2 that were misses. With the order fixed the wrong-way count is zero on both games.
+- The differential bench never crossed a page or put the base in rB, so the page-guess paths were not exercised: the
+  `pg` mix adds lwzx with the base in rB, a base near a page's end, absolute addresses; it caught the guess fix's first
+  form at once (a check that took the guessed page's hit as M2's hit).
+
+**v89c lines changed** (for the merge): `merge/ipipe_v89c_to_func.diff` (unified, 118 hunks) and `merge/hunks.txt`
+(each hunk's v89c line range against mine). Every addition is behind BUS / FP / UKEEP / ULRU / UPY / UFAST / UGX or an
+ifdef, so BUS = 0 builds v89c's behaviour.

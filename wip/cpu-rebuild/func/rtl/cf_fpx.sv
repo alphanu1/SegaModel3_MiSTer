@@ -115,6 +115,14 @@ module cf_fpx
   logic        fq_wf;                    // ... an FPR
   logic [63:0] rf_qa, rf_qb, rf_qc;
   logic        rf_na, rf_nb, rf_nc;
+  // the result queue's state (declared here: RR's read and the pending test below use it)
+  logic [QN-1:0]       q_v, q_k, q_c, q_d, q_wf, q_fs;      // taken, killed, committed, done, writes an FPR, applies to the FPSCR
+  logic [QN-1:0]       q_dir;                               // the FPSCR value is the entry's own (an FPSCR instruction)
+  logic [QN-1:0][4:0]  q_rd;
+  logic [QN-1:0][63:0] q_res;
+  fpu_flags_t          q_fl [QN];
+  logic [QB:0]         q_a, q_cm, q_h;                      // the next to take, the next to commit, the head (a wrap bit each)
+  wire  [QB-1:0]       qa_i = q_a[QB-1:0], qc_i = q_cm[QB-1:0], qh_i = q_h[QB-1:0];
   ppc_fpregfile u_frf (.clk, .ra(f_a(h)), .rb(h.rb), .rc(f_c(h)), .qa(rf_qa), .qb(rf_qb), .qc(rf_qc), .na(rf_na), .nb(rf_nb), .nc(rf_nc),
                        .we(fq_w && fq_wf), .wa(fq_wa), .wd(fq_wd), .wn(!fpu_sgl_val(fq_wd)));
   // the head's write this cycle forwarded into RR's read
@@ -123,7 +131,18 @@ module cf_fpx
 `else
   wire         byp_a = fq_w && fq_wf && fq_wa == f_a(h),
 `endif byp_b = fq_w && fq_wf && fq_wa == h.rb, byp_c = fq_w && fq_wf && fq_wa == f_c(h);
-  wire  [63:0] rr_a = byp_a ? fq_wd : rf_qa, rr_b = byp_b ? fq_wd : rf_qb, rr_c = byp_c ? fq_wd : rf_qc;
+  // (UFWD) a unit's result forwarded into RR's read the cycle it comes out, when its entry is the only live writer of the
+  // register (any other pending writer keeps the reader waiting): the reader goes a cycle before the head writes the
+  // FPR. Its entry stays and the head writes it in order as before (section 10)
+  localparam bit UFWD = 1'b1;
+  logic          o_v;
+  logic [4:0]    o_tag;
+  logic [63:0]   o_res;
+  fpu_flags_t    o_fl;
+  wire  [QB-1:0] o_e  = o_tag[QB-1:0];
+  wire           o_fw = UFWD && o_v && q_v[o_e] && !q_k[o_e] && q_wf[o_e] && o_fl.wr;
+  wire           fw_a = o_fw && q_rd[o_e] == f_a(h), fw_b = o_fw && q_rd[o_e] == h.rb, fw_c = o_fw && q_rd[o_e] == f_c(h);
+  wire  [63:0] rr_a = fw_a ? o_res : byp_a ? fq_wd : rf_qa, rr_b = fw_b ? o_res : byp_b ? fq_wd : rf_qb, rr_c = fw_c ? o_res : byp_c ? fq_wd : rf_qc;
   // (WAW off) An FPR is pending while a live entry (taken, not killed, not written by the head this cycle) writes it: read
   // from the queue itself, so a second write of an FPR does not wait for the first (the head writes in program order, so
   // the younger lands last). v1 kept one bit an FPR, cleared by the head's write, and made a writer wait behind a pending
@@ -132,7 +151,7 @@ module cf_fpx
   function automatic logic pq(input logic [4:0] r);
     pq = 1'b0;
     for (int k = 0; k < QN; k++)
-      if (q_v[k] && !q_k[k] && q_wf[k] && q_rd[k] == r && !(fq_w && QB'(k) == qh_i)
+      if (q_v[k] && !q_k[k] && q_wf[k] && q_rd[k] == r && !(fq_w && QB'(k) == qh_i) && !(o_fw && QB'(k) == o_e)
 `ifdef FPD_BREAK
           && !q_ld[k]      // (planted: a load's FPR not pending)
 `endif
@@ -143,13 +162,6 @@ module cf_fpx
                          pq(5'd11), pq(5'd10), pq(5'd9), pq(5'd8), pq(5'd7), pq(5'd6), pq(5'd5), pq(5'd4), pq(5'd3), pq(5'd2), pq(5'd1), pq(5'd0)};
 
   // ------------------------------------------------------------ the result queue
-  logic [QN-1:0]       q_v, q_k, q_c, q_d, q_wf, q_fs;      // taken, killed, committed, done, writes an FPR, applies to the FPSCR
-  logic [QN-1:0]       q_dir;                               // the FPSCR value is the entry's own (an FPSCR instruction)
-  logic [QN-1:0][4:0]  q_rd;
-  logic [QN-1:0][63:0] q_res;
-  fpu_flags_t          q_fl [QN];
-  logic [QB:0]         q_a, q_cm, q_h;                      // the next to take, the next to commit, the head (a wrap bit each)
-  wire  [QB-1:0]       qa_i = q_a[QB-1:0], qc_i = q_cm[QB-1:0], qh_i = q_h[QB-1:0];
   wire [QB-1:0]        qc_t = (q_v[qc_i] && q_k[qc_i]) ? qc_i + 1'b1 : qc_i;      // the entry the next commit is for
   wire                 q_full = (q_a[QB-1:0] == q_h[QB-1:0]) && (q_a[QB] != q_h[QB]);
   wire                 q_empty = q_a == q_h;
@@ -203,16 +215,16 @@ module cf_fpx
 `ifdef FRO_BREAK
   wire           rr_go  = iss && rr_dbl && !hq_v && ok_dbl && !divblk;      // (planted: sent from RR ahead of an older op not yet sent)
 `else
-  wire           rr_go  = iss && rr_dbl && !hq_v && !ex_upend && ok_dbl && !divblk;
+  // (URS) a single-unit op goes from RR the same way (its result a cycle sooner, as the double's): section 10
+  localparam bit URS = 1'b1;
+  wire           rr_sgl = URS && h.fp && !h.ld && !h.st && !h.cont && h.fk[5:4] == 2'd0 && !rr_cvt && fpu_fast_route(fma_op_t'(h.fk[3:0]), h.fsg, rr_a, rr_b, rr_c);
+  wire           rr_go  = iss && ((rr_dbl && ok_dbl) || (rr_sgl && ok_fast)) && !hq_v && !ex_upend && !divblk;
 `endif
   wire           u_v    = f_go || rr_go;
-  logic          o_v, o_div;
-  logic [4:0]    o_tag;
-  logic [63:0]   o_res;
-  fpu_flags_t    o_fl;
+  logic          o_div;
   cf_fpu_units #(.TAGW(5)) u_units (
     .clk, .rst,
-    .f_valid(u_v), .f_op(fma_op_t'(rr_go ? h.fk[3:0] : s_op)), .f_single(rr_go ? h.fsg : s_sg), .f_fast(!rr_go && s_fast), .f_ctl(fpscr_q[7:0]),
+    .f_valid(u_v), .f_op(fma_op_t'(rr_go ? h.fk[3:0] : s_op)), .f_single(rr_go ? h.fsg : s_sg), .f_fast(rr_go ? rr_sgl : s_fast), .f_ctl(fpscr_q[7:0]),
     .f_a(rr_go ? rr_a : s_a), .f_b(rr_go ? rr_b : s_b), .f_c(rr_go ? rr_c : s_c), .f_ad(rr_go ? rr_a : s_a), .f_bd(rr_go ? rr_b : s_b), .f_cd(rr_go ? rr_c : s_c), .f_tag(5'(rr_go ? qa_i : s_tag)),
     .f_fast_ok(ok_fast), .f_cvt(!rr_go && s_cvt), .f_cvt_ok(ok_cvt), .f_dbl_ok(ok_dbl),
     .d_start(dv_go), .d_op(div_op_t'(s_op[1:0])), .d_single(s_sg), .d_ctl(fpscr_q[7:0]), .d_a(s_a), .d_b(s_b), .d_tag(5'(s_tag)),
@@ -274,27 +286,35 @@ module cf_fpx
   end
 
 `ifdef PROF
-  // (profile) fz's reasons: 0 the Rc = 1 serializer, 1 a read of a pending FPR whose value is done in the queue (only the
-  // commit is waited for), 2 a read of a pending FPR not done, 3 WAW, 4 full, 5 an FPSCR writer in flight, 6 an FPSCR
-  // reader / writer waiting for the empty queue, 7 the unit's slot busy, 8 a store's later step
-  logic [8:0] fzr;
+  // (profile) fz's reason, one a cycle (the first that holds): 1 the Rc = 1 serializer, 2 a read of a pending FPR whose
+  // value is done (the commit waited for), 3-6 a read of a pending FPR not done, by its producer (3 an FP load, 4 the
+  // double unit, 5 the single unit / conversion port / divider, 6 the small unit or an FPSCR op), 7 the same but the reader
+  // is a store (frS), 8 a full queue, 9 an FPSCR writer in flight, 10 an FPSCR reader / writer waiting for the empty
+  // queue, 11 the unit's slot busy, 12 a store's later step, 0 none
+  logic [3:0] fzr;
+  logic [QN-1:0] q_db;
+  always_ff @(posedge clk) if (iss && h_wr) q_db[qa_i] <= rr_dbl;
+  function automatic logic [3:0] pk(input logic [4:0] r);      // the youngest live writer of r not done: its kind
+    pk = 4'd0;
+    for (int k = 0; k < QN; k++)
+      if (q_v[k] && !q_k[k] && q_wf[k] && q_rd[k] == r && !(fq_w && QB'(k) == qh_i) && !(o_fw && QB'(k) == o_e))
+        pk = q_d[k] ? 4'd2 : q_ld[k] ? 4'd3 : q_db[k] ? 4'd4 : q_unit[k] ? 4'd5 : 4'd6;
+  endfunction
   always_comb begin
-    logic [31:0] dn; dn = '0;
-    for (int k = 0; k < QN; k++) if (q_v[k] && !q_k[k] && q_wf[k] && q_d[k]) dn[q_rd[k]] = 1'b1;
-    fzr = '0;
-    if (rca_on) fzr[0] = 1'b1;
+    logic [3:0] ka, kb, kc, kw;
+    ka = (rdm[2] && pend_r[f_a(h)]) ? pk(f_a(h)) : 4'd0; kb = (rdm[1] && pend_r[h.rb]) ? pk(h.rb) : 4'd0;
+    kc = (rdm[0] && pend_r[f_c(h)]) ? pk(f_c(h)) : 4'd0;
+    kw = (ka > 4'd2) ? ka : (kb > 4'd2) ? kb : (kc > 4'd2) ? kc : (ka | kb | kc) != 4'd0 ? 4'd2 : 4'd0;
+    fzr = 4'd0;
+    if (rca_on) fzr = 4'd1;
     else if (h.fp && !h.cont) begin
-      if ((rdm[2] && pend_r[f_a(h)]) || (rdm[1] && pend_r[h.rb]) || (rdm[0] && pend_r[f_c(h)])) begin
-        if ((!rdm[2] || !pend_r[f_a(h)] || dn[f_a(h)]) && (!rdm[1] || !pend_r[h.rb] || dn[h.rb]) && (!rdm[0] || !pend_r[f_c(h)] || dn[f_c(h)])) fzr[1] = 1'b1;
-        else fzr[2] = 1'b1;
-      end
-      if (h_wr && k_fpr(h) && pend[h.rd]) fzr[3] = 1'b1;
-      if (h_wr && q_full) fzr[4] = 1'b1;
-      if (fsw_on) fzr[5] = 1'b1;
-      if (k_fsy(h) && !q_empty) fzr[6] = 1'b1;
-      if (h_unit && (hq_v || (ex_upend && !(ex_go && !hq_v && s_ok)))) fzr[7] = 1'b1;
+      if (kw != 4'd0) fzr = (h.st && kw > 4'd2) ? 4'd7 : kw;
+      else if (h_wr && q_full) fzr = 4'd8;
+      else if (fsw_on) fzr = 4'd9;
+      else if (k_fsy(h) && !q_empty) fzr = 4'd10;
+      else if (h_unit && (hq_v || (ex_upend && !(ex_go && !hq_v && s_ok)))) fzr = 4'd11;
     end
-    else if (h.fp && h.st && pend_r[f_a(h)]) fzr[8] = 1'b1;
+    else if (h.fp && h.st && pend_r[f_a(h)]) fzr = 4'd12;
   end
 `endif
   // ------------------------------------------------------------ the queue, the hold register, the FPSCR
