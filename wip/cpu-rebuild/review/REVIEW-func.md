@@ -484,3 +484,16 @@ named.
   differing (seed 15033, 6.87 M instructions against 5.19 M) and four of tlbx, and `logs/plant_b1.out` has two planted
   faults caught on 0 of 16 (FSW, BWP). Those are open in cpu-func, not findings of mine.
 - Nothing here has been near the board.
+
+## Correction (2026-12-03, evening): the fill is not shown to be the limit
+
+I read the short failing paths in rRF_s2 again by where they end, not by depth alone. Most of them start or end
+at a hard block: the multiply's DSPs (m1_phh, m1_pmd: 69 endpoints, one level, about 4.0 ns in the DSP and
+4.8 ns of route), FP operands read from MLABs into the next register (fa_q, fb_q, the FPR file, qm_c: about 30, up
+to 7.2 ns of route), the D-cache's M10K addressing and the snoop / BAT lookup (dm_addr, rpa_q, db_brpn: about 80),
+and the translation and load-alignment paths (lk_ea, m2_y, m2_pv, op_y: about 40). Long routes on those paths say
+the logic sits far from the block columns or fans out widely. They do not show that a full chip cannot close: other
+cores on this part close 100-140 MHz at 99 % full. So the "-2.5 to -3.5 ns in this chip" end point in section 2 and
+the "that number is the fill and no CPU work moves it" in section 4 are withdrawn as not established. The design
+answer is the same as for the FP issue: a register at the block's edge (the multiply's DSPs registered at both
+ends, the decided multiply cycle; MLAB and M10K reads registered before their logic), then a fit to read what is left.

@@ -16,9 +16,19 @@ nothing committed.
   bit a unit op in flight and a side store E for a result that comes before its op retires (a stall case).
 - rtl/cf_fpu_units.sv has two additions for it (the conversion port's own operand input f_bc behind parameter CVP, and
   the output f_cvt_ok1); the file as it was is rtl/frz/cf_fpu_units_a1.sv. a1 builds with the new file as before (CVP 0).
-- rtl/cf_fpx.sv is still a1 until b1's round is read: copy rtl/frz/cf_fpx_b1.sv over it then.
 - diff/gen.py has the directed block the ASV plants needed (asv_blk, seeds 15000 on; older seeds unchanged).
-- State of the proof and the chip fits: section 22's last lines.
+- **Result (section 22):** differential 1,295 of 1,300 to the end and identical (4 tlbx today's own assertion; sys 15033
+  never halts on either core, identical as far as b1 ran); tb75, the latency loops as a1; Daytona 2 Real3D identical;
+  busy at 200 +13.7 % / +11.9 % against today's (a1 +13.6 / +12.8), as the board has it 1.1527 against 0.9743 and
+  0.8317 against 0.7155. **Chip cB1_s1..3: 40,517 / 40,675 / 40,553 ALM (the line 40,710: met), LABs 4,186 / 4,188 /
+  4,186 of 4,191 (still jammed), the CPU 12,650 / 12,673 / 12,633 (its line 12,128: 505-545 over), CPU setup -5.2 to
+  -5.8 ns (a1 -8.5 to -9.6), CPU hold +0.12 or better; seed 3 fails hold on clk_hps (-0.234).** The lead path now
+  starts at the head's register numbers (the forward's compare into RR's choice into the single unit's and the
+  estimate pipe's first stage, 10-12 levels); next on paper: the forward selects a cycle ahead (section 22).
+- **Open: three plants not caught yet (FSW, BWP, FKL), so rtl/cf_fpx.sv is still a1.** The plant run may still be
+  going (logs/plant_b1.out). Not started: anything of section 22's lists.
+- New tools: tools/grp.py (the worst CPU paths by source and destination register); cfit.sh keeps the database with
+  KEEPDB=1 (cB1_s1 has it).
 
 **2026-12-03, afternoon handover (sections 18-20; read this first).**
 - **The chip places with the FP issue's new form** (rtl/cf_fpx.sv = rtl/frz/cf_fpx_a1.sv: the queue's values in MLABs, the
@@ -1163,3 +1173,150 @@ schedule itself stays inside cf_fpu_units (its `due` bits and the three "may tak
 fr_at / fr_ix. (4) The forward selects are not made a cycle ahead (today's are): two levels beside the data;
 the form for it (the result's FPR number a cycle before the output register) needs a tag tap in the units and is
 left for the fit to ask for.
+
+## 22. b1 built, proved and fitted in the chip (2026-12-03)
+
+**Built as section 21 has it** (rtl/frz/cf_fpx_b1.sv; rtl/cf_fpu_units.sv with the conversion port's own operand input,
+f_bc behind CVP, and f_cvt_ok1), with one change found on the bench: **compares wait in RR until no unit op is
+outstanding, as today's core has it (fs_idle).** The form of section 21 (a compare's flags applied as it retires, an
+older unit result then leaving FPCC alone) gives the same FPSCR wherever an instruction can read it, but its values
+in between come in another order, and the differential bench compares the list of FPSCR values (3 of 10 programs of
+the mix `all` differed in that list only). It is in the file behind localparam CMPO = 0 with its mark (sup_on), not
+proved. Cost of the wait on Daytona 2: 4,891 clocks a frame (0.2 % of today's busy frame).
+
+**Proof** (`tools/proof.sh b1 rtl/ipipe.sv 15001 rtl/frz/cf_fpx_b1.sv`, logs/proof_b1.txt; rtl/ipipe.sv is f27).
+- Differential bench, 1,300 programs, seeds 15001 on (with the new directed block): all, int, fpchk, pg, tlb 200 of 200
+  each, tlbs 100 of 100, tlbx 96 of 100, sys 99 of 100: **1,295 compared to the end and identical.**
+  - The four of tlbx (15019, 15020, 15053, 15078): today's core stops on its own assertion (ppc_core.sv 4753; each
+    .out checked).
+  - **sys 15033 is not the mtsrin / mfsrin case and not a fault of b1: the program never halts on either core.**
+    Both run to the bench's 20,000,000 cycles ("NO HALT" twice in runs/big_b1_sys/s15033.out): today's retires
+    6,868,030 instructions in them, b1 5,194,968, and cmp.py's first "difference" is instruction 5,194,968, where
+    b1's list ends ("ref 00002A64 new (end)"): every instruction, GPR write and FPR write b1 made equals today's.
+    a1 on the same seed the same way (runs/chk_a1/s15033.cmp: ends at 5,339,600, equal up to there). Why the
+    program loops is not chased (a generator matter: sys seeds can).
+  - The known difference is still there and only there: sys 10098 (r6 0000008B against today's 00000040 at
+    instruction 2,100,195) and sys 13064 (r1 00000000 against 000000F4 at 2,101,145), nothing else in either
+    (runs/chk_b1).
+- tb75 (logs/full_b1.txt): BUS = 0 all nine sets pass with v89c's cycle counts; memory-port sets 51 of 52, 16 of 16,
+  16 of 16: a1's.
+- Latency loops: u4 9, u8 17, u4s 9, u8s 17, u4a 33, u8a 57, g8 9, x4 9, r8 9, DTLB miss 36: a1's. FP loops
+  (diff/lat.py, cycles for 8 ops; today's / a1 / b1): fadds 40 / 56 / 56, fadd 96 / 104 / 104, fmuls 40 / 56 / 56,
+  fmadds 40 / 56 / 56, lfs then fadds 41 / 72 / 58, fadds then stfs 65 / 65 / 65, 8 independent fadds 9 / 9 / 9.
+- **Speed against today's core** (logs/speed_b1.txt, acct_b1_*): busy at 200 MHz Daytona 2 0.7786 against today's
+  0.6850 (+13.7 % cycles a frame; a1 0.7782, +13.6), Sega Rally 2 0.5647 against 0.5043 (+11.9 %; a1 0.5689,
+  +12.8). As the board has it (new at 135, today's at 140): Daytona 2 1.1527 against 0.9743 (a1 1.1532), Sega
+  Rally 2 0.8317 against 0.7155 (a1 0.8391). In b1's own waits on Daytona 2 (clocks a frame): a writer behind a
+  pending write of its FPR 1,520; a unit that cannot take its op 12,885; the compare's wait 4,891; the FP issue's
+  whole bucket 501,655 against a1's 502,720.
+- Real3D: Daytona 2 identical to today's (4 of 4 frames at 200, 3 of 3 at 135 / 140). Sega Rally 2 4 of 6 and 5 of
+  7: its stream moves with speed (section 17); a1's were 3 of 6 and 2 of 7. Not checked against today's at other
+  clocks this round.
+- The directed block (gen.py asv_blk, seeds 15000 on): ASV 14 of 16 (fpchk) and 14 of 16 (all), ASV2 16 and 16;
+  both were 0 of 16 before it.
+
+**Area.** The CPU alone (area/b1, for comparing forms only): 13,375 ALM against a1's 13,830; cf_fpx's own 723 against
+877 (1,197 LUT cells and 459 registers at map against 1,367 and 573), its MLAB cells 92 against 130 in the fit's
+count; the estimate pipe 214 against 313 and the divider 287 against 366 (their operand side no longer shares the
+sender's choice). What is large inside b1 at map: pend with its set / clear decode 215 LUT cells, pend_c 51, the
+WB side's carrier's input 154 (the small unit's and the FPSCR instruction's value), W's single bit 79, W 59.
+
+**The chip** (cfit.sh cB1, seeds 1-3, f27 + cf_fpx_b1, 135 MHz, nothing relaxed; cpu-func-brd/fits/cB1_s1..3; seed 1
+keeps its database, KEEPDB=1). Every figure from the fit's own files (csum.py, ent.py on Model3.fit.rpt, cpu_worst.txt).
+
+| fit | chip ALM / 41,910 | LABs / 4,191 | M10K / 553 | the CPU | cf_fpx own | CPU setup slow 100 / -40 C (failing) | CPU setup fast 100 / -40 | CPU hold s100 / s-40 / f100 / f-40 | chip hold, least |
+|---|---:|---:|---:|---:|---:|---|---|---|---:|
+| cA1_s1..3 (before) | 40,938 / 40,878 / 40,862 | 4,186 / 4,183 / 4,182 | 548 | 12,947 / 12,936 / 12,876 | 827 / 870 / 839 | -8.517 to -9.619 | | | |
+| cB1_s1 | 40,517 | 4,186 | 548 | 12,650 | 657 | -5.328 / -5.752 (6,135 / 5,324) | +0.705 / +1.627 | +0.326 / +0.266 / +0.178 / +0.160 | +0.059 |
+| cB1_s2 | 40,675 | 4,188 | 548 | 12,673 | 646 | -5.158 / -5.710 (4,450 / 4,053) | +0.841 / +1.892 | +0.255 / +0.238 / +0.142 / +0.123 | +0.105 |
+| cB1_s3 | 40,553 | 4,186 | 548 | 12,633 | 636 | -5.169 / -5.635 (5,030 / 4,433) | +0.561 / +1.599 | +0.260 / +0.247 / +0.142 / +0.124 | **-0.234 (clk_hps; every corner -0.086 to -0.234)** |
+| all1_s1 (today's, 140) | 41,417 | 4,191 | 536 | 13,528 | | | | | |
+| the line | 40,710 | | | 12,128 | | | | | |
+
+- **The chip is under its line on all three seeds (35 to 193 ALM under); the CPU is 505 to 545 over its own** and
+  855 to 895 under today's. The LABs did not move: 4,186-4,188 of 4,191. It is still a jammed fit, so the sizes of
+  the slacks are not the CPU's own; the order of the families is.
+- The whole chip's worst a clock, slow 100 / -40 C (seed 1 / 2 / 3): system -5.328 / -5.752, -5.158 / -5.710,
+  -5.169 / -5.635; capture 1 +0.630 / +0.612, +0.674 / +0.651, +0.634 / +0.619; capture 2 +0.609 / +0.635,
+  +0.531 / +0.593, +0.553 / +0.616; clk_hps +1.408 / +1.578, +1.067 / +1.552, +1.294 / +1.588; HDMI -0.062 /
+  -0.360, -0.186 / -0.379, -0.245 / -0.364.
+- Failing setup endpoints by block, slow 100 C: seed 1 13,212 in all: the CPU 6,626 (-5.328), u_rast 2,370
+  (-2.708), u_geo 1,723 (-3.768), u_r3tex 255, u_r3mem 234, u_r3cmd 213, the sound 208, u_bus 196, u_scsi 176,
+  u_sdram 159. Seed 2 11,525: the CPU 4,676, u_rast 2,215, u_geo 1,962. Seed 3 13,072: the CPU 5,290, u_rast
+  2,486 (-3.438), u_geo 2,292 (-3.303). (cA1_s1: 16,383, the CPU 6,742, u_geo -6.888.)
+- Seed 3's hold failure is on clk_hps, not in the CPU; seeds 1 and 2 have none.
+
+**The ten worst CPU path groups, cB1_s1, slow 100 C** (tools/grp.py on cpu_worst.txt: by source register and
+destination register; seeds 2 and 3 the same families, starting at h.rb / h.rd, and on seed 2 at u_k):
+
+| worst (ns) | levels | endpoints | from -> to |
+|---:|---:|---:|---|
+| -5.328 | 12 | 13 | h.st (the head's register numbers) -> the single unit's first register (r1_q.e0p) |
+| -4.699 | 10 | 11 | h.rb -> the estimate pipe's first register (ra_q.sd.exp) |
+| -4.675 | 12 | 27 | h.st -> the single unit's first register (r1_q.bq) |
+| -4.490 to -4.159 | 10-11 | 8 | h.rb -> the estimate pipe's first register (wr, spc, fprf, frfi_we) |
+| -4.103 | 5 | 28 | wb_y -> pf_pa (the pipeline: five levels, congestion) |
+| -4.066 | 9 | 23 | h.st -> the single unit's multiplier input (r1m_q.mc) |
+| -4.047 | 12 | 9 | ma_ph -> du_age (the pipeline's own lead, as before) |
+| -3.982 to -3.846 | 10-12 | 28 | h.st -> the head's own registers (h.rd, h.us, h.ds, h.dm: fz into the issue) |
+| -3.785 | 8 | 1 | rp_on_q -> lk_bat |
+| -3.752 | 5 | 5 | m2_wok -> the dirty bits' bypass |
+
+- **No family starts at a queue any more; the lead now starts at the head's register numbers**: h.st / h.rb / h.rd ->
+  the forward's compare with o_tag and W's number, and the file's read -> RR's choice -> the unit's first-stage logic
+  -> its first register, and through the route (single or double) into the unit's "may take" and fz. The double
+  unit's operand register and counts are no longer in the first ten (dr_kb is at -4.085 on seed 3, 8 levels); the
+  conversion port and the divider are gone from the list (they start at EX's registers).
+- Against section 21's count: I counted the first stage plus 1 on the data and 3 on the select; the fit has 9-12
+  levels in all, most of them the single unit's first stage behind the choice. The select side is what leads.
+
+**What I would take next, zero-cycle, on paper only** (not built; section 21's difference 4): the forward selects made
+a cycle ahead. The unit's result number is known the cycle before the output register loads (a tag tap in
+cf_fpu_units, 5 bits and the valid) and W's a cycle before it writes (wb's fields); the head's numbers a cycle ahead
+are the pipeline's two candidates (hn_r* in ipipe), so each select is a register beside the operand and the path is
+register -> one choice -> first stage. Estimate +60-90 ALM (two candidates x three operands x two compares, 18
+registers). u_k's read (o_live) goes with it: the kill bit of the next result, registered.
+
+**Area still to find for the CPU's own line (505-545 ALM), ranked.** Measured where it says so.
+
+| item | figure | cycles | state |
+|---|---|---|---|
+| fctiw / fctiwz out of the double unit (rtl/frz/cf_fpu_units_a2.sv) | -39 LUT cells at map, about -25 ALM (measured, section 20) | none | zero-cycle; needs the units' miter again and b1's f_bc carried into that file |
+| pend_c replaced by the flushed writers' own numbers (EX, M1, M2, WB carry rd) | 51 LUT cells + 32 registers at map now; the replacement about 20: about -30 ALM (estimate) | none | zero-cycle; needs the four stages' FP-writer bits from the pipeline |
+| pend's set / clear decode shared with the pipeline's own register-number decodes | part of 215 LUT cells: -30 to -60 ALM (estimate) | none | zero-cycle; a form to find |
+| compares no longer waiting (CMPO = 1, in the file) | +10 ALM, -4,891 clocks a frame on Daytona 2 | a gain | needs a decision: the FPSCR's in-between values come in another order than today's (the bench's FPSCR list would be read at the visible points only) |
+| the synthesis bar off the CPU | -165 in the CPU, -255 in the chip (measured before a1, cF26wnb_s1) | none | a decision (section 20): no placed fit without it |
+| the double unit's two-clock groups sharing adders | up to -470 (2,590 against today's 2,035) | none | a decision (section 20): timing risk high, a design of its own |
+| ipipe: the operand registers' timing copies, the four ways' words carried to WB | a few hundred | none | a decision (section 20): each was put in to close timing |
+
+The zero-cycle items that need no decision come to about 85-115 ALM: they do not reach the CPU's line by themselves.
+The chip's line is met without them.
+
+**Planted faults on b1** (logs/plant_b1.out, also in logs/plant.txt; seeds 15001 on, 16 programs each; diff/plant.sh counts
+a program that differs from today's core, hangs or stops on a check).
+
+| plant | what | fpchk | tlbx | all |
+|---|---|---:|---:|---:|
+| FBY | W's write not forwarded into port A | 16 | | |
+| ASV / ASV2 / ASV3 | a forward's single bit not taken / the file's bit always / frA always single | 14 / 16 / 16 | | 14 / 16 / - |
+| APD | frC's pending test made for frB | 16 | not run yet | not run yet |
+| FPD | a load's FPR not pending | 16 | | |
+| FCR, FST | a compare's LT and GT swapped; stfd's words swapped | 16, 16 | | |
+| AQL, AQS | lfs's high half not written; the small unit's value under another number | 16, 16 | | |
+| BWW | a writer does not wait for a pending write of its FPR | 16 | not run yet | not run yet |
+| FRO | a unit op issued whether or not its unit can take it | 12 | | |
+| BEO | a result written before its op retires | 16 | 16 | not run yet |
+| BKP | a flush leaves the flushed writers' FPRs pending | 16 | 16 | not run yet |
+| FKA | a flush kills nothing | 8 | running | not run yet |
+| **FSW** | FP ops issued behind an FPSCR writer | **0** | | not run (a1's history: 0 on fpchk, 9 of 16 on all) |
+| **BWP** | a unit result written in W's cycle, W's write lost | **0** | not run yet | not run yet |
+| **FKL** | the retire point not moved past the flushed ops | **0** | not run yet | not run yet |
+
+- fpchk cannot show BWP: every FP op there is followed by mffs, which waits until nothing is outstanding, so W and a
+  unit result never meet. It needs the mix `all` or a directed block (an FP load or a move retiring in the cycle an
+  older unit result comes out).
+- **The plant run was still going when I stopped work** (FKA on tlbx; then FKL, BWW, BWP, APD on tlbx and the seven
+  on all). A tlbx program under a plant takes about four minutes, so the rest is hours. Its counts land in
+  logs/plant_b1.out and logs/plant.txt. FSW on `all` is not in that run: to do.
+- **So the round passes everything but three plants that have no catch yet (FSW, BWP, FKL). rtl/cf_fpx.sv is left as
+  a1 for that reason**; copy rtl/frz/cf_fpx_b1.sv over it once those three are caught on most of their programs.
