@@ -3029,7 +3029,7 @@ module ipipe
   // (cpu-func, UGX) a load whose page guess failed but whose exact page is in the micro-TLB (ux1, M1): the tags compared in
   // M1 against that entry's page too (m1_hx), so M2 has the right way's hit and the load takes S_FIX (the wrong way's
   // one-cycle fix, wb_dq4 by wb_hit) in place of the replay. Not for stores, inhibited pages or a lookup not good.
-  localparam bit UGX = BUS;
+  localparam bit UGX = 1'b0;      // (off: the integer bench (tb75 BUS, ROTF 1, seed 8) finds a wrong word from an lwbrx through it; not yet understood)
   logic [3:0]  ux1;      // M1's exact page in the micro-TLB (made with UFAST's m2_nx, below)
   logic [3:0]  m1_hx, m2_hx;
   logic        m2_xok;

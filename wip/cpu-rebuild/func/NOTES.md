@@ -8,16 +8,21 @@ nothing committed.
 
 ## Handover (kept current)
 
-**2026-12-03, 01:15 (later).** Function proven: with both CPUs at a 200 MHz bench clock (no frame overrun) the Real3D
-hashes are identical on Daytona 2 frames 1-4 and Sega Rally 2 frames 1-6 (`runs/h_rn200`, `runs/h_rr200`). Group F's
-misaligned split is in (section 8); the sys mix (section 9) runs. Differential batches all SAME (sections 6, 9). Speed is
-now the work (section 10): the new CPU is +39 % (Daytona 2) and +31 % (Sega Rally 2) busy against today's at the same
-clock. Done for speed so far, all bench-equal: the data micro-TLB kept over exceptions (UKEEP), LRU replacement (ULRU),
-no FPR WAW wait; together -2.3 % / -1.9 % busy. Next: the per-frame cycle accounting against today's (tools/acct.py on
-`runs/acc_*`: the new CPU's buckets from ipipe's PROF through the replay driver, today's from its own causes), then the
-largest items. The board-test build is prepared (`tools/bfit.sh`, tree `sm3-builds/cpu-func-brd/tree` with CPU_NEW in
-m3_system) and waits behind the speed work; cf_cpu synthesises alone in Quartus 17 (11,830 registers, 515 kbit).
-Frozen copies for builds: `rtl/frz/`. Builds take IP= / FX= for frozen ipipe / cf_fpx.
+**2026-12-03, handover.** Function proven on the replay: both CPUs at 200 MHz give identical Real3D hashes on Daytona 2
+frames 1-4 and Sega Rally 2 frames 1-6. Groups D and F are in, the misaligned split included (section 8); the FP issue
+with the double unit at today's 12 cycles from EX (sections 4, 5). Differential bench: every batch SAME (mixes all, int,
+fpchk, sys, pg; sections 6, 9, 10), the one difference left being today's own (seed 104, section 9). Planted faults all
+caught in at least 9 of 16 (section 9, logs/plant.txt). Speed (section 10): +25.5 % Daytona 2, +21.9 % Sega Rally 2 busy
+against today's core at the same clock, from +39 % / +31 %; the rest is mostly the closure designs' latencies (the
+seven-stage single unit, the DTLB's registered read, the replay after a walk, load-use) and is listed there with its
+size. UGX (a failed page guess fixed through S_FIX) is built but OFF: tb75 BUS seed 8 (ROTF 1) loads a wrong word
+through it (an lwbrx); not yet understood. Not done: the board-test build (prepared: tools/bfit.sh, tree
+sm3-builds/cpu-func-brd/tree with CPU_NEW in m3_system; cf_cpu synthesises alone in Quartus 17, 11,830 registers);
+posted single writes. The full round on rtl/frz/ipipe_f19.sv (logs/full_f19.txt): BUS = 0 passes every set with cycle
+counts equal to v89c's (t59, t59k, bt, real, hin, t59k_real, ev, iev, ist); BUS = 1 51 of 52 (the one failure is UGX's,
+now off: rtl/frz/ipipe_f20.sv passes 16 of 16), busl 16 / 16, busev 16 / 16. Merge: merge/ipipe_v89c_to_func.diff.
+Builds: diff/build.sh (IP= / FX= for frozen copies in rtl/frz), tools/rbuild.sh (+define+PROF -CFLAGS -DCPUREP_PROF for
+the buckets), tools/acct.py, diff/lat.py, diff/tlbloop.py, tools/price.sh.
 
 ## The plan (2026-12-02)
 
@@ -248,6 +253,7 @@ driver's own causes. `tools/acct.py NEW REF` makes the table. Today's core as ma
 | rprof7 | + the page guess from either operand (UPY) | 0.900 | 0.643 |
 | rprof8 | + the walk without the replay first (UFAST) | 0.883 | 0.633 |
 | rprof9 | + a unit's result forwarded into RR (UFWD), single-unit ops sent from RR (URS) | 0.859 | 0.614 |
+| (rprof10) | + UGX, the failed guess through S_FIX: built, the integer bench fails one seed with it, so it is off | - | - |
 
 **Latency loops** (diff/lat.py, diff/tlbloop.py; cycles a dependent op or a loop):
 

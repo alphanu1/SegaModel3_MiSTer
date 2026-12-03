@@ -1,5 +1,5 @@
 --- rtl/ipipe_v89c.sv	2026-12-02 21:11:03.621174941 +0000
-+++ rtl/ipipe.sv	2026-12-03 01:33:08.934058632 +0000
++++ rtl/ipipe.sv	2026-12-03 01:36:05.016155958 +0000
 @@ -121,6 +121,15 @@
      logic        oe, mtx;       // (v42) an OE form (OV from the sum, SO sticky); mtxer
      logic [1:0]  md;            // (v49) 1 a multiply (sz: 0 the low word, 1 the high word signed, 2 unsigned), 2 a divide (sz: 0 signed, 2 unsigned)
@@ -879,7 +879,7 @@
 +  // (cpu-func, UGX) a load whose page guess failed but whose exact page is in the micro-TLB (ux1, M1): the tags compared in
 +  // M1 against that entry's page too (m1_hx), so M2 has the right way's hit and the load takes S_FIX (the wrong way's
 +  // one-cycle fix, wb_dq4 by wb_hit) in place of the replay. Not for stores, inhibited pages or a lookup not good.
-+  localparam bit UGX = BUS;
++  localparam bit UGX = 1'b0;      // (off: the integer bench (tb75 BUS, ROTF 1, seed 8) finds a wrong word from an lwbrx through it; not yet understood)
 +  logic [3:0]  ux1;      // M1's exact page in the micro-TLB (made with UFAST's m2_nx, below)
 +  logic [3:0]  m1_hx, m2_hx;
 +  logic        m2_xok;
