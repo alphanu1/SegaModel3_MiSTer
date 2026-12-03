@@ -1865,3 +1865,32 @@ c6 + 28.4 (EX's FP registers on EX free) + the following, each zero cycles, each
   into the next block. Older seeds byte-identical (checked 17001, 18001 on tlb and tlbx).
 - c7map: 11,696 registers (c6 11,545). Quick checks equal to c4 to the cycle (16 + 15 programs), c7 unplanted on the new
   block's seeds (tlb, tlbs, tlbx 19001-19004) 12 of 12 SAME.
+
+### 28.7 c7 in the chip (rc7_s1..3, measured) and its proof
+
+| fit | chip ALM | gap to 40,710 | CPU ALM | CPU setup s100 / s-40 / f100 / f-40 | against c6 (s100 / s-40) | failing s100 / s-40 | CPU hold, four corners |
+|---|---:|---:|---:|---|---|---|---|
+| rc7_s1 | 41,217 | +507 | 13,168 | -2.752 / -2.549 / +1.776 / +2.707 | +0.61 / +1.30 | 3,466 / 2,961 | +0.267 / +0.185 / +0.144 / +0.123 |
+| rc7_s2 | 41,228 | +518 | 13,205 | -3.244 / -3.009 / +1.427 / +2.356 | +0.12 / +0.74 | 4,085 / 3,376 | +0.364 / +0.159 / +0.177 / +0.121 |
+| rc7_s3 | 41,162 | +452 | 13,120 | -3.228 / -3.171 / +1.430 / +2.337 | -0.01 / +0.09 | 4,005 / 3,377 | +0.230 / +0.254 / +0.155 / +0.123 |
+
+- Worst of three: s100 -3.366 -> -3.244, s-40 -3.848 -> -3.171. Chip +2 to +112 against c6; the CPU +147 to +248 against
+  c4 (ipipe's own logic 6,020 -> 6,257 on seed 1, the biggest part of it).
+- Proof (logs/proof_c7.txt, seeds 20001 on): all, int, fpchk, pg, tlb 200, tlbs and sys 100, tlbx 93 (the seven today's
+  assertion, identical to its end); tb75 51 / 16 / 16 and the BUS = 0 sets at v89c's counts; loops as c4; replays to
+  the cycle c4's; Daytona 2 Real3D 4 of 4 and 3 of 3. Plants FZD 16 (every program runs to the limit: divides sent with
+  the divider busy hang), BCS 16, EXE 16.
+- What leads: s1 d_run -> m2_dw -> rp_p -> rp_go -> rp_on_q (-2.75), wb_ma -> wb_sl -> wb_res (-2.73, the misaligned
+  split's word), dm_req -> uc_end -> sh_n -> run_c (-2.54), r_p -> fp_idle -> fz -> issue_ek -> h.* (-2.48); s2 w_sv ->
+  the route -> fz -> the issue -> qm_ne (-3.24), w_val -> rr_a -> the NaN tests -> mt_q (-3.23), h.fk -> fz -> h_ld -> oc
+  (-3.09), op_xc -> lk_bn / lk_bat (-3.07 / -2.98); s3 m2_ist -> m2_ud -> the issue -> rdl (-3.23, 40), x_c1 -> wb_hit,
+  wb_sd -> pf_pg / pf_pa, out_res -> the slot's stfs -> wb_sd (-2.89, 10 levels). Routing is 55-65 % of every lead path
+  (1.5-1.9 ns hops), LABs 4,189-4,191 of 4,191.
+
+### 28.8 c8 (fits rc8_s1..3 launched)
+c7 + two forms in cf_fpx: rdl[a_i] written whenever a number is free (not on the send; check: every number in flight
+holds its sent op's FPR; plant RDL 16 of 16), and a free number's u_k / u_c cleared whenever it is free, only u_v and
+a_p waiting on the send (plant UKC). Zero area. Quick check 16 programs equal to c4 to the cycle. Proof from 21001.
+Rule from here: when the chip reaches about 41,300, an area pass comes first, zero cycles (logic the new forms made
+redundant, copies, b1 / a1 leftovers in cf_fpx, arrays that can go to MLABs within the M10K / MLAB budget), each measured
+at map, proved and fitted with the next timing step.

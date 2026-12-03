@@ -307,7 +307,14 @@ module cf_fpx
 `else
   wire         en_x = !ex_v || ex_go;
 `endif
-  always_ff @(posedge clk) if (en_x) begin fa_q <= rr_a; fb_q <= rr_b; end
+  // (c9) for fsel fa_q holds frC (fsel reads frA only through the test record, and fa_q's other readers, the divider and
+  // stfs, are not fsel): mv_q (frB, or frC for fsel: c5) goes, the small unit's value reads fb_q and fa_q
+  wire         h_fsel = h.fp && !h.ld && !h.st && h.fk[5:4] == 2'd2 && h.fk[2:0] == 3'(MSC_FSEL);
+`ifdef FSL_BREAK
+  always_ff @(posedge clk) if (en_x) begin fa_q <= rr_a; fb_q <= rr_b; end      // (planted: fsel's frC not taken)
+`else
+  always_ff @(posedge clk) if (en_x) begin fa_q <= h_fsel ? rr_c : rr_a; fb_q <= rr_b; end
+`endif
   logic        ex_sent;                  // EX's uop went to its unit from RR
   logic        ok_fast, ok_cvt, ok_cvt1, ok_dbl, d_busy, d_inj;
   logic        divblk, inj_d, f_last;    // f_* ops blocked by a divide; d_inj_req a cycle ago; an f_* op went in last cycle
@@ -373,7 +380,6 @@ module cf_fpx
   // levels, rc3_s1's lead)
   typedef struct packed { logic a_s, b_s, a_nan, b_nan, a_snan, b_snan, a_zero, b_zero, hi_lt, hi_eq, lo_lt, lo_eq; } mt_t;
   mt_t         mt_n, mt_q;
-  logic [63:0] mv_q;
   always_comb begin
     mt_n.a_s    = rr_a[63];  mt_n.b_s = rr_b[63];
     mt_n.a_nan  = rr_a[62:52] == 11'h7FF && rr_a[51:0] != 52'd0;
@@ -386,11 +392,7 @@ module cf_fpx
   end
   // (c5) fsel: mv_q takes frC and EX chooses between it and fb_q (frB) by the test record's frA bits (rc4: fw_a -> frA's
   // tests -> the choice -> mv_q, 7-8 levels, -3.4 ns, 130 endpoints)
-`ifdef FSL_BREAK
-  wire [63:0]  mv_n = rr_b;      // (planted: fsel's frC not taken)
-`else
-  wire [63:0]  mv_n = misc_op_t'(h.fk[2:0]) == MSC_FSEL ? rr_c : rr_b;
-`endif
+
   // EX: ppc_fpu_misc's join (cmp_cr), result and flags, from the registers
   logic [3:0]  ms_crc;
   logic [63:0] ms_res;
@@ -410,11 +412,11 @@ module cf_fpx
         ms_fl.fpcc_we = 1'b1; ms_fl.fprf = {1'b0, ms_crc}; ms_fl.exc.vxsnan = mt_q.a_snan | mt_q.b_snan;
         if (misc_op_t'(ex.fk[2:0]) == MSC_FCMPO) ms_fl.exc.vxvc = (mt_q.a_snan | mt_q.b_snan) ? ~fpscr_q[7] : (mt_q.a_nan | mt_q.b_nan);
       end
-      MSC_FSEL:  begin ms_fl.wr = 1'b1; ms_res = (!mt_q.a_nan && (mt_q.a_zero || !mt_q.a_s)) ? mv_q : fb_q; end
-      MSC_FMR:   begin ms_fl.wr = 1'b1; ms_res = mv_q; end
-      MSC_FNEG:  begin ms_fl.wr = 1'b1; ms_res = {~mv_q[63], mv_q[62:0]}; end
-      MSC_FABS:  begin ms_fl.wr = 1'b1; ms_res = {1'b0, mv_q[62:0]}; end
-      MSC_FNABS: begin ms_fl.wr = 1'b1; ms_res = {1'b1, mv_q[62:0]}; end
+      MSC_FSEL:  begin ms_fl.wr = 1'b1; ms_res = (!mt_q.a_nan && (mt_q.a_zero || !mt_q.a_s)) ? fa_q : fb_q; end
+      MSC_FMR:   begin ms_fl.wr = 1'b1; ms_res = fb_q; end
+      MSC_FNEG:  begin ms_fl.wr = 1'b1; ms_res = {~fb_q[63], fb_q[62:0]}; end
+      MSC_FABS:  begin ms_fl.wr = 1'b1; ms_res = {1'b0, fb_q[62:0]}; end
+      MSC_FNABS: begin ms_fl.wr = 1'b1; ms_res = {1'b1, fb_q[62:0]}; end
       MSC_MFFS:  begin ms_fl.wr = 1'b1; ms_res = {32'd0, fpscr_q}; end
       default: ;
     endcase
@@ -460,7 +462,7 @@ module cf_fpx
   logic [3:0]  fs_cr1_q, fs_crf_q;
   logic [31:0] fs_new_q;
   always_ff @(posedge clk) if (en_x) begin
-    mt_q <= mt_n; mv_q <= mv_n;
+    mt_q <= mt_n;
     fs_new_q <= fs_new; fs_cr1_q <= fs_cr1; fs_crf_q <= fs_crf;
   end
   wire         ms_sv = fpu_sgl_val(ms_res);      // (c4) for W's bit, made in EX before qm_c's write
@@ -878,7 +880,9 @@ module cf_fpx
                b_sc = b_fc ? o_sv : b_bc ? w_sv : !fm_c[hc_n][64];
   wire         b_pw = pend[hd_n] && !(o_wr && o_tag == hd_n) && !(w_v && w_wf && w_rd == hd_n);
   logic [63:0] c_ms_res; logic [3:0] c_ms_cr, c_ms_crc; fpu_flags_t c_ms_fl, c_ms_flc; logic [31:0] c_fs_new, c_stfs; logic [3:0] c_fs_cr1, c_fs_crf;
-  ppc_fpu_misc #(.PIPE(1'b0)) u_cmisc (.clk, .op(misc_op_t'(ex.fk[2:0])), .ctl(fpscr_q[7:0]), .a(fa_q), .b(fb_q), .c(fc_q), .fpscr(fpscr_q),
+  logic [63:0] fa_s;      // (c9) frA as it was (fa_q holds frC for fsel)
+  always_ff @(posedge clk) if (en_x) fa_s <= rr_a;
+  ppc_fpu_misc #(.PIPE(1'b0)) u_cmisc (.clk, .op(misc_op_t'(ex.fk[2:0])), .ctl(fpscr_q[7:0]), .a(fa_s), .b(fb_q), .c(fc_q), .fpscr(fpscr_q),
                                        .res(c_ms_res), .cr(c_ms_cr), .flags(c_ms_fl), .cr_c(c_ms_crc), .flags_c(c_ms_flc));
   ppc_fpu_fpscr u_cfs (.op(fs_op_t'(ex.fk[2:0])), .fpscr_in(fpscr_q), .flags('0), .fm({ex.bo[3:0], ex.bi[4:1]}), .frb_lo(fb_q[31:0]),
                        .fld(ex.fk[2:0] == 3'(FS_MCRFS) ? ex.bi[4:2] : ex.bo[4:2]), .imm(ex.imm[15:12]), .bitn(ex.rd), .fpscr_out(c_fs_new), .cr1(c_fs_cr1), .crf(c_fs_crf));
