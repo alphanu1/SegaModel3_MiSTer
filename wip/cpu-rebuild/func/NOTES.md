@@ -8,6 +8,25 @@ nothing committed.
 
 ## Handover (kept current)
 
+**2026-12-03, later (the TLBX work, section 11; read this first).** The data side's translation is being replaced:
+parameter TLBX on ipipe (1 with BUS; 0 = f20's form, frozen as rtl/frz/ipipe_f20.sv; f21 = f20 + profile counters).
+Built in rtl/ipipe.sv: exact carry-free micro-TLB and DBAT compares on the real EA in EX, real mode direct, the DTLB read
+with every lookup (x_* registers beside M2's), a micro-TLB miss answered in S_FIX (tx_f), faults through S_TC (tx_c),
+a replay with no page through S_TB (tb_f); S_TA and the walk's WAITs unused with TLBX. Also fixed on the way, both found
+by the new page-mapped mixes of the differential bench (gen.py mixes `tlb`, `tlbs`: data mapped by pages with DTLB
+handlers, eight pages over four entries): FP unavailable ahead of the data exceptions (m2_chk), and a stwcx. without the
+reservation translated as a store (m1_scd / m2_scd / wb_scd; 603e 4.5.3). State: latency loops (diff/ulat.sh tx) u8 29
+(today's 26, f20 101), g8 9, r8 9, DTLB round trip 40 (25; f20 44); differential bench all / int / fpchk / sys / pg 60 of
+60 each on the first TLBX build, tlb 2 of 2, tlbs 7 of 8 (seed 5 differs in memory: open). Not yet done: the tb75
+benches (tools/full.sh), planted faults (defines UHS_BREAK, BHS_BREAK, BPP_BREAK, C2_BREAK, BWK_BREAK, BPG_BREAK,
+XCV_BREAK, XCA_BREAK, XTB_BREAK, XHW_BREAK, TH4_BREAK, TCI_BREAK, TXS_BREAK, UXW_BREAK, SCD_BREAK, FPU_BREAK are in the
+RTL), `quartus_map --analyze_file`, the replay speed (also wanted: the new CPU at a 135 MHz bench clock against today's
+at 140: tools/rbuild.sh takes the clock), tools/acct.py, the island fit at 135 (cpu-rebuild's tools/prbm.sh, tree
+wt/pZ89c), then every other slower bucket of the accounting, largest first, each at zero cycles against today's (the
+author's widened scope: wrong way's replay, store log, singles, stale lookup, snoop, load-use, the hazard register's
+lag after a fix, the FP units' latencies, the FP store's frS, write-validate, RPX, the FP store slot). Stop and report
+only for an added cycle, a bad timing cost, or the context's end.
+
 **2026-12-03, handover.** Function proven on the replay: both CPUs at 200 MHz give identical Real3D hashes on Daytona 2
 frames 1-4 and Sega Rally 2 frames 1-6. Groups D and F are in, the misaligned split included (section 8); the FP issue
 with the double unit at today's 12 cycles from EX (sections 4, 5). Differential bench: every batch SAME (mixes all, int,
@@ -378,3 +397,97 @@ bucket, and all of it on Sega Rally 2.
 - The micro-TLB holds page translations only (BAT blocks and real mode never enter it), as today's.
 - The 603e's behaviour is unchanged: the same DTLB, BATs, segment registers, protection, C, the three miss
   exceptions and their registers; the micro-TLB stays a subset of the DTLB (D-88).
+
+## 12. TLBX built and proved; UDM and MFA (2026-12-03)
+
+**What is in the RTL** (rtl/ipipe.sv; frozen copies: f21 = f20 + profile counters, f22 the first TLBX build, **f23 TLBX as
+proved**, f24 = f23 + UDM + MFA):
+- TLBX as section 11 (d). The lookup's registers: lk_real / lk_bat / lk_bn / lk_bm / lk_c2 beside lk_ue / lk_any; the
+  page and the attributes in M1 by the kind (lk_pau, lk_wok, lk_wi, lk_wg, lk_pi, lk_pwt). The DTLB's M10Ks are read with
+  ram_en at dta (EA[15-19] of the lookup). x_c0 / x_c1 (each entry's V and VSID in two halves and EA[4-14]), x_d0 / x_d1,
+  x_sr, x_bh, x_t0a / x_t0b / x_t1a / x_t1b (each entry's RPN against the four tags, halves) load as M1 leaves or in
+  S_RDB; x_m2 says they are M2's uop's. The outcome (t_fault_c, t_cause, t_pa, t_wok, t_at, t_iw, t_hit4) is
+  combinational from them in M2's cycle (S_RUN) or in S_TB. tx_f: S_RUN -> S_FIX with wb_hit <= t_hit4 and the entry
+  written; tx_c: S_RUN -> S_TC (the exception from S_FIX the cycle after; or the entry written and S_RDA); tb_f: the
+  same from S_TB after a replay that found no page (S_RDC -> S_TB; S_TA is unused). The micro-TLB holds pages only.
+- Found on the way and fixed, each by a bench that had not been pointed there before:
+  1. **A micro-TLB entry replaced under the uop in M1.** The fix path writes the victim entry as the hold falls; a uop in
+     M1 whose lookup named that entry would have compared its tags against the new page. The existing assertion ("the
+     entry chosen in M1 differs from the micro-TLB's") stopped Daytona 2's replay and the directed mix at once. Now the
+     cycle after such a write clears M1's lookup if it names the written entry (du_wq / du_wn); that uop then leaves M2
+     with no page and its own DTLB read answers it. Planted DWK: 13 of 16.
+  2. **FP unavailable ahead of the data exceptions** (603e table 4-3: priority 3; DSI 6-7, DTLB miss 8). An FP load or
+     store with MSR[FP] = 0 to a page with no translation took the DTLB miss in the rebuilt CPU (f20 too: its bench
+     never had FP off on page-mapped data); today's core takes 0x800. m2_chk now leaves such a uop's lookup alone.
+     Planted FPU: 13 of 16.
+  3. **stwcx. without the reservation is translated as a store.** 603e 4.5.3: "If an stwcx. instruction has an
+     effective address for which a normal store operation would cause a DSI exception, the MPC603e takes the DSI
+     exception without checking for the reservation." Today's core does; the rebuilt CPU (since v50) made no lookup
+     for it. Now m1_scd / m2_scd / wb_scd: the lookup is made, only the page is looked at, nothing is filled or
+     written; with no page the walk runs as for a store (DSI, or the store miss for C = 0). tb75's model had v50's
+     rule; it follows the manual in TBBUS builds now. Planted SCD: 16 of 16.
+- The differential bench's new mixes (gen.py): `tlb` (pg's programs) and `tlbs` (sys's) with the data mapped by pages
+  and DTLB handlers at 0x1100 / 0x1200 (the RPA from DMISS: I and W by address, C preset on odd pages only, a
+  read-only page), a DSI handler; from seed 4000 a read-only and a no-access DBAT; from 5000 directed blocks (four
+  loads from four other pages, then a store and a load of one word; a store to a write-through word whose line is in
+  the cache; pages 0x440 / 0x441, whose numbers differ from 0x40 / 0x41 in the upper ten bits only); from 7000 a lone
+  stwcx. to protected pages and tlbie. Wrong turns in the generator, each of which looked like a core's bug for a
+  while: a random mtsr with T = 1 makes every access a DSI, the end's write-back included, so memory at the end is
+  whatever each cache had cast out (T is kept 0 now); the longer programs ran into pg's absolute-address data at
+  0x7000 and stored into their own last instructions (bounded now); my stub overran the DSI vector.
+- **UDM** (f24): the uop issued in the cycle the hold falls is taken back only if it reads a GPR that M2's uop writes
+  (h.da | h.db | h.ds against s_m2). Any other stays in EX through the hold, as one issued beside an eviction always
+  has. v89c took every one back, which cost the issue and a cycle for the head's selects.
+- **MFA** (f24): a miss found in M2 (page valid, no way, lookup not stale) goes to S_RDC with M2's compares in the
+  replay's registers; the victim's tag, the page and the page's W | I, W | I | G are kept from M1 (42 registers).
+  v89c replayed first (S_WAIT, S_RDA, S_RDB).
+
+**Latency loops** (diff/ulat.sh; cycles a loop of eight; today's, f20, f23, f24):
+
+| loop | today's | f20 | f23 (TLBX) | f24 (+ UDM, MFA) |
+|---|---:|---:|---:|---:|
+| u4 (hit) | 9 | 9 | 9 | 9 |
+| u8 (micro-TLB miss, DTLB hit) | 26 | 101 | 29 | **17** |
+| u8s (stores) | 26 | 101 | 29 | **17** |
+| u4a / u8a (the value used at once) | 25 / 49 | 33 / 121 | 33 / 57 | 33 / 57 |
+| g8 (page not the base register's) | 9 | 16 | 9 | 9 |
+| x4 (base in rB) | 9 | 9 | 9 | 9 |
+| r8 (real mode, eight pages) | 9 | 101 | 9 | 9 |
+| DTLB miss round trip (a new line each time) | 25 | 44 | 40 | 37 |
+
+A micro-TLB miss alone costs one cycle (today's two). With the value used by the next instruction it is three over
+the hit in both cores; the hit itself is a cycle longer here (load-use, section 10). The round trip's remaining 12 are
+not translation: the fill's path after a miss (S_RDC, S_FB, S_FS, the word, S_RN, S_FIX against today's early
+restart), the refetch through a longer pipeline at the exception and at rfi, and mfspr's two cycles into its reader.
+
+**Proof of f23** (TLBX alone):
+- Differential bench against today's core (diff/big.sh, logs/big_ty.txt), seeds 6001 on: all 200 of 200, int 200, fpchk
+  200, pg 200, tlb 200; sys and tlbs: see the Handover (the first tlbs round had five programs that stored into their
+  own code, the generator's fault above). f22 on seeds 3001 on: all, int, fpchk, pg, tlb 200 each, tlbs 100 of 100.
+- Planted (logs/plant.txt, f23, 16 programs each): UHS 16, XCA 16, XTB 10, XHW 16, TH4 16, TCI 10, UXW 16, XCV 13,
+  DWK 13 (tlb); SCD 16, FPU 13, BWK 14, BPP 15 (tlbs); **TXS 7 of 16** (a load behind a store to its word answered from
+  the arrays: under 8, to be run again on more programs). C2_BREAK is not reachable: the carry of 2 needs a double
+  whose second word starts the next page, which takes the alignment exception with translation on, and in real mode
+  the page is the EA's own. The logic stays (it is exact by construction).
+- tb75's memory-port sets: see the Handover (first run 8 + 6 + 3 failures, all the model's old stwcx. rule).
+- Quartus 17 `quartus_map --analyze_file` of ipipe.sv: no errors (qa/an).
+
+**Speed, f23** (TLBX alone; runs/t23, runs/t23_135, today's runs/h_rr200 and runs/rr140; logs/acct_t23_*.txt):
+
+| | Daytona 2, frames 1-4 | Sega Rally 2, frames 1-6 |
+|---|---:|---:|
+| busy at a 200 MHz bench clock, today's | 0.685 | 0.504 |
+| f20 | 0.859 (+25.5 %) | 0.615 (+21.9 %) |
+| f23 | **0.801 (+17.0 %)** | **0.576 (+14.1 %)** |
+| frame time as the board has it: today's at 140 MHz | 0.973 | 0.717 |
+| f23 at 135 MHz | 1.197 (+23 %; over the frame) | 0.849 (+18.5 %) |
+
+Real3D words: Daytona 2 identical to today's over the whole run; Sega Rally 2 frames 1-5 identical, frame 6 has 23
+words more than today's at the frame's edge (86,585 against 86,562), **and f20's run has the same 86,585**: it is not
+this change, and section 7's "frames 1-6" was true of the words' hash only up to frame 5. Not chased yet.
+
+What the accounting says after TLBX (cycles a frame, % of today's busy frame, Daytona 2 / Sega Rally 2): the page
+guess 0 / 0 (was 177 k / 92 k); "refill" 144 k / 0 (was 308 k / 139 k), and what is left under that name on Daytona 2
+is the D miss of an access whose page was also new: 22,600 micro-TLB misses a frame, 71 % answered in the fix cycle,
+12 % DTLB misses, the rest go on to a fill. D fills 14,000 / 7,600 a frame against today's 10,900 / 5,900: the
+difference is today's write-validate.

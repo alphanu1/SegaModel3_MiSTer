@@ -152,7 +152,14 @@ struct Iss {
         case 20:  if (ea & 3) { algn(w, ea); g_cov6[8]++; return -1; }                                                                                     // lwarx
                   ACC(ea, false); res = rd32(ix); wr = d; resv = true; rsv_ea = ea; g_cov6[4]++; clast = 1; break;
         case 150: if (ea & 3) { algn(w, ea); g_cov6[8]++; return -1; }                                                                                     // stwcx.
+#ifdef TBBUS
+                  // (cpu-func, TLBX) translated as a store whether or not the reservation is held: "the MPC603e takes the DSI
+                  // exception without checking for the reservation" (603e 4.5.3), and so the store miss, as today's core
+                  ACC(ea, true);
+                  if (resv) { for (int k = 0; k < 4; k++) mem[ix + k] = r[d] >> (24 - 8 * k); g_cov6[5]++; if (cl0 == 1) g_cov6[7]++; } else g_cov6[6]++;
+#else
                   if (resv) { ACC(ea, true); for (int k = 0; k < 4; k++) mem[ix + k] = r[d] >> (24 - 8 * k); g_cov6[5]++; if (cl0 == 1) g_cov6[7]++; } else g_cov6[6]++;
+#endif
                   setcr(0, (resv ? 2 : 0) | so); resv = false; clast = 2; break;
         case 278: case 246: {                                                                                                                               // dcbt, dcbtst: nothing, a fault included
           uint32_t pa; int c = mmu.xl(ea, false, &pa); if (c) g_cov6[12]++; else if (pa > 3 && mmu.dr && !(mmu.wimg & 0xD)) wild = true; g_cov6[11]++; break; }
