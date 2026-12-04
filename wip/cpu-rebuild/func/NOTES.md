@@ -19,12 +19,14 @@ nothing committed.
   chosen last), c8 (rdl and u_k / u_c without the send), **c9** (NOTES 14's BAT forms (a) and 2, lk_eap copy, x_c0 /
   x_c1 ANDed, mv_q folded into fa_q). Frozen: rtl/frz/ipipe_cN.sv, cf_fpx_cN.sv; units / fma c6 = rtl/frz/
   cf_fpu_units_c6.sv, cf_fpu_fma_c6.sv (= rtl/cf_fpu_units.sv, rtl/cf_fpu_fma.sv now). Working copies rtl/ipipe_c.sv,
-  rtl/cf_fpx_c.sv = c9.
+  rtl/cf_fpx_c.sv = c10.
 - **Three-seed worst (s100 / s-40):** c4 -4.101 / -4.258; c5 -3.765 / -3.733; c6 -3.366 / -3.848; c7 -3.244 / -3.171;
-  c8 -3.419 / -3.474 (no improvement: one); c9 fitting (rc9_s1..3). Chip ALM: c7 41,162-41,228, c8 41,147-41,236 (the
+  c8 -3.419 / -3.474 (no improvement: one); c9 -3.894 / -3.905 (two: form 2's lk_bpb / lk_bms, 28.11); **c10 -2.907 / -2.974**
+  (c9 without form 2, the BAT's OR and priority chosen last, SPRG0-3 in MLABs; 28.12). c10's chip 41,166-41,276: at the
+  cap, so an area pass is next (28.12's list). Chip ALM: c7 41,162-41,228, c8 41,147-41,236 (the
   cap is about 41,300; the line 40,710; 94-96 % = 39,395-40,234). CPU hold +0.09 or better throughout.
-- **Proofs:** c5, c6, c7 complete (logs/proof_cN.txt; every DIFFER today's assertion: tools/dchk.sh). c8 from 21001,
-  c9 from 22001 running at this writing. Plants all at 8 of 16 or more except as noted in 28.x (SWM, DAH observed in
+- **Proofs:** c5, c6, c7 complete (logs/proof_cN.txt; every DIFFER today's assertion: tools/dchk.sh). c8 complete (from 21001). c9 from
+  22001 and c10 from 23001 running at this writing. Plants all at 8 of 16 or more except as noted in 28.x (SWM, DAH observed in
   cycles; BPB re-run as "EA bits under BL not taken": logs/plant_c9c.out).
 - **Rules added:** at the ~41,300 cap, a zero-cycle area pass before more timing steps; if a second fit does not
   improve the three-seed worst, change method. Not yet done: NOTES 14 form 1 (the "page has an entry already" compare
@@ -1972,3 +1974,62 @@ at map, proved and fitted with the next timing step.
   registers). c9map 11,672 registers (c8 11,696).
 - c9 quick checks: 24 + 18 programs equal to c4 to the cycle, every check silent; c9 unplanted on 19001-19004 (all,
   with the remapped DBAT2) SAME. Fits rc9_s1..3 and the proof from 22001 launched together.
+
+### 28.11 c9 in the chip (rc9_s1..3, measured): form 2 was a mistake; c10
+
+| fit | chip ALM | CPU ALM | CPU setup s100 / s-40 / f100 / f-40 | failing s100 / s-40 | CPU hold, four corners |
+|---|---:|---:|---|---|---|
+| rc9_s1 | 41,164 | 13,110 | -3.894 / -3.905 / +1.176 / +2.266 | 4,031 / 3,345 | +0.348 / +0.220 / +0.174 / +0.130 |
+| rc9_s2 | 41,053 | 13,021 | -3.283 / -3.103 / +1.306 / +2.385 | 3,671 / 3,203 | +0.272 / +0.131 / +0.145 / +0.108 |
+| rc9_s3 | 41,148 | 13,093 | -3.527 / -3.855 / +1.498 / +2.421 | 3,473 / 2,900 | +0.241 / +0.157 / +0.131 / +0.085 |
+
+- **The second fit running without improvement** (worst -3.894 / -3.905; c8 -3.419 / -3.474). One form did it: lk_bpb /
+  lk_bms (section 14's form 2 as I built it, the BAT's page base chosen by the hit's priority as the lookup loads) lead
+  all three seeds (op_xc / op_yc / rp_on_q -> lk_bpb, -3.28 to -3.89). The compare's own form (a) works: op_xc ->
+  lk_bat is -3.12 on s1 and out of the first six on s2 / s3 (node by node, s1: the 15-bit add, then bhs four LUTs, the
+  replay's bh_n two, the OR two).
+- The chip went down 72-94 ALM against c8 (mv_q's 64 registers out). c9's proof from 22001: logs/proof_c9.txt.
+- **c10** (method change: the bad form out, then the union of families): lk_bpb / lk_bms removed (M1 keeps its own copy
+  of the lookup's page, lk_eap); lk_bat and lk_bn made on each compare set (bh0, bh1, bhr) with the replay and the carry
+  chosen last; SPRG0-3 in two MLABs (EX's and M1's read port), written as sprg_q was, with the registers kept for
+  simulation as the reference (check every cycle). c10map 11,518 registers (c9 11,672). Quick checks equal to c4 to
+  the cycle; plants BPB 16 (all 19001), SGW 16 (sys 17001: the index not turned). Fits rc10_s1..3 and the proof from
+  23001 launched together.
+- The union of families below -2.8 on rc9 once lk_bpb is set aside, for the next step: the issue -> p_set -> pend (fwo_a
+  / by_b, -2.96 to -3.20, 29 endpoints); qm_ne -> the next head's FPR MLAB read -> ob / os_b / pn_b (-2.84 to -3.16, 64);
+  fwo_b -> RR's choice -> the double unit's pre-count dr_kb (-3.13); the conversion port's Add4 -> out_flags.fprf (14
+  levels, -2.85); w_sv -> the route -> fz -> the issue -> h.crf (-2.81); msr_q -> flq (-2.73).
+- c9's proof (logs/proof_c9.txt, from 22001): all, int, fpchk, pg, tlb 200; tlbs 100; tlbx 87 (the thirteen today's
+  assertion, identical to its end); sys 99 of 100: **sys 22065 never halts on either core** (20,000,000 cycles each,
+  NO HALT), every list identical as far as the new core ran (its first difference is "new (end)" in all 34 lists). Not
+  a fault. But the new core ran 5,673,197 instructions in those cycles against today's 7,619,658, with 660,368 bus beats
+  against 359,380: a loop where the new core is about 26 % slower and moves 1.8 times the data. Not chased; it is the D
+  side's (fill length / write-validate are held decisions). Worth a look with the profile counters.
+
+### 28.12 c10 in the chip (rc10_s1..3, measured)
+
+| fit | chip ALM | gap to 40,710 | CPU ALM | CPU setup s100 / s-40 / f100 / f-40 | failing s100 / s-40 | CPU hold, four corners |
+|---|---:|---:|---:|---|---|---|
+| rc10_s1 | 41,276 | +566 | 13,165 | -2.907 / -2.974 / +1.382 / +2.397 | 3,330 / 2,841 | +0.263 / +0.088 / +0.149 / +0.106 |
+| rc10_s2 | 41,166 | +456 | 13,127 | -2.728 / -2.657 / +1.644 / +2.660 | 2,873 / 2,427 | +0.302 / +0.211 / +0.178 / +0.089 |
+| rc10_s3 | 41,237 | +527 | 13,155 | -2.814 / -2.828 / +1.447 / +2.458 | 2,976 / 2,534 | +0.193 / +0.154 / +0.139 / +0.092 |
+
+- **Three-seed worst -2.907 / -2.974, the best so far** (c7 -3.244 / -3.171, c9 -3.894 / -3.905): taking form 2 out and
+  choosing the BAT's OR and priority last moved every seed. The BAT lookup is out of the first eight on all three.
+- **The chip is at the cap** (41,166-41,276; seed 1 is 24 under 41,300). By the rule, an area pass comes before more
+  timing steps.
+- Proof so far (logs/proof_c10.txt, from 23001): all, int, fpchk, pg, tlb 200; tlbs 100; tlbx 94 (the six today's
+  assertion); sys 99 of 100: sys 23042 never halts on either core (NO HALT both, every list identical as far as the new
+  core ran; new 4,797,107 instructions against today's 6,723,579 in the same 20,000,000 cycles: the same slow loop as
+  22065); replays to the cycle c4's; Daytona 2 Real3D 4 of 4 and 3 of 3; loops as c4. tb75 was still running.
+- What leads now: the issue into the scoreboard and pend (a_p / ex.fp / m2_hwb / m2_wok -> fz / the issue -> s_l*,
+  pend: -2.58 to -2.91, 30-plus endpoints), the walk's PTE word into the prefill (wb_sd -> pf_pg / pf_pa / pf_at,
+  -2.69 to -2.81: section 14's form 1 neighbourhood), the slot's capture (out_res -> stfs -> wb_sd, -2.89, 9 levels), wb_ea
+  -> du_age (-2.55 to -2.66), qm_ne -> ob (-2.70), w_sv -> oa (-2.61).
+
+**Next, in order:** (1) the area pass at the cap: candidates measured at map, none built: fs_new_q's 40 registers by
+moving the FPSCR instruction's unit to EX (timing risk on qm_c's write), the store word's shift (about 100 LUTs in front
+of m1_sd: could share the slot's o_stfs), the decode bits' h-load muxes; (2) the issue into pend: the set joined at the
+register as c4 did for pn_* (pend <= pend_pre | (p_set ? onehot : 0) with the one-hot made from h.rd ahead); (3) the
+prefill from wb_sd (section 14 form 1's neighbourhood: the walk's fields a cycle ahead); (4) the slot's capture with
+stfs's case made from the units' next result where it is a register (the fast port's x_res).
