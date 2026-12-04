@@ -2602,3 +2602,40 @@ tiny frsp, and a rounding carry out of frsp's 24 kept bits, are rare in the mix;
   cap.
 - A stacked step that comes out flat is taken apart before more is added: c13 alone is fitted next (rc13_s1..3, 04:40) to tell
   which half moved seed 1.
+
+### 31.4 c13 alone in the chip (rc13_s1..3, measured)
+
+| fit | chip ALM | CPU ALM | CPU setup s100 / s-40 / f100 / f-40 | failing s100 / s-40 | under -2.0 | boundary in / out (s100) | CPU hold, four corners |
+|---|---:|---:|---|---|---:|---|---|
+| rc13_s1 | 41,235 | 13,195 | -2.911 / -3.095 / +1.799 / +2.642 | 3243 / 2754 | 100 | -1.476 / -2.276 | +0.376 / +0.213 / +0.179 / +0.124 |
+| rc13_s2 | 41,250 | 13,158 | -2.823 / -2.616 / +1.807 / +2.623 | 3279 / 2744 | 163 | -1.369 / -1.869 | +0.148 / +0.101 / +0.133 / +0.083 |
+| rc13_s3 | 41,217 | 13,167 | -2.924 / -3.161 / +1.537 / +2.579 | 3407 / 3020 | 196 | -2.003 / -1.727 | +0.277 / +0.206 / +0.151 / +0.107 |
+
+- **Three-seed worst -2.924 / -3.161** (c12 -2.994 / -2.788; c14 -3.304 / -3.228): 0.07 better at slow 100, 0.37 worse at
+  slow -40. Flat. c14's extra items are not what made rc14_s1 bad: every seed of c13 and c14 lies in the same 2.6-3.3 band,
+  each seed a new draw.
+- Leaders: s1 wb.ld -> fpw_q (-2.91, 11 levels), ex.bo -> crl_q (-2.88), out_flags_sv -> qm_nef / oa (-2.83 / -2.68);
+  s2 run_c -> oa / ob (-2.82, 64 endpoints each: the operand registers again, now through the issue's copies);
+  s3 wb_res -> w_val (lfs, -2.92), ex_v -> h.imm (-2.91, the head's load), wb.ld -> wb_res (-2.78).
+- c13's n_f split had collapsed (31.3), so in c13 and c14 n_f and p_rd still had one net each.
+
+### 31.5 c15: the copies made to hold, the head's load in eighths, WB's kinds as registers (built, proved; fits rc15_s1..3)
+c15 = c14 with:
+- **The originals kept as well as their copies**: p_rd and p_we (cf_fpx) and n_f (ipipe) get `keep`, so p_rdk / p_wek and
+  n_fm stay copies. Measured on the post-map netlist (cpu-ref/alone/c15map, quartus_map kept and tools/nfo_map.tcl, new:
+  nfo.tcl on `create_timing_netlist -post_map`): p_rd 236 loads over 5 cells and p_rdk 120 over 10 (12 a cell); p_we 196
+  and p_wek 48 over 2 (24); n_f 228 over 20 and n_fm the MLABs' address loads; tp / ld 24 cells; issue_fa / fb / fc 5-8.
+- **The head's coded load in eight copies** (ipipe hl0..hl7, each an eighth of the head; hl4 / hl5 on issue_ek beside hl0
+  / hl1, hl6 / hl7 on issue_d beside hl2 / hl3; rc14_s1: issue_ek -> hl0[1], 67 loads, one 2.99 ns hop, -3.28). Post-map:
+  27-36 loads a bit (c14 67-70). The check of the coded load against the priority it replaces holds every cycle.
+- **WB's uop's kinds as registers** (cf_fpx wk_u, wk_w, wk_cf, wk_wf, loaded with the uop's move into WB on m2_go, which
+  is the pipe's run_e and WB's own load; for rc13_s1 / rc14_s1 wb.ld / run_ef -> the retirement's decode -> cp_n -> ct_n
+  -> fpw_q, -2.91 / -3.30, and pend_c, W's load, cw_* / by_*). Check: equal to the decode of WB's uop every cycle with
+  WB valid. Plant WKQ: first planted as "lfd's first word counted as a unit retirement" (0 of 16: k_unit is 0 for every
+  load, so that plant changed nothing; a wrong plant, recorded), then as "a unit op's retirement also taken as the WB
+  side's write": 16 of 16 (fpchk).
+c15map: Quartus 17 accepts it, 11,542 registers (c12 11,519). Quick check 32 programs (25001-25004, eight mixes) SAME and
+equal to c12 to the cycle. Proof (logs/proof_c15.txt, from 29001, units c14's): differential every mix SAME but tlbx 88 of
+100, the twelve DIFFERs today's assertion and identical to its end; tb75 as c12 (_bus 51 of 52, the known set 2 seed 2);
+latency loops as c12; replays' busy cycles equal to c12's (2,693,676 / 1,938,186 a frame at 200), Real3D 4 of 4, 3 of 3,
+6 of 6, 6 of 7 as c12.
