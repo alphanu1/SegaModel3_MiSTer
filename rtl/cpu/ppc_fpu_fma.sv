@@ -1051,13 +1051,19 @@ module ppc_fpu_fma
   wire [7:0] sden4 = take_q[3] ? inj_sden : f4_sden;
   wire       cap4  = take_q[3] ? inj_cap  : f4_cap;
   wire       force4 = sd4.special | sd4.cvt;
-  logic [161:0] stop4;
-  always_comb
-    for (int i = 0; i < 162; i++)
-      stop4[i] = force4 ? (i == 161) : (cap4 && sden4 != 8'd255 && 8'(161 - i) == sden4);
+  // (stopk) the stopper kept as two one-hots, its place's sixteen (stg) and its place in the sixteen (sto): bit
+  // 161 - j is stg[j / 16] & sto[j % 16], the same bit as the 162-bit decode gave
+  logic [10:0] stg4;
+  logic [15:0] sto4;
+  always_comb begin
+    for (int k = 0; k < 11; k++) stg4[k] = force4 ? (k == 0) : (cap4 && sden4 != 8'd255 && sden4[7:4] == 4'(k));
+    for (int m = 0; m < 16; m++) sto4[m] = force4 ? (m == 0) : (sden4[3:0] == 4'(m));
+  end
 
   typedef struct packed {
-    logic [161:0] s, stop;
+    logic [161:0] s;
+    logic [10:0]  stg;
+    logic [15:0]  sto;
     exp_t         e0;
     logic [7:0]   sden;     // 255: no cap
     logic         cap;
@@ -1077,7 +1083,8 @@ module ppc_fpu_fma
     r4.e0     <= e04;
     r4.sden   <= sden4;
     r4.cap    <= cap4;
-    r4.stop   <= stop4;
+    r4.stg    <= stg4;
+    r4.sto    <= sto4;
     r4.sign   <= take_inj ? inj_sign : f4_sign;
     r4.effsub <= take_inj ? 1'b0 : f4_effsub;
     r4.sd     <= sd4;
@@ -1088,7 +1095,9 @@ module ppc_fpu_fma
   // the rest of S5 is formed in S5a and registered beside them.
   wire force5 = r4.sd.special | r4.sd.cvt;
   logic [7:0] lz;
-  ppc_fpu_lzc #(.W(162), .REG(P5A), .CUT(4)) u_lz (.clk (clk), .x(r4.s | r4.stop), .n(lz));
+  logic [161:0] r4_stop;
+  always_comb for (int i = 0; i < 162; i++) r4_stop[i] = r4.stg[(161 - i) >> 4] & r4.sto[(161 - i) & 15];
+  ppc_fpu_lzc #(.W(162), .REG(P5A), .CUT(4)) u_lz (.clk (clk), .x(r4.s | r4_stop), .n(lz));
   wire zero5 = (r4.s == 162'd0);
   // trailing zeros, for the sticky: S6 sets it when the lowest one lands
   // below the kept 56 bits (tz + s < 106); gathering the dropped bits through
@@ -1097,7 +1106,7 @@ module ppc_fpu_fma
   always_comb for (int i = 0; i < 162; i++) s_rev[i] = r4.s[161 - i];
   logic [7:0] tz;
   ppc_fpu_lzc #(.W(162), .REG(P5A), .CUT(4)) u_tz (.clk (clk), .x(s_rev), .n(tz));
-  wire sbit5 = |(r4.s & r4.stop);   // S's own bit where the stopper went
+  wire sbit5 = |(r4.s & r4_stop);   // S's own bit where the stopper went
 
   // S6 compares the shift against these instead of forming E = E0 + 160 - s
   // and then comparing E: E < -126 is s > E0 + 286 (and E < -151 is
@@ -1617,7 +1626,8 @@ module ppc_fpu_fma
         if (r4_v) begin
           n_r4 <= n_r4 + 1;
           if (u_ref.r4.s != r4.s) $fatal(1, "dfront miter: R4 s %041X against %041X", r4.s, u_ref.r4.s);
-          if (u_ref.r4.stop != r4.stop || u_ref.r4.e0 != r4.e0 || u_ref.r4.sden != r4.sden || u_ref.r4.cap != r4.cap ||
+          if (u_ref.r4.stop != r4_stop ||   // (stopk) k1t's unit keeps the 162-bit stopper: compared with the two one-hots' decode
+              u_ref.r4.e0 != r4.e0 || u_ref.r4.sden != r4.sden || u_ref.r4.cap != r4.cap ||
               u_ref.r4.sign != r4.sign || u_ref.r4.effsub != r4.effsub || u_ref.r4.sd != r4.sd)
             $fatal(1, "dfront miter: R4 fields: e0 %0d / %0d sden %0d / %0d cap %0d / %0d sign %0d / %0d effsub %0d / %0d sd %0h / %0h",
                    r4.e0, u_ref.r4.e0, r4.sden, u_ref.r4.sden, r4.cap, u_ref.r4.cap, r4.sign, u_ref.r4.sign,
