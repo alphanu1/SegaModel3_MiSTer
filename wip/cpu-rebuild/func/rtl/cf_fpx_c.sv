@@ -234,13 +234,15 @@ module cf_fpx
   wire               p_w = w_v;
 `endif
   wire  [63:0]       p_val = p_w ? w_val : e_ne ? eh[63:0]  : o_res;
-  wire  [4:0]        p_rd  = p_w ? w_rd  : e_ne ? eh[68:64] : o_tag;
+  // (c15) p_rd and p_we kept as well as their copies p_rdk / p_wek: with only the copy kept, Quartus moved the original's
+  // loads onto it (rc14_s1: p_rdk 247 loads, p_wek 219)
+  (* keep = 1 *) wire  [4:0]        p_rd  = p_w ? w_rd  : e_ne ? eh[68:64] : o_tag;
   fpu_flags_t        p_fl;
   assign p_fl = p_w ? w_fl : e_ne ? eh_fl : o_fl;
   logic              o_sv;                                                          // (c1) the units' result's single bit, a register of theirs
   wire               p_sv  = p_w ? w_sv : e_ne ? eh[FLW+69] : o_sv;
   wire               w_we  = w_v && w_wf && (w_fs ? w_fl.wr : 1'b1);
-  wire               p_we  = p_w ? w_we : (p_unit && p_fl.wr);
+  (* keep = 1 *) wire               p_we  = p_w ? w_we : (p_unit && p_fl.wr);
   wire               p_clr = p_w ? w_wf : p_unit;                                   // the FPR's write is no longer outstanding
   // the FPR file (c1): today's ppc_fpregfile's three MLABs, read at the next head's numbers (no keep LUT: the address is
   // already a LUT of its own), each word with its "not a single" bit
@@ -561,9 +563,28 @@ module cf_fpx
   end
 `endif
   // ------------------------------------------------------------ the state
+  // (c15) WB's uop's kinds as registers, loaded as the uop moves into WB (m2_go is the pipe's run_e, WB's load), so the
+  // retirement terms are one AND from registers (rc12: wb.st -> the kind's decode -> wb_cu -> cp_n -> ct_n -> fpw_q, 11
+  // levels, -2.27 / -2.30; the same decode feeds pend_c, W's load and the pending selects' cw_* / by_*)
+  logic        wk_u, wk_w, wk_cf, wk_wf;
+  always_ff @(posedge clk) if (m2_go) begin
+    wk_u <= k_wbc(m2) && k_unit(m2);
+`ifdef WKQ_BREAK
+    wk_w <= k_wbc(m2);      // (planted: a unit op's retirement taken as the WB side's write too)
+`else
+    wk_w <= k_wbc(m2) && !k_unit(m2);
+`endif
+    wk_cf <= k_wbc(m2) && k_fpr(m2); wk_wf <= k_wbc(m2) && !k_unit(m2) && k_fpr(m2);
+  end
   wire         wb_c  = wb_go && k_wbc(wb);                 // an FP writer retires
-  wire         wb_cu = wb_c && k_unit(wb);                 // ... a unit op
-  wire         wb_cw = wb_c && !k_unit(wb);                // ... the WB side's: into W
+  wire         wb_cu = wb_go && wk_u;                      // ... a unit op
+  wire         wb_cw = wb_go && wk_w;                      // ... the WB side's: into W
+`ifdef VERILATOR
+`ifndef WKQ_BREAK
+  always_ff @(posedge clk) if (!rst && wb_v && {wk_u, wk_w, wk_cf, wk_wf} != {k_wbc(wb) && k_unit(wb), k_wbc(wb) && !k_unit(wb), k_wbc(wb) && k_fpr(wb), k_wbc(wb) && !k_unit(wb) && k_fpr(wb)})
+    $fatal(1, "cf_fpx c15: WB's registered kinds differ from its uop's");
+`endif
+`endif
   wire         l_h1  = wb_go && wb.fp && !wb.st && wb.ld && wb.fdw && !wb.p4;      // lfd's first step
   wire [63:0]  w_in  = wb.ld ? (wb.fsg ? lfs_d : {lh_q, wb_w}) : cr_w[63:0];
   wire         ex_kw = kill_ex && ex_v && ex.fp && !ex.st && !ex.cont;            // a redirect drops EX's FP writer
@@ -630,7 +651,7 @@ module cf_fpx
     else begin
       pc = pend_c;
       if (p_clr) pc[p_rd] = 1'b0;
-      if (wb_c && k_fpr(wb)) pc[wb.rd] = 1'b1;
+      if (wb_go && wk_cf) pc[wb.rd] = 1'b1;
       pend_c <= pc;
     end
   end
@@ -641,7 +662,7 @@ module cf_fpx
   wire [QB-1:0]  o_n  = o_v ? o_p + 1'b1 : o_p;                // the number of the result on the port next cycle
   wire           nx_l = o_due1 && !u_k[o_n];                   // ... there is one and it is live (a kill now empties the queue)
   wire [4:0]     nx_r = rdl[o_n];
-  wire           wn_v = wb_cw && k_fpr(wb);                    // W next cycle: clears its FPR's bit
+  wire           wn_v = wb_go && wk_wf;                        // W next cycle: clears its FPR's bit (c15: registered kind)
   fpu_flags_t    cr_fl;
   assign cr_fl = fpu_flags_t'(cr_w[FLW+63:64]);
   wire           wn_w = wn_v && (wb.ld || cr_fl.wr);      // ... and writes it

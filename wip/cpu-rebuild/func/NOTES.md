@@ -2488,3 +2488,117 @@ register sits beside the FP issue's loads.
   CPU goes out (30.1), and the fitter's own choice (the double unit outside) is the cheaper one.
 - That closes the placement study (30.3-30.5): the fitter's options, a skeleton from a good fit and the one hard-block move
   that 29.9 left open all leave the front where it is or make it worse. The method now is section 31's.
+
+## 31. Fan-out cut at the source in RTL, zero cycles: c13 and c14 (2026-12-04, night)
+Method (30.2's reading): the front is drivers of 17 or more loads whose hops cost 1.0-1.25 ns however short they are, so
+each one is cut where it is made, in the RTL, into terms that reach 8-17 loads each, or taken off the path. Every form is
+the old function term by term (a simulation check against the old expression every cycle) and adds no cycle. Kept LUT
+copies are `(* keep = 1 *)` wires; register copies are `dont_merge` and written at every site the original is. rc12_s1's
+kept database shows keep copies do survive synthesis (hl0 / hl1, both HLE, are two cells each; wt_eau is its own 32
+cells), so keep is used as the copy tool for combinational terms.
+
+**ALM budget.** The chip is at 41,187-41,282 against the cap of about 41,300. Each step is to stay under about 100 ALM and
+the ledger is kept per version below; the copies are small (24 + 15 + 3 + 5 LUTs in c13) and the stfs word replaces
+ppc_fpu_ldst's instance on o_res rather than adding to it.
+
+### 31.1 c13 (built, quick-checked, planted, proved; not fitted on its own: its forms are fitted inside c14)
+c13 = c12 with:
+- **OPR: the operand registers' load without n_f** (cf_fpx). c12 loaded oa / ob / oc and their single bits as
+  `h_ld ? (p_we && p_rd == n_f ? p_val : the file at n_f) : (p_we && p_rd == h_n ? p_val : keep)`; synthesis made one
+  "take the port" term (os_b~0, 66 loads) and one enable (ob[28]~0, 65 loads) an operand, both behind n_f's compare and
+  h_ld. Now:
+  - the port's hit is made for each of n_f's four candidates (EX's uop, F3's, the head's own, x1's; 5-bit compares of
+    registers against p_rd) and chosen by n_f's own selects (undo_q, h_v, h.more's copy, qm_ne's copy): the issue case
+    `undo_q ? EX : !h_v ? F3 : h.more ? head : qm_ne ? x1 : F3` and the no-issue case `undo_q ? EX : !h_v ? F3 : head`.
+    n_f no longer reaches the hit;
+  - the issue comes in last, on three kept copies of its own (issue_fa / fb / fc in ipipe, one an operand), and
+    h_ld = undo_q || !h_v || issue;
+  - "take the port" (tp) and "load" (ld) are kept copies a 16-bit bank (12 of each, 16-17 loads each); the bank's
+    registers load on ld with tp ? the port : the file.
+  Checks every cycle: h_ld against its parts, the three issue copies equal, the chosen hit equal to p_rd == n_f*.
+  Plants: OPI (the issue's next head given the staying head's hit), OPX (x1's candidate taken as F3's).
+- **n_f's selects on copies**: h.more's dont_merge copy h_mf (loaded from the head's coded load, hn_w's step bit) for n_f
+  alone; the FPR file's three read addresses on a kept copy of n_f of their own (n_fm), so the MLABs' 40-odd address loads
+  and the compares no longer share one net (rc12_s1: n_f[13]~19, 71 loads). Check: h_mf = h.more, n_fm = n_f. Plant HMF
+  (the copy not loaded on a step).
+- **SLW: the slot's stfs word in fewer levels** (cf_fpx), for out_res -> wb_sd (rc12_s2 -2.97, 9 levels): the word made in
+  cf_fpx by a function of its own instead of ppc_fpu_ldst's instance on o_res. The case test drops the 63-bit zero test (a
+  zero has exponent 0, and the "below 874" case's word for it is {sign, 31 zeros}, as case 0's is), and the denormal's
+  shift is read straight off the exponent's low five bits (874..895 are 864 + 10..31 and 896 is 896 + 0, so the shift
+  897 - e is 33 - e[4:0], or 1 for 0): no subtraction before the shifter. wb_sd's next value is `stfs's case ? the word :
+  the rest` with the rest a kept LUT (wb_sdy), so o_res's conversion is one LUT from wb_sd. Equal to ppc_fpu_ldst's stfs
+  for all 4,102,144 inputs of tools/stfs_eq (every exponent, 2,003 fractions each, both signs at random); the planted
+  SLW (the denormal's shift one short) differs on 44,066 of them. A check in the bench compares the word with
+  ppc_fpu_ldst's every cycle.
+c13 quick check: 32 programs (fpchk, all, sys, int, tlbs, tlbx, tlb, pg 25001-25004) SAME and equal to c12 to the cycle,
+every check silent.
+
+### 31.2 c14 (built, quick-checked, planted, in proof; fits rc14_s1..3)
+c14 = c13 with:
+- **The conversion port's exponent a stage early** (cf_fpu_units' cf_fpu_cvt, for rc12_s1's Add4 -> out_flags.fprf,
+  -2.60, 14 levels): S3 registers the rounded exponent (e and e + 1 side by side, the add's carry choosing last), its
+  overflow test and "still denormal in single"; S4 reads them. frsp's FPRF is made from the result's case (NaN; frB's
+  infinity or zero; overflow: infinity or a normal; tiny with nothing kept: 2^-149 or zero; tiny, NI and still
+  denormal: zero; tiny: a denormal below 897, else normal; else normal) instead of fprf_of on the chosen result, which
+  read the result's exponent and its 52-bit zero test after the choice. tools/cvt_eq: c14's cf_fpu_cvt against c6's,
+  4,000,006 random ops (frsp / fctiw / fctiwz, every FPSCR control, exponents uniform, a quarter of them 860-1159,
+  fractions with their ends), result, flags and single bit identical every cycle; the planted CFP (NI's flush not looked
+  at in FPRF) differs on 73,822. A check compares FPRF and S3's exponent with the old form every cycle.
+- **The slot's FPR and kind follow the head while the slot is empty** (cf_fpx; rc12_s1: h.db -> h_dm2 -> the issue's slot
+  term, 41 loads, -> sl_r / sl_s / sl_d, -2.11): they are read only while sl_k is set, and no store is slotted while it
+  is (a new check), so they hold the slotted store's values from its issue on as before, without the issue in their
+  enable. Plant SLE (they keep loading while the slot waits).
+- **EX's frD on a copy of its own for the FPSCR instruction** (ipipe ex_rdf, dont_merge, loaded with ex; rc12: ex.rd, 62
+  loads, -> mtfsb's bit -> CR1 -> crl_q, -2.12 / -2.34 / -2.23 on the three seeds). Check: equal to ex.rd while EX holds a
+  uop. Plant EBN (the copy from rA).
+- **"E holds a result" as a register** (cf_fpx e_neq, from e_in and o_n, the pointers' next values; rc12_s3: e_p ->
+  e_ne -> the port's choice -> the clear's decode -> pend / pend_c, -2.20 / -2.14). e_ne is the first level of every port
+  signal (p_val, p_rd, p_we, p_clr, p_sv, p_fl). Check against the pointers every cycle. Plant ENQ (the result coming out
+  not counted).
+- **The port's FPR and write enable on kept copies for OPR's twelve compares and 24 terms** (p_rdk, p_wek): c13's twelve
+  candidate compares would otherwise add to p_rd's own fan-out (the pending bits' and pend_c's 64 decodes, the pending
+  selects' and forwards' compares, the file's write address).
+c14 quick check: 24 programs (fpchk, all, sys, int, tlbs, tlbx, tlb, pg 25001-25003) SAME and equal to c12 to the cycle.
+c13's proof (logs/proof_c13.txt, from 27001): differential 1,300 programs, every mix SAME but tlbx 90 of 100, the ten
+DIFFERs each today's assertion and identical to its end (tools/dchk.sh); tb75 every BUS = 0 set PASS at v89c's cycles,
+_bus 51 of 52 (set 2 seed 2, the known one, as c12), _busl / _busev 16 of 16; latency loops as c12; replays' busy cycles
+equal to c12's to the cycle (Daytona 2 2,693,676 a frame at 200, Sega Rally 2 1,938,186), Real3D identical (Daytona 2 4 of
+4 and 3 of 3; Sega Rally 2 6 of 6 at 200, 6 of 7 at 135 as c12, 17's speed effect). Plants (logs/plant.txt): OPI, OPX 16
+of 16 on fpchk and on all; HMF 16 of 16 (fpchk); SLW 16 of 16 (all).
+c14's proof (logs/proof_c14.txt, from 28001, units rtl/frz/cf_fpu_units_c14.sv through diff/build.sh's new UN): the same
+results (tlbx 89 of 100, the eleven DIFFERs today's assertion), busy cycles equal to c12's. Plants: SLE 16 of 16 (fpchk,
+sys); EBN 16 of 16 (fpchk); ENQ 16 of 16 (fpchk); CFN 12 of 16 (fpchk); CFP 0 of 16 and CEX 0 of 16 (fpchk: NI with a
+tiny frsp, and a rounding carry out of frsp's 24 kept bits, are rare in the mix; tools/cvt_eq catches them on 73,822 and
+20,716 of 4,000,006 ops).
+
+### 31.3 c14 in the chip (rc14_s1..3, measured)
+
+| fit | chip ALM | CPU ALM | CPU setup s100 / s-40 / f100 / f-40 | failing s100 / s-40 | under -2.0 | boundary in / out (s100) | CPU hold, four corners |
+|---|---:|---:|---|---|---:|---|---|
+| rc14_s1 | 41,146 | 13,105 | -3.304 / -3.228 / +1.294 / +2.263 | 3796 / 3231 | 229 | -1.944 / -2.023 | +0.169 / +0.127 / +0.161 / +0.092 |
+| rc14_s2 | 41,263 | 13,211 | -2.808 / -2.734 / +1.812 / +2.682 | 2795 / 2433 | 98 | -2.211 / -1.734 | +0.258 / +0.171 / +0.148 / +0.120 |
+| rc14_s3 | 41,266 | 13,237 | -2.630 / -2.536 / +1.733 / +2.682 | 3400 / 3007 | 227 | -1.843 / -1.636 | +0.227 / +0.158 / +0.141 / +0.118 |
+
+- **Three-seed worst -3.304 / -3.228 against c12's -2.994 / -2.788: worse, 0.31 / 0.44 ns.** Seeds 2 and 3 alone are as good
+  as or better than any c12 seed (s2 -2.808 against rc12_s2's -2.973); seed 1 is the worst CPU number since c11. The body
+  is not better either: failing endpoints 2,795-3,796 (c12 3,034-3,073), paths under -2 ns 98-229 (c12 43-138). The first
+  flat fit of section 31's method. rc14_s3's chip worst (-4.93) is the tile generator's fetch (nram's write enable ->
+  p_req), outside the CPU.
+- **What the method did** (rc14_s1's kept database, tools/hops.tcl 300 -1.8, tools/fodrv.py): the FP operand family is gone
+  from the front on every seed (no oa / ob / oc endpoint under -2.6), and hops from drivers of 17 or more loads now carry
+  357 of 1,869 ns of route on the paths under -1.8 ns (19 %; rc12_s1 52 %). But 300 paths are under -1.8 now against 197.
+  The front is the issue into the head's own load (sw_a -> fz -> issue_ek -> hl0[1], 67 loads, one hop of 2.99 ns ->
+  h.lrc / h.fzd, -3.28; the same into qm_nef, h.dm, h_mf, hr_a), and run_ef -> fpw_q (-3.30: run_ef at X51 Y14 to a LUT of
+  the retirement's decode placed at X34 Y12, 1.78 ns, and back to X57 Y22, 2.35 ns: distance, not fan-out). Then
+  uc_k -> wb_res (-2.74, the WB load's alignment placed in the strip at X28-39), m2_hwb -> ft_q (-2.69, through m2_bl, 26
+  loads, at X31-40), wb_res -> w_val (lfs, -2.65).
+- **Which copies survived** (tools/nfo.tcl, new: every node of a name with its fan-out in a kept fit). The tp / ld copies
+  are 24 cells of 16-17 loads, issue_fa / fb / fc 8 loads each, h_mf 14, o_stfs and wb_sdy their own cells. But **a keep
+  copy of a net that is not kept itself takes the original's loads**: p_rdk 247 loads (p_rd gone), p_wek 219, n_fm 2,312
+  over 30 cells against n_f's 87 over 7. hl0 / hl1 and the tp / ld copies survive because every copy is kept. So c14's
+  p_rd / p_we copies made p_rd's net larger, not smaller, and c13's n_f split did not happen. A copy holds only if the
+  original is kept too.
+- The ledger: CPU 13,105-13,237 ALM (c12 13,089-13,117: +16 to +120), chip 41,146-41,266 (c12 41,187-41,282): inside the
+  cap.
+- A stacked step that comes out flat is taken apart before more is added: c13 alone is fitted next (rc13_s1..3, 04:40) to tell
+  which half moved seed 1.

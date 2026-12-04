@@ -1826,18 +1826,26 @@ module ipipe
 `define HLE (undo_q ? 3'd1 : (issue_ek && h.more) ? 3'd2 : (issue_ek && qm_ne) ? 3'd3 : (issue_ek || !h_v) ? 3'd4 : 3'd0)
   (* keep = 1 *) wire [2:0] hl0 = `HLE;
   (* keep = 1 *) wire [2:0] hl1 = `HLE;
+  // (c15) the code in eight copies, each loading an eighth of the head (rc14_s1: issue_ek -> hl0[1], 67 loads, a 2.99 ns
+  // hop -> h.lrc / h.fzd, -3.28): hl4 / hl5 beside hl0 / hl1, hl6 / hl7 beside hl2 / hl3
+  (* keep = 1 *) wire [2:0] hl4 = `HLE;
+  (* keep = 1 *) wire [2:0] hl5 = `HLE;
 `undef HLE
   (* keep = 1 *) wire [2:0] hl2 = `HLC;
   (* keep = 1 *) wire [2:0] hl3 = `HLC;
+  (* keep = 1 *) wire [2:0] hl6 = `HLC;
+  (* keep = 1 *) wire [2:0] hl7 = `HLC;
 `undef HLC
   function automatic logic [UW-1:0] hpick(input logic [2:0] c, input logic [UW-1:0] k, e, s, x, d);
     case (c) 3'd1: hpick = e; 3'd2: hpick = s; 3'd3: hpick = x; 3'd4: hpick = d; default: hpick = k; endcase
   endfunction
-  localparam int Q1 = UW / 4, Q2 = UW / 2, Q3 = (3 * UW) / 4;
+  localparam int E1 = UW / 8, Q1 = UW / 4, E3 = (3 * UW) / 8, Q2 = UW / 2, E5 = (5 * UW) / 8, Q3 = (3 * UW) / 4, E7 = (7 * UW) / 8;
   wire [UW-1:0] hk = h, he = ex, hsw = hs, hx = x1, hd = dq;
   wire [UW-1:0] hp0 = hpick(hl0, hk, he, hsw, hx, hd), hp1w = hpick(hl1, hk, he, hsw, hx, hd),
-                hp2 = hpick(hl2, hk, he, hsw, hx, hd), hp3 = hpick(hl3, hk, he, hsw, hx, hd);
-  wire [UW-1:0] hn_w = {hp3[UW-1:Q3], hp2[Q3-1:Q2], hp1w[Q2-1:Q1], hp0[Q1-1:0]};
+                hp2 = hpick(hl2, hk, he, hsw, hx, hd), hp3 = hpick(hl3, hk, he, hsw, hx, hd),
+                hp4 = hpick(hl4, hk, he, hsw, hx, hd), hp5 = hpick(hl5, hk, he, hsw, hx, hd),
+                hp6 = hpick(hl6, hk, he, hsw, hx, hd), hp7 = hpick(hl7, hk, he, hsw, hx, hd);
+  wire [UW-1:0] hn_w = {hp7[UW-1:E7], hp3[E7-1:Q3], hp6[Q3-1:E5], hp2[E5-1:Q2], hp5[Q2-1:E3], hp1w[E3-1:Q1], hp4[Q1-1:E1], hp0[E1-1:0]};
   uop_t hn_u;
   assign hn_u = uop_t'(hn_w);
   wire        hn_mo = hn_u.more;      // (c13) the next head's step bit, for h_mf
@@ -5615,7 +5623,9 @@ module ipipe
     // (c11) qm_ne chosen last (rc10: qm_ne -> n_f, two LUTs, -> the FPR file's MLAB read -> ob, -2.70)
     wire [19:0] n_f0 = undo_q ? fnum(ex) : !h_v ? fnum(d) : h_mf ? fnum(h) : fnum(d);
     wire [19:0] n_f1 = undo_q ? fnum(ex) : !h_v ? fnum(d) : h_mf ? fnum(h) : xf;
-    wire [19:0] n_f = qm_nef ? n_f1 : n_f0;
+    // (c15) n_f kept as well: with only its copy kept, Quartus moved n_f's loads onto the copy (rc14_s1: n_fm 2,312 loads
+    // over 30 cells, n_f 87 over 7)
+    (* keep = 1 *) wire [19:0] n_f = qm_nef ? n_f1 : n_f0;
     // (c13) the FPR file's read numbers on their own copy (rc12_s1: n_f[13]~19, 71 loads: the MLABs and the compares)
     (* keep = 1 *) wire [14:0] n_fm = qm_nef ? n_f1[19:5] : n_f0[19:5];
     wire [19:0] fn_ex = fnum(ex), fn_d = fnum(d);
