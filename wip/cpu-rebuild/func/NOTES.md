@@ -8,6 +8,43 @@ nothing committed.
 
 ## Handover (kept current)
 
+**2026-12-04, night handover (section 29; read this first).**
+- **Stopped on the rule "two fits without improvement after a change of method".** Three-seed worst (slow 100 / slow -40):
+  c10 -2.907 / -2.974; c11 -2.872 / -2.974 (flat); c12 -2.994 / -2.788 (flat: worse at 100, better at -40; but failing CPU
+  endpoints 3,034-3,073 against c11's 3,495-3,741 and paths under -2 ns 43-138 against 134-218). rc12a (c12 + the FP DSPs
+  anchored at X 54) did not place: an anchor on one atom of a chained DSP is refused (29.10). CPU hold +0.086 or better on
+  every fit.
+- **What is left is distance, not depth** (29.5, 29.9): paths under -2 ns are 5-8 levels with 65-70 % routing, 0.9 ns a
+  level; the long hops are LAB to LAB from drivers of fan-out 17-64 over 6-15 LABs. The CPU (both today's and mine)
+  overflows the X 50-89 / Y 0-29 pocket beside the HPS by 30 %; mine puts its FP units outside (the double unit, divider,
+  and the single unit or the conversion port by seed) and the fitter must keep the units' output register with the
+  double unit (its last stage uses 19.8 of 22.2 ns), so every single-cycle edge from out_res into the pocket is long.
+  LogicLock is refused by the Lite licence; per-node anchors are the only placement tool.
+- **Open for the author's choice of the next method:** (1) shrink the CPU by about 1,000 ALM so all but the double unit
+  and the divider fit the pocket (the held decisions: the double unit's adders shared, the timing copies); (2) move the
+  units' crossing edges onto registers at the cost of a cycle on FP results (not taken: a cycle beyond the decided ones);
+  (3) a hand floorplan by anchors (DSP chains as whole macros, the FPR MLABs, the D side's M10Ks), redone per netlist.
+- **Versions** (all zero cycles; replays to the cycle c4's): c11 = c10 + the FPSCR instruction in EX (area), slots by the
+  issue last, pend's set last, the prefill from wb_y, n_f by qm_ne last, ma_ea + 4 a register, STM (the slot's stfs case in
+  the units: +120 ALM, taken out in c12); c12 = c11 - STM + dont_merge copies of run_e / ex_v / exc_q / wb_exc / qm_ne for
+  cf_fpx, kept copies of wt_ea, u_full / u_none / n_p == r_p as registers, fpw_q without EX's terms. Frozen:
+  rtl/frz/ipipe_c11.sv, cf_fpx_c11.sv, cf_fpu_units_c11.sv, cf_fpu_fma_c11.sv; ipipe_c12.sv, cf_fpx_c12.sv (units / fma c6);
+  plants in *_c11p.sv, *_c12p.sv. **rtl/ipipe.sv and rtl/cf_fpx.sv are c12** (promoted after its proof; c10 was promoted
+  first); rtl/cf_fpu_units.sv and cf_fpu_fma.sv are c6's. Fit sources cpu-ref/src/c11, c12.
+- **Proofs:** c10, c11, c12 complete (logs/proof_cN.txt): every DIFFER is tlbx's today's assertion (tools/dchk.sh), sys 100 of
+  100 on c11 and c12, tb75 as c9 (_bus set 2 seed 2 the known one), loops as c4, Real3D identical. Plants: 29.3, 29.7
+  (UFR, WTE and PFY are not observable in results by the mixes; PFY shows in cycles; their checks hold every cycle).
+- **28.9 answered** (29.1, 29.2): sys 22065 / 23042 are the generator's (lwarx / stwcx. with rD = rB -> a DSI into the
+  reset stub; fixed from seed 25000). The new core's extra bus traffic on the replays is store-miss fills (today's
+  write-validate, held): beats +7.0 % (Daytona 2) / +14.0 % (Sega Rally 2), worth at most 3.2 % / 5.1 % of today's busy
+  frame.
+- **Area:** chip 41,144-41,245 (c11), 41,187-41,282 (c12); CPU 13,089-13,117 (c12). Not under 41,100: the FPSCR item gave
+  about -40 registers; the other zero-cycle candidates of 28.12 are timing copies or held decisions.
+- New tools: tools/uni.py (union of families over fits), tools/paths2.tcl, tools/shape.py, tools/hops.tcl (hops of a kept
+  fit with fan-out and sites), cpu-ref/tools/reffit2.sh (XQSF), rep/tb_cpurep.cpp --buslog (rep/pub_bl.vlt,
+  -DBUSLOG_NEW; obj/rep_c10bl, obj/rep_refbl), diff/dtb.cpp env BUSLOG. gen.py blocks from 25000 (mtf_blk, stm_blk, the
+  lwarx index) and 26000 (ufl_blk). Kept databases: rc10_s1, rc12_s1, refT_s1 (with allcells.txt: every cell's site).
+
 **2026-12-03/04, late-night handover (section 28; read this first).**
 - **Goal unchanged: timing closure** of the complete CPU in the full chip at 135 MHz (setup >= 0 at both slow corners,
   hold >= +0.05, one of seeds 1-3), loop by loop, zero cycles against c4 except decided items. Fit flow: cpu-ref/tools/
@@ -2264,9 +2301,56 @@ database for tools/hops.tcl) and the proof from 25001 launched together.
   page against wt_ea's) holds it.
 
 ### 29.8 Third method: distance, by anchoring the CPU's far hard blocks (rc12a, launched)
-The rule after two flat fits is a change of method. Depth forms and fan-out copies both leave the front
+My rule after two flat fits is a change of method. Depth forms and fan-out copies both leave the front
 where it is; 29.5 says the rest is distance, and the CPU's far hard blocks are its FP units' DSPs: rc12_s1 has the double
 unit's four at X 32 (Y 2-8) and the single unit's at X 86, the other CPU DSPs at X 54 (Y 4-18). rc12a = c12's RTL with
 the five FP DSPs anchored in the X 54 column (DSP_X54_Y2 ... Y12, free in rc12_s1; cpu-ref/src/c12/anchors_dsp.qsf through
 cpu-ref/tools/reffit2.sh, env XQSF, which appends a file to the fit's qsf). A placement assignment, not a relaxation; the
 anchors hold only for this netlist's DSP names.
+
+### 29.9 Where each CPU's blocks sit against the pocket (kept databases of refT_s1, rc10_s1, rc12_s1)
+The pocket is X 50-89, Y 0-29 (the HPS above it). Cells of every kind, from each fit's site list:
+
+| fit | CPU cells | in the pocket | X 10 / 50 / 90 % | DSP in pocket | M10K in pocket | outside the pocket, by block (LAB / MLAB / FF cells) |
+|---|---:|---:|---|---|---|---|
+| refT_s1 (today's) | 34,355 | 24,208 (70 %) | 35 / 65 / 84 | 9 of 9 (X 54, X 86) | 32 of 64 (also X 38, 41, 49) | the D-cache 2,777 of 2,819; ppc_core's own 3,950; the FPU 984 of 11,510; the I-cache 900 of 1,635; the multiply 767 of 788 |
+| rc10_s1 (c10) | 32,828 | 23,049 (70 %) | 24 / 61 / 82 | 4 of 9 | 66 of 75 | the double unit 5,013 of 5,352; the single unit 2,106 of 2,958; the divider 875 of 892; the estimate 384 of 603; cf_fpx's own 300 of 3,433; ipipe's own 890 of 17,975 |
+| rc12_s1 (c12) | 32,905 | 24,078 (73 %) | 28 / 63 / 82 | 5 of 9 | 63 of 75 | the double unit 5,197 of 5,403; the conversion port 1,083 of 1,177; the divider 845 of 886; the estimate 403 of 596; the single unit 126 of 2,936; cf_fpx's own 56 of 3,441; ipipe's own 1,030 of 17,998 |
+
+- Both CPUs overflow the pocket by the same 30 %; today's is bigger and spreads its D-cache, multiply and part of its core
+  out, mine spreads its FP units out. The fitter already makes the floorplan one would draw: ipipe, cf_fpx's own logic and
+  the FPR file's and queues' MLABs (fm_a / fm_b / fm_c, qm_c, qm_x: every one of their 360 MLAB cells) in the pocket; the
+  double unit and the divider (multi-clock or iterative, whose paths have room) outside, at X 20-32 with their DSPs.
+- What it cannot do is keep the units' **single-cycle** edges short: the units' output register (out_res and its flags,
+  inside cf_fpu_fma, so placed with the double unit outside) feeds the slot's word (out_res -> wb_sd, -2.97 on rc12_s2),
+  RR's forward (fwo / by -> rr_* -> mt_q, dr_kb) and E; and whichever of the single unit or the conversion port lands
+  outside on a seed brings its edges with it (rc10: the single unit; rc12: the conversion port, Add4 -> out_flags.fprf).
+- **What a floorplan by node anchors would take:** everything but the double unit and the divider in the pocket is about
+  32,900 - 5,400 - 890 = 26,600 cells against the pocket's 24,000-24,200 that the CPU gets today, so the pocket cannot
+  hold the rest whole either: about 2,500 cells (some 1,000 ALM) still have to go out. The candidates that cost least are
+  the estimate pipe (600 cells, its own registered ends) and the conversion port (1,200 cells, registered at both ends with
+  C1). Anchors would be: the five FP DSPs left at X 20 / X 32 (the double unit's four, the single unit's one), the FPR
+  file's and queues' MLAB LABs and the D side's M10K columns fixed where they are, and a register group at the pocket's
+  left edge for every single-cycle edge that crosses (the units' output register first). With per-node anchors only, and
+  anchors valid only for the netlist they come from, that is a hand floorplan to redo on every RTL change: the zero-cycle
+  form of it is to make every crossing edge start and end at a register on the pocket's side (a copy of the units'
+  output register in cf_fpx, for instance), and let the fitter place the rest.
+- rc12a anchors the FP DSPs the other way (into X 54), which by this table pulls the double unit into the pocket and pushes
+  something else out; it was launched before this reading and is kept as the measurement of that direction.
+
+### 29.10 rc12a does not place; why that direction is wrong anyway; where it stops
+- **rc12a_s1 stopped in the fitter** (flow rc 3): "Error (16645): Location constraint on block ... u_fma|Mult2~8 conflicts
+  with the constraint on the macro to which it belongs", then "Can't fit design in device". Mult2~8 is one atom of a
+  chained DSP pair (the 53 x 53 product's cascade), and an anchor on one atom of a chain is refused. Seeds 2 and 3 carry
+  the same assignments and stop the same way. No timing reading.
+- By 29.9 the direction was wrong in any case: the fitter keeps the double unit outside the pocket on purpose. Its last
+  stage is a three-clock path from R6 (q6 / m6q / n2q / shl6) to the output register, 15 levels, and it uses nearly all of
+  it: rc12_s1 n2q[54] -> out_flags_sv slack +1.78 against 22.2 ns (rc12_s1's kept database). So the output register stays
+  by the double unit, and the units' single-cycle edges into the pocket (out_res -> the slot's word, RR's forward, E; the
+  conversion port's and the single unit's x_res -> out_res, -1.78 / -1.77 on rc12_s1) carry the distance. No register
+  can be put between R6 and out_res for nothing (two clocks are not enough for that stage), and a register on the pocket's
+  side after out_res is a cycle on every FP result.
+- **Stop.** Two fits running have not moved the three-seed worst (c11 -2.872 / -2.974, 0.035 ns; c12 -2.994 / -2.788, worse
+  at slow 100) after the change of method to fan-out copies, and the third method (anchors) cannot be applied to the
+  DSPs that matter and points the wrong way. Per the stop rules I stop here and leave the choice of the next method to
+  the author (the Handover lists what is open).

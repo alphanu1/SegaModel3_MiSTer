@@ -192,8 +192,15 @@ module cf_fpx
   fpu_flags_t        eh_fl;
   assign eh_fl = fpu_flags_t'(eh[FLW+68:69]);
   wire               e_ne   = e_i != o_p;
-  wire               u_full = a_p[QB-1:0] == e_p[QB-1:0] && a_p[QB] != e_p[QB];
-  wire               u_none = a_p == e_p;
+  // (c12) "no number free" and "no unit op in flight" as registers: the next distance between a_p and e_p made for a send
+  // and for none, the send (RR's at the issue, or EX's conversion / divide) chosen last; the same for "the WB side's
+  // numbers all given back" (n_p == r_p). f_none is then one LUT from registers (rc11: a_p -> u_full / u_none -> f_none ->
+  // fz -> the issue)
+  logic              u_full, u_none, np_rq;
+`ifdef VERILATOR
+  always_ff @(posedge clk) if (!rst && (u_full != (a_p[QB-1:0] == e_p[QB-1:0] && a_p[QB] != e_p[QB]) || u_none != (a_p == e_p) || np_rq != (n_p == r_p)))
+    $fatal(1, "cf_fpx c12: the registered u_full / u_none / n_p == r_p differ from the pointers");
+`endif
   wire  [QB-1:0]     c_t    = (u_v[c_i] && u_k[c_i]) ? c_i + 1'b1 : c_i;      // the op the next retirement is for
 `ifdef BEO_BREAK
   wire               o_dir  = o_v && !e_ne && (u_k[o_p] || !w_v);                    // (planted: a result written before its op retires)
@@ -421,12 +428,20 @@ module cf_fpx
       default: ;
     endcase
   end
-  logic [31:0] fs_new;
-  logic [3:0]  fs_cr1, fs_crf;
   // the word's fields as the decode carries them: mtfsf's FM (bits 24:17) in bo[3:0] and bi[4:1]; mtfsfi's crfD and mcrfs's
   // in crf (bits 25:23), mcrfs's crfS in bi[4:2] (bits 20:18); mtfsfi's IMM in imm[15:12]; mtfsb0 / mtfsb1's crbD in rd
-  ppc_fpu_fpscr u_fs (.op(fs_op_t'(h.fk[2:0])), .fpscr_in(fpscr_q), .flags('0), .fm({h.bo[3:0], h.bi[4:1]}), .frb_lo(rr_b[31:0]),
-                      .fld(h.fk[2:0] == 3'(FS_MCRFS) ? h.bi[4:2] : h.bo[4:2]), .imm(h.imm[15:12]), .bitn(h.rd), .fpscr_out(fs_new), .cr1(fs_cr1), .crf(fs_crf));
+  // (c11, area) the FPSCR instruction made in EX from EX's uop, frB's register (fb_q) and the FPSCR, as the small unit beside
+  // it is: RR's copy and its 40 registers (fs_new_q, fs_cr1_q, fs_crf_q) go. RR's form stays in simulation for the check.
+  logic [31:0] fs_new_q;
+  logic [3:0]  fs_cr1_q, fs_crf_q;
+  ppc_fpu_fpscr u_fs (.op(fs_op_t'(ex.fk[2:0])), .fpscr_in(fpscr_q), .flags('0), .fm({ex.bo[3:0], ex.bi[4:1]}), .frb_lo(fb_q[31:0]),
+                      .fld(ex.fk[2:0] == 3'(FS_MCRFS) ? ex.bi[4:2] : ex.bo[4:2]), .imm(ex.imm[15:12]), .bitn(ex.rd), .fpscr_out(fs_new_q), .cr1(fs_cr1_q), .crf(fs_crf_q));
+`ifdef VERILATOR
+  logic [31:0] fs_new, r_fs_new;
+  logic [3:0]  fs_cr1, fs_crf, r_fs_cr1, r_fs_crf;
+  ppc_fpu_fpscr u_rfs (.op(fs_op_t'(h.fk[2:0])), .fpscr_in(fpscr_q), .flags('0), .fm({h.bo[3:0], h.bi[4:1]}), .frb_lo(rr_b[31:0]),
+                       .fld(h.fk[2:0] == 3'(FS_MCRFS) ? h.bi[4:2] : h.bo[4:2]), .imm(h.imm[15:12]), .bitn(h.rd), .fpscr_out(fs_new), .cr1(fs_cr1), .crf(fs_crf));
+`endif
   // stores: frS's word for this step (stfd: the high word, then the low; stfs: converted; stfiwx: the low word). (c5)
   // stfs's conversion split where ppc_fpu_ldst's PIPE splits it: its case, shift and frS (= fa_q: Quartus merges the two)
   // into registers as the uop issues, the shift and the word's choice in EX from them (rc4: fw_a -> RR's choice -> the
@@ -459,11 +474,11 @@ module cf_fpx
   wire [31:0] sd_x = ex.fsg ? stfs_w : (ex.fdw && !ex.p4) ? fa_q[63:32] : fa_q[31:0];
 `endif
   // their registers: EX's view of them
-  logic [3:0]  fs_cr1_q, fs_crf_q;
-  logic [31:0] fs_new_q;
   always_ff @(posedge clk) if (en_x) begin
     mt_q <= mt_n;
-    fs_new_q <= fs_new; fs_cr1_q <= fs_cr1; fs_crf_q <= fs_crf;
+`ifdef VERILATOR
+    r_fs_new <= fs_new; r_fs_cr1 <= fs_cr1; r_fs_crf <= fs_crf;
+`endif
   end
   wire         ms_sv = fpu_sgl_val(ms_res);      // (c4) for W's bit, made in EX before qm_c's write
   // what EX's uop writes into the CR field it names: a compare's LT GT EQ UN; mcrfs's field; an Rc = 1 move's or FPSCR
@@ -570,6 +585,14 @@ module cf_fpx
 `else
   assign p_set = iss && h_wr && h.fzd[6];      // (c9) the decode's bit (k_fpr of the head)
 `endif
+`ifdef FPD_BREAK
+  wire [31:0] p_oh = (h_wr && k_fpr(h) && !h.ld) ? 32'd1 << h.rd : 32'd0;
+`else
+  (* keep = 1 *) wire [31:0] p_oh = (h_wr && h.fzd[6]) ? 32'd1 << h.rd : 32'd0;
+`endif
+`ifdef VERILATOR
+  always_ff @(posedge clk) if (!rst && ((iss ? p_oh : 32'd0) != (p_set ? 32'd1 << h.rd : 32'd0))) $fatal(1, "cf_fpx c11: the issue's one-hot set differs from p_set's");
+`endif
   // (c4) pend_pre: the next value but the issue's set (no issue happens in a flush's cycle, so the set comes last)
   always_comb begin
     pend_pre = pend;
@@ -580,8 +603,9 @@ module cf_fpx
       if (p_clr) pend_pre[p_rd] = 1'b0;
 `endif
     end else if (ex_kw && k_fpr(ex)) pend_pre[ex.rd] = 1'b0;
-    pend_nx = pend_pre;
-    if (p_set) pend_nx[h.rd] = 1'b1;
+    // (c11) the issue's set joined last: the FPR's one-hot made from the head's registers beside the issue (rc10: m2_hwb
+    // -> m2_ud -> p_set -> the decode of h.rd -> pend_nx, the decode's 1.9 ns route behind the issue, -2.87)
+    pend_nx = pend_pre | ({32{iss}} & p_oh);
   end
   // pend_c: pend for the writers that have retired (b1's). Taking the flushed writers' numbers from the stages instead
   // does not work here: a stage's valid falls before the flush (fpchk 16001: M2's writer of f18 with m2_v already 0 in
@@ -742,6 +766,8 @@ module cf_fpx
   assign       fps_slot = h.fp && h.st && pd_a && (h.cont ? sl_own : sl_ok1);
 `endif
   wire         cap  = sl_k && o_v && !u_k[o_p] && o_tag == sl_r;      // frS's result is on o_res
+  // (c12) c11's registered case (out_stm, made in the units) taken out: it cost the double unit about 120 ALM for 0.13 ns
+  // (NOTES 29.4); stfs's word of o_res is made here as in c10
   logic [31:0] o_stfs;
   ppc_fpu_ldst #(.PIPE(1'b0)) u_ostfs (.clk, .lfs_word(32'd0), .lfs_dbl(), .stfs_dbl(o_res), .stfs_en(1'b1), .stfs_word(o_stfs));
   wire [31:0]  cw0 = sl_s ? o_stfs : sl_d ? o_res[63:32] : o_res[31:0];
@@ -837,6 +863,23 @@ module cf_fpx
       pend <= pend_nx;
     end
   end
+  // (c12) the registers above, their next value for both cases of the late term
+  wire [QB:0]    pd_n  = a_p - e_p - {{QB{1'b0}}, o_dir || e_adv};      // a_p - e_p next cycle without a send
+  wire [QB:0]    pd_s  = pd_n + 1'b1;                                     // ... with one
+  wire           sendx = u_v_i || dv_go;
+  wire [2:0]     rnx   = r_p + {2'd0, wb_cw};
+  wire           np_dn = ex_kw && !ex_sent && !k_unit(ex);
+  wire [2:0]     npx   = kill_all ? rnx : np_dn ? n_p - 1'b1 : n_p;          // n_p next cycle without the issue's number
+  wire [2:0]     npi   = kill_all ? rnx : np_dn ? n_p - 1'b1 : n_p + 1'b1;   // ... with it
+  wire           np_inc = iss && h_wr && !h_unit;
+  always_ff @(posedge clk) begin
+    if (rst) begin u_full <= 1'b0; u_none <= 1'b1; np_rq <= 1'b1; end
+    else begin
+      u_full <= sendx ? pd_s == (QB+1)'(QN) : pd_n == (QB+1)'(QN);
+      u_none <= sendx ? pd_s == '0 : pd_n == '0;
+      np_rq  <= np_inc ? npi == rnx : npx == rnx;
+    end
+  end
   // synthesis translate_off
   // (simulation) the route from the bits against the operands themselves; the results in issue order; a conversion or
   // a divide taken as it leaves EX; one write a cycle
@@ -903,7 +946,7 @@ module cf_fpx
     if (ex_go && ex_v && ex.fp && !ex.ld && !ex.st && ex.fk[5]) begin
       if (!ex.fk[4] && {ms_res, ms_fl, ms_crc} != {c_ms_res, c_ms_fl, c_ms_crc})
         $fatal(1, "cf_fpx c1: the small unit's value made in RR differs from EX's");
-      if (ex.fk[4] && {fs_new_q, fs_cr1_q, fs_crf_q} != {c_fs_new, c_fs_cr1, c_fs_crf}) $fatal(1, "cf_fpx c1: an FPSCR instruction made in RR differs from EX's");
+      if (ex.fk[4] && {r_fs_new, r_fs_cr1, r_fs_crf} != {fs_new_q, fs_cr1_q, fs_crf_q}) $fatal(1, "cf_fpx c11: an FPSCR instruction made in RR (c10's form) differs from EX's");
     end
     if (ex_v && ex.fp && ex.st && !ex.frc && sd_x != c_sd) $fatal(1, "cf_fpx c5: the store word made in two parts differs from EX's in one");
     // (c7) the decode's hazard bits against cf_fpx's own functions of the uop
@@ -934,7 +977,9 @@ module cf_fpx
 `ifndef UKC_BREAK
     if (!u_full) uk_n[a_i] = 1'b0;
 `endif
-    if (cv_go || dv_go) uv_n[a_i] = 1'b1;
+    // (c12) EX's sends (cv_go, dv_go) and a redirect's kill of EX's sent op left out as well: fpw_rdy is read only with the
+    // Rc = 1 op in WB, and in the cycle before that EX holds no FP op (nothing issues behind the op, and it is itself in
+    // M2 or WB); the check is now made at the read (rc11_s1: ex_v -> ex_upend -> the send -> uv_n -> ct_n -> fpw_q, -2.86)
     if (a_p != c_p && u_k[c_i] && !wb_cu) cp_n = c_p + 1'b1;
     if (wb_cu) cp_n = c_p + (c_t == c_i ? 2'd1 : 2'd2);
     if (kill_all) begin
@@ -944,8 +989,6 @@ module cf_fpx
 `ifndef FKL_BREAK
       cp_n = a_p;
 `endif
-    end else if (ex_kw) begin
-      if (ex_sent) uk_n[a_i - 1'b1] = 1'b1;
     end
   end
   wire [QB-1:0]  cn_i = cp_n[QB-1:0];
@@ -962,9 +1005,10 @@ module cf_fpx
 `ifndef FPW_BREAK
   logic rca_d;
   always_ff @(posedge clk) rca_d <= rca_on;
-  always_ff @(posedge clk) if (!rst && rca_on && rca_d && fpw_q != (e_ne && e_i == c_t && !u_k[e_i] && !w_v))
+  always_ff @(posedge clk) if (!rst && rca_on && wb_v && k_rca(wb) && fpw_q != (e_ne && e_i == c_t && !u_k[e_i] && !w_v))
     $fatal(1, "cf_fpx c6: fpw_rdy made ahead differs (%b)", fpw_q);
 `endif
+  always_ff @(posedge clk) if (!rst && rca_on && m2_v && k_rca(m2) && ex_v && ex.fp) $fatal(1, "cf_fpx c12: an FP op in EX behind the Rc = 1 op in M2");
   // synthesis translate_on
   assign fpw_cr1 = fs_flg_cr1;
   assign fw_en = p_we; assign fw_idx = p_rd; assign fw_val = p_val; assign fpscr_o = fpscr_q;
