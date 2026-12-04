@@ -186,7 +186,8 @@ module cf_fpu_fma
   output logic [63:0]     out_res,
   output fpu_flags_t      out_flags,
   output logic            out_sv,     // (c1) out_res is a single value (fpu_sgl_val), a register beside out_res
-  output logic            out_wr_nx   // (c5) out_flags.wr's input: the write enable of the result on out_* next cycle
+  output logic            out_wr_nx,  // (c5) out_flags.wr's input: the write enable of the result on out_* next cycle
+  output logic [7:0]      out_stm     // (c11) stfs's case, shift and 873 bit for out_res (ppc_fpu_ldst's PIPE point), a register beside it
 );
   // (R140) the restructurings' own checks; R140_NOCHK turns them off for the planted-fault runs
 `ifdef R140_NOCHK
@@ -1723,6 +1724,16 @@ module cf_fpu_fma
 
   fpu_flags_t flags8;
   logic       out_flags_sv;
+  // (c11) stfs's split at ppc_fpu_ldst's PIPE point, for the store slot's capture of out_res: the case (0 normal, 1 a single
+  // denormal 874..896, 2 below), the shift 897 - e and the 873 bit, made from out_res's own input and named under out_flags
+  // so the SDC's multi-clock set for the output register takes it (rc10: out_res -> stfs's exponent tests -> the case ->
+  // the slot's word -> wb_sd, 9 levels, -2.89)
+  logic [7:0] out_flags_stm;
+  function automatic logic [7:0] stm_of(input logic [63:0] x);
+    logic [10:0] e;
+    e = x[62:52];
+    stm_of = {(e > 11'd896 || x[62:0] == 63'd0) ? 2'd0 : (e >= 11'd874) ? 2'd1 : 2'd2, 5'(11'd897 - e), e == 11'd873 && x[51:0] != 52'd0};
+  endfunction
   always_comb begin
     flags8.wr      = wr8;
     flags8.frfi_we = 1'b1;
@@ -1746,9 +1757,11 @@ module cf_fpu_fma
       // (c1) named under out_flags so the board SDC's multi-clock set for the output register takes it (its own result
       // has three clocks from R6; x_sv is a register of the other units' last stage)
       out_flags_sv <= x_valid ? x_sv : fpu_sgl_val(res8f);
+      out_flags_stm <= stm_of(x_valid ? x_res : res8f);
     end
   end
   assign out_sv = out_flags_sv;
+  assign out_stm = out_flags_stm;
   // (c5) the next result's write enable, from registers: the fast port's flags (its units' output registers) or the
   // double unit's side data (r6_q.sd, which stands for the op's three clocks to out_*)
   // (c6) without the conversion's invalid (cvt_inv: r7_q.cvt_big is the round's, three clocks deep): with the core's C1 the

@@ -87,8 +87,8 @@ nothing committed.
   -5.8 ns (a1 -8.5 to -9.6), CPU hold +0.12 or better; seed 3 fails hold on clk_hps (-0.234).** The lead path now
   starts at the head's register numbers (the forward's compare into RR's choice into the single unit's and the
   estimate pipe's first stage, 10-12 levels); next on paper: the forward selects a cycle ahead (section 22).
-- **Open: three plants not caught yet (FSW, BWP, FKL), so rtl/cf_fpx.sv is still a1.** The plant run may still be
-  going (logs/plant_b1.out). Not started: anything of section 22's lists.
+- **Open: two plants (FSW to run on `all`; FKL caught nowhere, section 22's last lines), so rtl/cf_fpx.sv is still a1.**
+  The plant run has ended; BWP is caught 16 of 16 on tlbx and all. Not started: anything of section 22's lists.
 - New tools: tools/grp.py (the worst CPU paths by source and destination register); cfit.sh keeps the database with
   KEEPDB=1 (cB1_s1 has it).
 
@@ -2033,3 +2033,122 @@ of m1_sd: could share the slot's o_stfs), the decode bits' h-load muxes; (2) the
 register as c4 did for pn_* (pend <= pend_pre | (p_set ? onehot : 0) with the one-hot made from h.rd ahead); (3) the
 prefill from wb_sd (section 14 form 1's neighbourhood: the walk's fields a cycle ahead); (4) the slot's capture with
 stfs's case made from the units' next result where it is a register (the fast port's x_res).
+
+**The plant run ended (2026-12-04; logs/plant_b1.out).** tlbx / all, of 16: BEO 16 / 16, BKP 16 / 16, FKA 16 / 12, BWW 16 /
+16, **BWP 16 / 16** (so it is caught where W and a unit result can meet), APD 16 / 16, **FKL 0 / 0** (and 0 on fpchk).
+- FKL (the retire point not moved to a_p in a flush) is caught nowhere. My reading, not established: in b1 the line
+  may be redundant, because the retire point passes a flushed op by itself, one a cycle, and a retirement skips one.
+  Either show that with a check (c_p reaches a_p before the next unit op retires, in every run) and take the line
+  out, or find the program that needs it. Until then it has no proof.
+- FSW on `all` is still not run.
+- **Open plants: FSW (to run on all) and FKL. rtl/cf_fpx.sv stays a1 until both are settled.**
+
+## 29. c10's proof closed; the bus traffic of 28.9 measured; c11: the area items and the union of families (2026-12-04, night)
+
+### 29.1 c10's proof, and the two programs that never halt
+- c10's round is complete (logs/proof_c10.txt): tb75 as c9 (the BUS = 0 sets at v89c's cycle counts; _bus 51 of 52, the one
+  being set 2 seed 2, identical in c9's run; _busl 16, _busev 16); tlbx's six all today's assertion and identical to its
+  end (tools/dchk.sh); loops as c4; replays to the cycle c4's. rtl/ipipe.sv and rtl/cf_fpx.sv are now c10 (the old plant
+  chain has ended; f27 / a1 stay as rtl/frz/ipipe_f27.sv, cf_fpx_a1.sv).
+- **sys 22065 and 23042 never halt on either core, and the cause is the generator, not a core.** Both have, in the k = 10
+  system block, `lwarx rD,r28,rB` then `stwcx. rD,r28,rB` with rD = rB (gr() drew the same register twice): the lwarx
+  overwrites the index, the stwcx. goes to r28 + the loaded word, outside every BAT, and takes a DSI. In the mixes
+  without page mapping there is no DSI handler: 0xFFF00300 is the middle of the reset stub (its lfd run), so the DSI
+  runs the stub's tail (FP unavailable first, then the lfds), rfi goes to 0x1000 and the program starts again, forever.
+  Read from the traces: 22065 at 0x2C88 (rD = rB = r5), 23042 at 0x29B0 (r23); every pass runs 3,137 instructions on
+  both cores, the same instructions in the same order; today's core makes 2,143 passes in the 20 M cycles, mine 1,529.
+  gen.py from seed 25000 on draws the index again when it equals rD (older seeds byte-identical: 23042 checked).
+- **Why mine is slower in that loop (28.9's question).** Measured with a bus log (diff/dtb.cpp, env BUSLOG: every port
+  transaction at its start) over the same 700,000 instructions of 23042: line fills in RAM 11,301 against today's 3,661,
+  cast-outs 7,919 against 5,132, single reads in cacheable RAM 3,124 + 2,230 (W region) against 0, single writes in RAM
+  1,784 against 0. The singles are the misaligned split of section 8 (section 8: "today's core does them inside its
+  cache; mine is slower per access"): each split throws the line out and reads or writes the words alone, and the line
+  is filled again on the next access. The sys mix puts a misaligned integer access in one block in five of its system
+  blocks (COVMA 44,360 in 4.8 M instructions, 29 a pass); the pass costs 13,080 cycles against 9,333, about 130 cycles
+  a split more than today's. It is the decided simplicity of the split, not a fault, and it matters only where misaligned
+  accesses are common.
+
+### 29.2 Bus traffic on the replays (28.9, measured)
+Bus log in the replay bench (rep/tb_cpurep.cpp `--buslog FILE`; with -DBUSLOG_NEW and rep/pub_bl.vlt the new core's
+transactions carry WB's store bit, the split bit and the D state). obj/rep_c10bl (c10 at 200), obj/rep_refbl (today's
+at 200), runs/bl/{d2,sr2}_{new,ref}.bus; a transaction a line: frame, cycle, kind (0 line read, 1 cast-out, 2 single
+read, 3 single write), address, side. Per frame (frames 1-4 / 1-6), a line = 8 beats:
+
+| | Daytona 2 today | Daytona 2 c10 | Sega Rally 2 today | Sega Rally 2 c10 |
+|---|---:|---:|---:|---:|
+| beats a frame | 178,864 | 191,418 (+7.0 %) | 113,387 | 129,230 (+14.0 %) |
+| D line fills | 10,283 | 12,750 | 5,846 | 7,547 |
+| ... started by a store miss in WB | 0 | 2,138 | 0 | 1,451 |
+| ... the rest | 10,283 | 10,612 (+3.2 %) | 5,846 | 6,096 (+4.3 %) |
+| cast-outs | 4,359 | 4,687 (+7.5 %) | 3,875 | 4,204 (+8.5 %) |
+| I line fills | 7,524 | 6,297 | 3,058 | 3,235 |
+| single accesses in RAM (the split) | 0 | 12 | 0 | 0 |
+| single accesses to I/O | 1,538 | 1,538 | 11,151 | 9,345 |
+
+- **The cause: store misses that fill.** 87 % (Daytona 2) and 85 % (Sega Rally 2) of the extra D fills start with a
+  store miss in WB. Today's core allocates such a line without reading it (write-validate); mine reads the line (the
+  posted store of section 17 no longer waits for its word, but the line still comes over the bus). That is 17,100 and
+  11,600 beats a frame. Write-validate is a held decision; this is its measured weight, not a new fault.
+- What is left: +330 fills and +330 cast-outs a frame on both games (+3-8 %), not split out further (the split is 12
+  singles a frame on Daytona 2 and none on Sega Rally 2, so it is not that). Sega Rally 2's fewer I/O singles are the
+  game's polling loop running fewer times on the slower core.
+- **Cycle cost** (c10's accounting against today's at 200, cycles a frame): Daytona 2 "line being filled" 48,423 (2.0 % of
+  today's busy frame; today's has no such wait) and the D miss path +28,520 (1.2 %); Sega Rally 2 the D miss path +71,984
+  (4.1 %) and "line being filled" 17,350 (1.0 %). Write-validate would take most of these: about 3.2 % on Daytona 2 and
+  5.1 % on Sega Rally 2 at most, as an upper bound (the remaining +330 fills sit in the same buckets).
+
+### 29.3 c11: the area items and the union of families below -2.5 on rc10 (built, quick-checked, fitted, in proof)
+The union over rc10_s1..3 of every CPU family worse than -2.5 (tools/uni.py, new: source -> destination register, the
+worst on each seed): fifteen families in seven groups. Node by node on rc10_s1 (tools/paths2.tcl, new: paths.tcl that
+reports a pair it cannot match instead of stopping; names are matched whole, brackets as they are).
+
+| family (rc10, worst of three) | path read node by node | form (c11), zero cycles | check / plant |
+|---|---|---|---|
+| a_p / ex.fp -> the issue -> s_l1 / s_l3 (-2.91, 9 levels) | a_p -> u_full -> fp_idle -> fz -> issue -> st (the issue's choice of state) -> s_l1 -> s_l3 three LUTs: **five LUTs behind the issue** | every slot register (s_st, s_cl, s_nr, s_l1-3, s_ex ... s_gn) from two next values made beside the issue (sb_i with it, sb_n without; the undo first in both), the issue choosing last | SBI (s_l3 with the issue ORed with the no-issue one) 16 of 16 |
+| m2_hwb / m2_wok / ex.fp -> pend (-2.87) | m2_hwb -> hn01 -> m2_bl -> m2_bad -> m2_ud -> p_set -> (1.93 ns) the decode of h.rd -> pend_nx | the FPR's one-hot from the head's registers (p_oh, kept), pend_nx = pend_pre or (iss and p_oh): iss one LUT from pend | check against p_set's form; FPD (a load's FPR not pending, now through p_oh) 16 of 16 |
+| wb_sd -> pf_pg / pf_pa / pf_at / pf_pr / pf_iw (-2.44 to -2.81) | wb_sd -> (2.55 ns) cw_y's mtsrin choice -> the page compare (4 LUTs) -> (1.96 ns) the prefill's enable | the compare and the page from wb_y (tlbld's rB): cw_y's other choice is mtsrin's, never a tlbld's | check cw_tld -> cw_y == wb_y every cycle; PFY below |
+| out_res -> stfs -> wb_sd (-2.89, 9 levels) | out_res -> stfs's exponent tests (3 LUTs) -> the case -> (1.64 ns) the slot's word -> wb_sd (2 LUTs) | stfs's case, shift and 873 bit for out_res made beside it in the units' output register (out_flags_stm, under the SDC's multi-clock set for out_flags*), so the slot's word is the shift and the choice only | check against ppc_fpu_ldst of o_res; STM below |
+| qm_ne -> ob (-2.70) | qm_ne -> n_f (2 LUTs) -> (2.97 ns) the FPR file MLAB's read address -> (1.96 ns) ob | n_f with qm_ne chosen last (n_f0 / n_f1) | NFQ (the next step's numbers not taken while x1 waits) 16 of 16 |
+| wb_ea -> du_age / du_pa / du_w* (-2.66) | wb_ea -> the add wb_ea + 4 (ma_ea, the split's phase 1; a 12-bit carry chain) -> uxw's page compare -> du_age's enable | the next word's address a register (ma4_q, loaded with wb_ea from m2_ea + 4): ma_ea a choice of two registers | check ma4_q = wb_ea + 4; MA4 (+4 only from an odd word) 16 of 16 |
+| w_sv -> the route -> the issue -> oa (-2.61, s3 only; s1 -0.62) | w_sv -> rr_sgl -> issue_dk -> h_ld -> oa's enable (1.28 ns) | not in c11 (placement: -0.62 on seed 1) | |
+
+Area item (28.12's list): **the FPSCR instruction made in EX** (ppc_fpu_fpscr from EX's uop, fb_q and the FPSCR, beside
+the small unit, which is already in EX): fs_new_q, fs_cr1_q, fs_crf_q's 40 registers go; RR's form stays in simulation
+for the check (equal on every FPSCR instruction since c1, and through c11's runs). FSX below.
+
+c11 = c10 + the above (rtl/frz/ipipe_c11.sv, cf_fpx_c11.sv, cf_fpu_units_c11.sv, cf_fpu_fma_c11.sv; units and fma gain
+the out_stm port, which c10's cf_fpx leaves open). Plants in rtl/frz/ipipe_c11p.sv / cf_fpx_c11p.sv (identical to c11
+without a plant's macro, checked on the preprocessed text). c11map (cpu-ref/tools/afit.sh): 11,520 registers (c10 11,518).
+Quick check: 18 programs (fpchk, all, sys, int, tlb, pg) and 8 (tlbs, tlbx) SAME and equal to c10 to the cycle, every
+check silent.
+- FSX (mtfsf's frB taken from the high word) 0 of 16 and STM (a value below the single range stored as a normal) 7 of 16
+  on the old mixes: no program did mtfsf from anything but a zero (the reset stub's), and few stored a product outside
+  the single range through the slot. gen.py from seed 25000 on (older seeds byte-identical: every mix, seeds 19001,
+  23042, 24001, 24999, against the same file with the new blocks gated off): mtf_blk (mtfsf from a random frB under a
+  random mask over fields 0-6, mffs, stfd, the fields cleared) and stm_blk (1.5 x 2^-600 or 1.5 x 2^-140 by a double or
+  single fmul, stfs at once, the word read back).
+- PFY: the first plant (the page's low bit not compared) is 0 of 16 and cannot be seen: every tlbld in the bench is the
+  handler's, for the page that missed. Planted again as "cw_y's mtsrin choice (wb_sd) taken", the fault c11 removes.
+
+### 29.4 c11 in the chip (rc11_s1..3, measured)
+
+| fit | chip ALM | gap to 40,710 | CPU ALM | CPU setup s100 / s-40 / f100 / f-40 | failing s100 / s-40 | CPU hold, four corners |
+|---|---:|---:|---:|---|---|---|
+| rc11_s1 | 41,238 | +528 | 13,188 | -2.860 / -2.922 / +1.747 / +2.677 | 3,495 / 2,875 | +0.364 / +0.150 / +0.178 / +0.088 |
+| rc11_s2 | 41,144 | +434 | 13,145 | -2.872 / -2.974 / +1.817 / +2.588 | 3,741 / 2,918 | +0.176 / +0.134 / +0.134 / +0.086 |
+| rc11_s3 | 41,245 | +535 | 13,181 | -2.872 / -2.877 / +1.671 / +2.590 | 3,580 / 3,111 | +0.265 / +0.111 / +0.149 / +0.129 |
+
+- **Three-seed worst -2.872 / -2.974** (c10 -2.907 / -2.974): a little better at slow 100, the same at -40. Every family
+  of 29.3 that c11 aimed at is gone from the list but one (the slot's word, now out_flags_stm -> wb_sd, -2.76 on s3): the
+  worst is now a broad front of new families at -2.5 to -2.87, not one path.
+- **Area ledger:** chip 41,144-41,245 (c10 41,166-41,276: -22 to -38); the CPU 13,145-13,188 (+18 to +23); cf_fpx's own
+  1,141-1,153 (c10 1,130 on s1); **the double unit's own (cf_fpu_fma) 2,480-2,494 against c10's 2,366: +114 to +128, on
+  every seed.** That is the slot's stfs case made in the units (out_flags_stm): stm_of is on the fast units' x_res, which
+  is not a register (rc11: the single unit's r6_q.z and the conversion port's Add4 -> out_flags_stm, 10-12 levels, -2.38
+  to -2.61), and Quartus rebuilt that logic to meet it. 0.13 ns on one family for about 120 ALM: a bad trade; c12 takes
+  it out. The FPSCR item and the rest of c11 come to about -140 ALM against that +120 (the chip moved -22 to -38).
+- The union below -2.5 on rc11 (tools/uni.py): an M10K's write-enable register -> vt_q (-2.87, 14 endpoints, s2 / s3);
+  d.ra -> oa (-2.87, 32, s3: the decode's register field -> n_f -> the FPR file's MLAB read); ex_v / u_k -> fpw_q (-2.86,
+  -2.69); out_res -> mt_q.a_nan / a_snan (-2.82); wb_res -> w_val (-2.79); out_flags_stm -> wb_sd (-2.76); w_val -> mt_q
+  (-2.68); by_b -> dr_kb (-2.63); sh_q -> du_pg (-2.62); h.more -> pn_b (-2.61); w_v -> ob (-2.55); undo_q / h.more -> oc
+  (-2.52); o_p -> fwo_a (-2.51); d.rd -> sw_a (-2.50).

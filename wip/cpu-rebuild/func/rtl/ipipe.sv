@@ -130,6 +130,13 @@ package ipk;
     logic        fp, fsg, fdw, p4, frc;
     logic [5:0]  fk;
     logic [6:0]  fac;
+    // (c6) the single unit's route as the decode knows it (fpu_fast_route's op part): [4] always (frsqrte), [3] the op may go
+    // when single, [2:0] the operands it tests (frA frB frC). RR's route is then these bits and the operands' single bits
+    logic [4:0]  frt;
+    // (c7) the FP issue's decode of the uop (cf_fpx's k_* of it), made here so the head's hazard reads registers: the
+    // FPRs it reads (A or S, B, C), writes an FPR, an FPSCR reader / writer that waits for an empty queue, a compare, a
+    // unit op, the divider's, fctiw / fctiwz, frsp
+    logic [9:0]  fzd;
   } uop_t;
   // (v50) group C in srn's four bits, which only mtsr uses (as its segment number): no field added to the uop. On a load or
   // a store: [0] byte-reversed, [1] lwarx / stwcx. (stwcx. is a store with cmp: CR0 is written as a compare's field),
@@ -391,7 +398,11 @@ module ipipe
   logic [19:0] il_pg;                      // the page being translated (EA[0-19])
   logic [31:0] msr_q, srr0_q, srr1_q;      // (v30) committed at WB; IR = MSR[5], DR = MSR[4]
   assign       vip = (BUS && msr_q[6]) ? 30'h3FFC_0000 : 30'd0;
-  logic [3:0][31:0] sprg_q;
+  logic [3:0][31:0] sprg_q;      // (c10: simulation's reference only; the reads come from the MLABs below)
+  // (c10) SPRG0-3 in two small MLABs (one a read port: EX's mfspr and M1's), written as sprg_q was: 128 registers and two
+  // 4:1 muxes of 32 bits out, two MLABs in
+  (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] sprg_e [0:3];
+  (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] sprg_m [0:3];
   wire         msr_dr = msr_q[4], msr_ir = msr_q[5];
   // (v56) MSR[PR] (bit 14) picks the segment's key: Kp in user state, Ks in supervisor (PEM 7.5.4, table 7-17: key = (Kp & MSR[PR])
   // | (Ks & !MSR[PR])), for fetches, loads, stores and the TLB misses' SRR1[KEY] (603e table 4-17), as today's core
@@ -934,6 +945,35 @@ module ipipe
   // bo / bi mtfsf's FM, mcrfs's crfS). A double's access is two word steps (fdw; the second at EA + 4, p4); an update form
   // a step more (crk 1: rA = EA). Compares, mcrfs and the Rc = 1 moves and FPSCR instructions write their CR field in EX as
   // a compare does (cmp; crf 1 for Rc); an arithmetic op with Rc = 1 has frc (CR1 as it retires, after its result).
+  // (c7) cf_fpx's k_rd, k_fpr, k_fsy, the compare, k_unit, the divider and k_cvt's two parts, for an FP uop
+  function automatic logic [9:0] fzd_of(input uop_t u);
+    logic [2:0] r; logic [3:0] o; logic un, fpr, fsy, cmp;
+    o = u.fk[3:0];
+    if (u.ld) r = 3'b000;
+    else if (u.st) r = 3'b100;
+    else case (u.fk[5:4])
+      2'd0: case (fma_op_t'(o))
+              FMA_ADD, FMA_SUB: r = 3'b110;
+              FMA_MUL:          r = 3'b101;
+              FMA_MADD, FMA_MSUB, FMA_NMADD, FMA_NMSUB: r = 3'b111;
+              default:          r = 3'b010;
+            endcase
+      2'd1: r = o[1:0] == 2'(DIV_DIV) ? 3'b110 : 3'b010;
+      2'd2: case (misc_op_t'(o[2:0]))
+              MSC_FCMPU, MSC_FCMPO: r = 3'b110;
+              MSC_FSEL:             r = 3'b111;
+              MSC_MFFS:             r = 3'b000;
+              default:              r = 3'b010;
+            endcase
+      default: r = fs_op_t'(o[2:0]) == FS_MTFSF ? 3'b010 : 3'b000;
+    endcase
+    cmp = !u.ld && !u.st && u.fk[5:4] == 2'd2 && (o[2:0] == 3'(MSC_FCMPU) || o[2:0] == 3'(MSC_FCMPO));
+    fpr = !u.st && (u.ld || u.fk[5:4] != 2'd3) && !cmp;
+    fsy = !u.ld && !u.st && (u.fk[5:4] == 2'd3 || (u.fk[5:4] == 2'd2 && (o[2:0] == 3'(MSC_MFFS) || u.frc)));
+    un  = !u.ld && !u.st && !u.fk[5];
+    fzd_of = {r, fpr, fsy, cmp, un, un && u.fk[4], un && !u.fk[4] && (fma_op_t'(o) == FMA_CTIW || fma_op_t'(o) == FMA_CTIWZ),
+              un && !u.fk[4] && fma_op_t'(o) == FMA_RSP};
+  endfunction
   function automatic uop_t fpdec(input logic [31:0] w, input uop_t u0);
     uop_t u; logic [5:0] op; logic [9:0] xo; logic [4:0] x5; logic ok;
     u = u0; op = w[31:26]; xo = w[10:1]; x5 = w[5:1]; ok = 1'b1;
@@ -975,6 +1015,16 @@ module ipipe
                  endcase
       endcase
     end
+    u.frt = 5'd0;
+    if (!u.ld && !u.st && u.fk[5:4] == 2'd0)
+      case (fma_op_t'(u.fk[3:0]))
+        FMA_RSQRTE:                               u.frt = 5'b10000;
+        FMA_ADD, FMA_SUB:                         u.frt = 5'b01110;
+        FMA_MUL:                                  u.frt = 5'b01101;
+        FMA_MADD, FMA_MSUB, FMA_NMADD, FMA_NMSUB: u.frt = 5'b01111;
+        default:                                  u.frt = 5'b00000;
+      endcase
+    u.fzd = fzd_of(u);
     if (!ok) begin u = u0; u.ill = 1'b1; end
     fpdec = u;
   endfunction
@@ -1031,10 +1081,22 @@ module ipipe
   wire  [29:0] rs_rd = (f3_v && d.lk) ? d.imm[31:2] : rs_mm;
 `endif
   // (v49) the classes of multiply (late, from M2) and divide (from WB)
+  // (c3) MC3: the multiply a cycle later (the decided cycle, cpu-rebuild PLAN 2026-12-01; v71m's form): EX loads each DSP
+  // block's own input registers, M1 is the multiply inside the blocks, M2 the sum and the word into WB's register; the
+  // class is 3 (from WB) and a record / OE form's CR0 and OV are made in WB, as a divide's
+`ifdef MC2
+  localparam bit MC3 = 1'b0;
+`else
+  localparam bit MC3 = BUS;
+`endif
 `ifdef MCL_BREAK
   localparam logic [1:0] MCLS = 2'd1;      // (planted: a multiply's product taken from M1)
 `else
-  localparam logic [1:0] MCLS = 2'd2;
+`ifdef MC3C_BREAK
+  localparam logic [1:0] MCLS = 2'd2;      // (planted: the multiply a cycle later in its blocks, its class left at M2's)
+`else
+  localparam logic [1:0] MCLS = MC3 ? 2'd3 : 2'd2;      // (c3, MC3) from WB
+`endif
 `endif
 `ifdef DCL_BREAK
   localparam logic [1:0] DCLS = 2'd2;      // (planted: a quotient taken from M2)
@@ -1703,6 +1765,10 @@ module ipipe
   (* ramstyle = "MLAB, no_rw_check" *) logic [UW-1:0] qm [0:7];
   logic [2:0] hp, wp;
   logic       h_v, qm_ne, undo_q;
+  // (cpu-func c1) a uop's FP numbers as cf_fpx reads them: frA or frS, frB, frC, frD
+  function automatic logic [19:0] fnum(input uop_t u); fnum = {u.st ? u.rd : u.ra, u.rb, u.imm[10:6], u.rd}; endfunction
+  (* ramstyle = "MLAB, no_rw_check" *) logic [19:0] qf [0:7];
+  logic [19:0] xf;
   uop_t       h, x1, ex;
   wire  [7:0] ex_fxm = fxm(ex);                 // (v45) mtcrf's mask in EX
   wire  [7:0] h_fxm = fxm(h);                   // (v89c) ... and in RR, for exm_q
@@ -1778,6 +1844,12 @@ module ipipe
 `endif
   always_ff @(posedge clk) begin
     if (push) qm[wp] <= dq;
+    // (cpu-func c1) the FP numbers of every entry again (qf), and x1's as a register (xf) for cf_fpx's read a cycle ahead
+    if (push) qf[wp] <= fnum(dq);
+    if (unpop) xf <= h_v ? fnum(h) : fnum(dq);                                   // the head taken back: the uop at the head is x1 again
+                                                                                 // (none there: the push this cycle is)
+    else if (pop) xf <= (push && wp == hp + 3'd2) ? fnum(dq) : qf[hp + 3'd2];     // x1 becomes the head: the entry after it
+    else if (push && wp == hp1) xf <= fnum(dq);                                  // the queue held the head alone
     if (rst || flush) begin qn <= '0; hp <= '0; wp <= '0; h_v <= 1'b0; qm_ne <= 1'b0; end
     else begin
       qn <= qn_d; h_v <= qn_d != 3'd0; qm_ne <= qn_d >= 3'd2;      // (v60)
@@ -2376,8 +2448,13 @@ module ipipe
   (* keep = 1 *) wire [17:0] k_xh = {sx_q, sx_q, op_xm[31:16]};
   (* keep = 1 *) wire [17:0] k_yh = {sy_q, sy_q, op_ym[31:16]};      // (v65: from the fourth group)
 `endif
-  wire signed [17:0] mk_a0 = {2'b00, k_xl}, mk_b0 = {2'b00, k_yl}, mk_a1 = k_xh, mk_b1 = {2'b00, k_yl},
-                     mk_a2 = {2'b00, k_xl}, mk_b2 = k_yh, mk_a3 = k_xh, mk_b3 = k_yh;
+  // (c3) MC3: each block's own input registers, loaded as the multiply leaves EX (no LUT between; they pack into the blocks)
+  (* dont_merge *) logic [15:0] mi_xl0, mi_yl0, mi_xl2, mi_yl1;
+  (* dont_merge *) logic [16:0] mi_xh1, mi_yh2, mi_xh3, mi_yh3;
+  wire signed [17:0] mk_a0 = MC3 ? {2'b00, mi_xl0} : {2'b00, k_xl}, mk_b0 = MC3 ? {2'b00, mi_yl0} : {2'b00, k_yl},
+                     mk_a1 = MC3 ? {mi_xh1[16], mi_xh1} : k_xh, mk_b1 = MC3 ? {2'b00, mi_yl1} : {2'b00, k_yl},
+                     mk_a2 = MC3 ? {2'b00, mi_xl2} : {2'b00, k_xl}, mk_b2 = MC3 ? {mi_yh2[16], mi_yh2} : k_yh,
+                     mk_a3 = MC3 ? {mi_xh3[16], mi_xh3} : k_xh, mk_b3 = MC3 ? {mi_yh3[16], mi_yh3} : k_yh;
 `ifdef VERILATOR
   // the whole 33 x 33 product against EX's operands of the cycle before, when the multiply is in M1
   logic [31:0] vm_x, vm_y; logic vm_s;
@@ -2462,6 +2539,8 @@ module ipipe
   wire        c_pl  = !ex.crl && !ex.mcf && !ex_sc;
 `endif
   (* keep = 1 *) wire [3:0] crv_o = ex.crl ? (ex.mcf ? fv_a : {4{crl_r}}) : ex.mcf ? {so_q, ov_q, ca_q, 1'b0} : {2'b00, ex_rsv, so_q};
+  logic        fps_slot;      // (c2) the store slot: the store issuing now goes slotted; M2's slotted store's word
+  logic [31:0] fps_wd;
   logic [3:0] fp_crv;      // (cpu-func) an FP compare's, mcrfs's, or an Rc = 1 move's / FPSCR instruction's field (cf_fpx)
   wire  [3:0] ex_crv = (FP && ex.fp) ? fp_crv : c_pl ? {c_lt, c_gt, c_eq, so_q} : crv_o;
   // (v61) crl_q written by an enable made from registers only (run_c, ex_v, flq, ex.cmp / ex.crl), so the field's last
@@ -2700,7 +2779,23 @@ module ipipe
     dbat_hit = valid && &ok;
   endfunction
   wire  [19:0] eah = op_xc[31:12] + op_yc[31:12] + {18'd0, ram_s[13:12]};      // EA[31:12] of a load or store
-  logic [3:0]  uhs, bhs, bhr;      // the entries / the DBATs that hold the real EA (EX); the DBATs for the replay's EA
+  // (c9) the DBATs' compare as two whole compares, chosen by the carry last (NOTES 14, form (a)): EA[31:17] made from EX's
+  // registers twice, x + y and x + y + 1 (one chain each, 15 bits; the + 1 by a 1 on both operands' ends), each compared
+  // under BL against every BEPI as bat_match does, and the carry into bit 17 (the low add's top bits through bits 12-16)
+  // choosing in the last LUT. A carry of 2 into bit 17 comes only with ram_s[13] (a double's second word carrying 2 into
+  // the page), whose lookup has no page and is replayed (lk_c2). c7's form kept dbat_hit's carry-free tests and took the
+  // run's lowest bit from three 20-bit sums, which Quartus chained (rc8_s1: op_yc -> Add53 -> Add56 -> the lowest bit ->
+  // bh_n -> lk_bat, -3.19; rc8_s2 -3.42); today's core gets one chain by folding the + 4 into op_c at its register.
+  wire  [14:0] bs0 = op_xc[31:17] + op_yc[31:17];
+  wire  [15:0] bs1x = {op_xc[31:17], 1'b1} + {op_yc[31:17], 1'b1};
+  wire  [14:0] bs1 = bs1x[15:1];
+  wire  [6:0]  c17s = {2'b00, op_xc[16:12]} + {2'b00, op_yc[16:12]} + {5'd0, ram_s[13:12]};
+`ifdef BCS_BREAK
+  wire         c17 = 1'b0;      // (planted: the low add's carry not taken)
+`else
+  wire         c17 = |c17s[6:5];
+`endif
+  logic [3:0]  uhs, bhs, bhr, bh0, bh1;      // (c10) bh0 / bh1: the DBATs' compares on x + y and on x + y + 1      // the entries / the DBATs that hold the real EA (EX); the DBATs for the replay's EA
   always_comb for (int e = 0; e < 4; e++) begin
 `ifdef UHS_BREAK
     uhs[e] = TX && du_v[e] && du_m[e] == du_cur && sum_is(op_xc[31:12], op_yc[31:12], du_pg[e], 1'b0);      // (planted: the carry into the page left out)
@@ -2710,7 +2805,9 @@ module ipipe
 `ifdef BHS_BREAK
     bhs[e] = TX && msr_dr && bat_match(op_xc[31:17], db_bepi[e], db_bl[e], bvld(db_v[e], db_vp[e]));      // (planted: the base register's block)
 `else
-    bhs[e] = TX && msr_dr && dbat_hit(op_xc[31:17], op_yc[31:17], eah[19:5], db_bepi[e], db_bl[e], bvld(db_v[e], db_vp[e]));
+    bh0[e] = TX && msr_dr && bat_match(bs0, db_bepi[e], db_bl[e], bvld(db_v[e], db_vp[e]));
+    bh1[e] = TX && msr_dr && bat_match(bs1, db_bepi[e], db_bl[e], bvld(db_v[e], db_vp[e]));
+    bhs[e] = c17 ? bh1[e] : bh0[e];
 `endif
     bhr[e] = TX && msr_dr && bat_match(rpl_ea_q[31:17], db_bepi[e], db_bl[e], bvld(db_v[e], db_vp[e]));
   end
@@ -2750,9 +2847,22 @@ module ipipe
   logic [19:0] m2_vt, m2_pa;
   logic        m2_wi, m2_wg;
   logic [1:0]  lk_bn;
+  // (c9) the EA's page bits M1 reads for its page, a copy of lk_ea's of their own (rc8_s1: lk_ea -> lk_pau -> the tag
+  // compare -> m2_okb, -2.96, 5 ns of route in one hop)
+  (* dont_merge *) logic [31:12] lk_eap;
+  // (c10) c9's lk_bpb / lk_bms (the BAT's page base and BL as lookup registers) are out again: behind the compare and the
+  // priority they led rc9_s1 (op_xc -> lk_bpb, -3.89)
+`ifdef VERILATOR
+  always_ff @(posedge clk) if (!rst && TX && m1_v && (m1.ld || m1.st) && lk_eap != lk_ea[31:12])
+    $fatal(1, "c9: M1's copy of the lookup's page differs from lk_ea");
+`endif
   logic [3:0]  lk_bm;      // the DBATs that matched (the walk's, in M1)
   wire  [3:0]  uh_n = rp_on_q ? uhr : uhs, bh_n = rp_on_q ? bhr : bhs;
-  wire  [1:0]  bn_n = bh_n[0] ? 2'd0 : bh_n[1] ? 2'd1 : bh_n[2] ? 2'd2 : 2'd3;
+  // (c10) the OR and the priority made on each compare set and chosen last by the replay and the carry (rc9_s1: the
+  // compare -> c17's choice -> bh_n's replay choice -> the OR -> lk_bat, 8 LUTs behind the add, -3.12)
+  function automatic logic [1:0] bpri(input logic [3:0] b); bpri = b[0] ? 2'd0 : b[1] ? 2'd1 : b[2] ? 2'd2 : 2'd3; endfunction
+  wire  [1:0]  bn_n = rp_on_q ? bpri(bhr) : c17 ? bpri(bh1) : bpri(bh0);
+  wire         ba_n = rp_on_q ? |bhr : c17 ? |bh1 : |bh0;
   wire         c2_n = !rp_on_q && ram_s[13];
   // "a load may use the page" is made in M1 from the lookup's registers (the BAT's PP by its number), not in EX behind
   // the compares (op_xc -> the BAT compare -> its number -> PP -> lk_pv was seven levels, -2.57 ns in the first fit)
@@ -2771,7 +2881,9 @@ module ipipe
     if (eah != ea[31:12]) $fatal(1, "the address add's upper part differs from the EA's page");
     for (int e = 0; e < 4; e++) begin
       if (!ram_s[13] && uhs[e] != (du_v[e] && du_m[e] == du_cur && du_pg[e] == ea[31:12])) $fatal(1, "the micro-TLB's carry-free compare differs from the EA's page");
+`ifndef BCS_BREAK
       if (!ram_s[13] && bhs[e] != (msr_dr && bat_match(ea[31:17], db_bepi[e], db_bl[e], bvld(db_v[e], db_vp[e])))) $fatal(1, "a DBAT's carry-free compare differs from the EA's block");
+`endif
     end
   end
 `endif
@@ -2788,11 +2900,30 @@ module ipipe
   // age by one
   wire        age_hit = ULRU && lk_any && m1_v && (m1.ld || m1.st) && run_d;
   wire        age_new = ULRU && ((sh_q[S_TC] && !t_fq && tc_wr) || tx_wr || (exc_q && wb_x == 2'd2 && pf_v && srr1_q[4] && pf_pr == srr1_q[14]));
-  wire [1:0]  age_e   = age_new ? du_vic : lk_ue;
+  wire [1:0]  age_e   = age_new ? du_vic : lk_ue;      // (simulation's check of c6's form below)
+  // (c6) the two updates made side by side (a new entry at du_vic, a hit at lk_ue) and chosen by age_new / age_hit last:
+  // age_new (S_TC's or the fix cycle's entry, behind the page compare uxw) no longer goes through age_e, the 4-way read of
+  // du_age and the compares (rc4: wb_ea / ma_ph / wb_ma -> du_age, 12 levels, -3.7 ns)
+  logic [3:0][1:0] dan, dah;
+  always_comb for (int e = 0; e < 4; e++) begin
+    dan[e] = (2'(e) == du_vic) ? 2'd0 : (du_age[e] < du_age[du_vic]) ? du_age[e] + 2'd1 : du_age[e];
+`ifdef DAH_BREAK
+    dah[e] = (2'(e) == lk_ue) ? 2'd0 : du_age[e];      // (planted: a hit does not age the younger entries)
+`else
+    dah[e] = (2'(e) == lk_ue) ? 2'd0 : (du_age[e] < du_age[lk_ue]) ? du_age[e] + 2'd1 : du_age[e];
+`endif
+  end
   always_ff @(posedge clk)
     if (rst) du_age <= {2'd3, 2'd2, 2'd1, 2'd0};
-    else if (age_hit || age_new)
-      for (int e = 0; e < 4; e++) du_age[e] <= (2'(e) == age_e) ? 2'd0 : (du_age[e] < du_age[age_e]) ? du_age[e] + 2'd1 : du_age[e];
+    else if (age_new) du_age <= dan;
+    else if (age_hit) du_age <= dah;
+`ifdef VERILATOR
+`ifndef DAH_BREAK
+  logic [3:0][1:0] da_ref;
+  always_comb for (int e = 0; e < 4; e++) da_ref[e] = (2'(e) == age_e) ? 2'd0 : (du_age[e] < du_age[age_e]) ? du_age[e] + 2'd1 : du_age[e];
+  always_ff @(posedge clk) if (!rst && (age_new || age_hit) && da_ref != (age_new ? dan : dah)) $fatal(1, "c6: the ages by candidates differ from the ages by age_e");
+`endif
+`endif
   // (TLBX) by the lookup's kind: real mode's WIMG is 0011 (603e 3.5: nothing inhibited, a touch does nothing); a BAT's
   // from its lower word, a store let through by PP = 10; an entry's as before
   wire        lk_wi = !TX ? lk_any && du_wi[lk_ue] : lk_real ? 1'b0 : lk_bat ? db_at[lk_bn][1] : lk_any && du_wi[lk_ue];      // (v50) the lookup's page's W | I, W | I | G (v60: by number)
@@ -3026,7 +3157,11 @@ module ipipe
 `else
   // (TLBX) by the kind: the EA's page in real mode; a BAT's BRPN with the EA's bits under BL; an entry's page
   wire  [19:0] lk_pau = !TX ? du_pa[lk_ue] : lk_real ? lk_ea[31:12] :
-                        lk_bat ? {(db_brpn[lk_bn] & ~{4'd0, db_bl[lk_bn]}) | (lk_ea[31:17] & {4'd0, db_bl[lk_bn]}), lk_ea[16:12]} : du_pa[lk_ue];
+`ifdef BPB_BREAK
+                        lk_bat ? {db_brpn[lk_bn] & ~{4'd0, db_bl[lk_bn]}, lk_eap[16:12]} : du_pa[lk_ue];      // (planted: the EA's bits under BL not taken)
+`else
+                        lk_bat ? {(db_brpn[lk_bn] & ~{4'd0, db_bl[lk_bn]}) | (lk_eap[31:17] & {4'd0, db_bl[lk_bn]}), lk_eap[16:12]} : du_pa[lk_ue];
+`endif
 `endif
   logic [3:0][6:0] m1_h4;
   always_comb for (int k = 0; k < 4; k++) begin
@@ -3114,10 +3249,14 @@ module ipipe
   wire [63:0]  m1_pp = {{28{m1_pll[35]}}, m1_pll} + {{11{m1_pmd[36]}}, m1_pmd, 16'd0} + {m1_phh[31:0], 32'd0};
 `endif
 `ifdef VERILATOR
-  always_ff @(posedge clk) if (!rst && m1_v && m1.md[0] &&
-      m1_pp != {{32{vm_s && vm_x[31]}}, vm_x} * {{32{vm_s && vm_y[31]}}, vm_y})      // (64-bit two's complement: the low 64 bits)
-    $fatal(1, "a multiply's product in M1 differs from its operands' product");
+  logic [31:0] vm2_x, vm2_y; logic vm2_s;
+  always_ff @(posedge clk) if (run_d) begin vm2_x <= vm_x; vm2_y <= vm_y; vm2_s <= vm_s; end
+  always_ff @(posedge clk) if (!rst && (MC3 ? (m2_v && m2.md[0]) : (m1_v && m1.md[0])) &&
+      m1_pp != (MC3 ? {{32{vm2_s && vm2_x[31]}}, vm2_x} * {{32{vm2_s && vm2_y[31]}}, vm2_y} : {{32{vm_s && vm_x[31]}}, vm_x} * {{32{vm_s && vm_y[31]}}, vm_y}))      // (64-bit two's complement: the low 64 bits)
+    $fatal(1, "a multiply's product differs from its operands' product");
 `endif
+  // (c3) MC3: the same sum in M2 from the blocks' output registers, the word into WB's choice (zero for any other uop),
+  // and a record / OE form's zero and OV group flags into WB's registers
   wire         m1_ml = m1.md[0] && m1.sz == 2'd0, m1_mh = m1.md[0] && m1.sz != 2'd0;
   wire [31:0]  m1_mw = ({32{m1_ml}} & m1_pp[31:0]) | ({32{m1_mh}} & m1_pp[63:32]);
 `ifdef LOV_BREAK
@@ -3146,6 +3285,9 @@ module ipipe
   // ------------------------------------------------------------------------------------------------------ M2
   uop_t        m2;
   logic        m2_v, m2_exc, m2_chk, m2_ist, m2_ld, m2_pv, m2_stl, m2_wok;
+  // (c3) MC3: the multiply's word in M2 (declared here, after m2)
+  wire         m2_ml = MC3 && m2_v && m2.md[0] && m2.sz == 2'd0, m2_mh = MC3 && m2_v && m2.md[0] && m2.sz != 2'd0;
+  wire [31:0]  m2_mw = ({32{m2_ml}} & m1_pp[31:0]) | ({32{m2_mh}} & m1_pp[63:32]);
   logic [31:0] m2_sd;      // (v64: m2_res and m2_word are declared with m2_val, above)
   logic [3:0][31:0] m2_dq4;
   always_ff @(posedge clk) if (!rst && run_m4) m2_dq4 <= dq_w;      // (v62) M1 -> M2 on its own hold copy (run_d's edge)
@@ -3324,7 +3466,7 @@ module ipipe
       6'd37: spr_c = hid0_q; 6'd38: spr_c = hid1_q; 6'd39: spr_c = iabr_q; 6'd40: spr_c = ear_q; 6'd41: spr_c = tb_q[31:0]; 6'd42: spr_c = tb_q[63:32];
       6'd43: spr_c = pvr_alt ? PVRB : PVRA; 6'd46: spr_c = rsr[m1.srk == 2'd2 ? m1_y[31:28] : m1.sh[3:0]];
       6'd16, 6'd17, 6'd18, 6'd19, 6'd20, 6'd21, 6'd22, 6'd23, 6'd24, 6'd25, 6'd26, 6'd27, 6'd28, 6'd29, 6'd30, 6'd31: spr_c = batm[m1.sprn[3:0]];
-      default: spr_c = sprg_q[m1.sprn[1:0] ^ 2'd2];
+      default: spr_c = sprg_m[m1.sprn[1:0] ^ 2'd2];
     endcase
 `ifdef SPR_BREAK
     spr_rd = (wb_v && !wb_exc && wb.spw && sq_w1) ? wb_y : spr_c;
@@ -3373,7 +3515,7 @@ module ipipe
       6'd37: spx_c = hid0_q; 6'd38: spx_c = hid1_q; 6'd39: spx_c = iabr_q; 6'd40: spx_c = ear_q;
       6'd43: spx_c = pvr_alt ? PVRB : PVRA; 6'd46: spx_c = rsr[ex.srk == 2'd2 ? op_yb[31:28] : ex.sh[3:0]];
       6'd16, 6'd17, 6'd18, 6'd19, 6'd20, 6'd21, 6'd22, 6'd23, 6'd24, 6'd25, 6'd26, 6'd27, 6'd28, 6'd29, 6'd30, 6'd31: spx_c = batm[ex.sprn[3:0]];
-      default: spx_c = sprg_q[ex.sprn[1:0] ^ 2'd2];
+      default: spx_c = sprg_e[ex.sprn[1:0] ^ 2'd2];
     endcase
   end
   // WB's writer of EX's SPR leaving at this edge (the commit case's own set: no MSR, DEC, CR or XER through spw)
@@ -3530,30 +3672,34 @@ module ipipe
   wire        m2_ovm = !(&m2_o1 || &m2_z1);
 `endif
 `ifdef VERILATOR
-  always_ff @(posedge clk) if (!rst && m2_v && m2.md[0] && m2.loe && m2_ovm != (m2_y != {32{m2_res[31]}})) $fatal(1, "mullwo's OV from the group flags differs from M2's compare");
+  always_ff @(posedge clk) if (!rst && !MC3 && m2_v && m2.md[0] && m2.loe && m2_ovm != (m2_y != {32{m2_res[31]}})) $fatal(1, "mullwo's OV from the group flags differs from M2's compare");
 `endif
   wire        m2_so  = so_q || (m2.loe && m2_ovm);
   wire        m2_z   = m2_res == 32'd0;
   wire [3:0]  m2_lcr = {m2_res[31], !m2_res[31] && !m2_z, m2_z, m2_so};
-  wire        wb_ld  = wb.md[1];
-  wire        wb_so  = so_q || (wb.loe && dv_spec);
+  // (c3) MC3: a multiply's late CR0 / OV in WB too, from its zero and OV group flags made as it moved into WB
+  logic [5:0] wb_o1, wb_z1;
+  logic       wb_mz;
+  wire        wb_ld  = wb.md[1] || (MC3 && wb.md[0]);
+  wire        wb_ov  = wb.md[1] ? dv_spec : !(&wb_o1 || &wb_z1);
+  wire        wb_so  = so_q || (wb.loe && wb_ov);
   // (v53) a divide's quotient's zero from the divider's register made beside res_q (wb_res holds res_q whenever a divide's
   // late CR0 is made: asserted): wb_res's 32-bit zero into the committed CR was -0.40 / -0.16 ns (probeZ52 seeds 3, 2)
-  wire        wb_z   = dv_rz;
+  wire        wb_z   = wb.md[1] ? dv_rz : wb_mz;
   wire [3:0]  wb_lcr = {wb_res[31], !wb_res[31] && !wb_z, wb_z, wb_so};
 `ifdef LKV_BREAK
   wire        lcr_m = m2_lm && m2.lrc, lcr_w = wb_ld && wb.lrc && !wb_exc;      // (planted: a killed uop's late CR0 written)
 `else
-  wire        lcr_m = m2_v && m2_lm && m2.lrc, lcr_w = wb_v && !wb_exc && wb_ld && wb.lrc;
+  wire        lcr_m = !MC3 && m2_v && m2_lm && m2.lrc, lcr_w = wb_v && !wb_exc && wb_ld && wb.lrc;
 `endif
   wire        lcr_v = lcr_m || lcr_w;                   // a late CR0 is written as this cycle ends (with the hold up)
 `ifdef VERILATOR
-  always_ff @(posedge clk) if (!rst && run_e && lcr_w && dv_rz != (wb_res == 32'd0)) $fatal(1, "the divider's zero differs from WB's quotient as it is taken");
+  always_ff @(posedge clk) if (!rst && run_e && lcr_w && wb_z != (wb_res == 32'd0)) $fatal(1, "the late CR0's zero differs from WB's value as it is taken");
   always_ff @(posedge clk) if (!rst && dv_ld && !dv_st && dv_busy && u_dv.d_first) $fatal(1, "a divide's operands loaded over a run's first cycle");
 `endif
   wire [3:0]  lcr   = lcr_m ? m2_lcr : wb_lcr;
-  wire        lxo_m = m2_v && m2_lm && m2.loe, lxo_w = wb_v && !wb_exc && wb_ld && wb.loe;
-  wire [1:0]  lxo   = lxo_m ? {m2_so, m2_ovm} : {wb_so, dv_spec};      // SO, OV
+  wire        lxo_m = !MC3 && m2_v && m2_lm && m2.loe, lxo_w = wb_v && !wb_exc && wb_ld && wb.loe;
+  wire [1:0]  lxo   = lxo_m ? {m2_so, m2_ovm} : {wb_so, wb_ov};      // SO, OV
 `ifdef VERILATOR
   always_ff @(posedge clk) if (!rst && !m2_scd && m2_okp != (m2_pv && m2_hwa[m2_pw] && m2_hwb[m2_pw])) $fatal(1, "the predicted way's own compare differs");
   // (v19) no miss, wrong way or fix is ever started for a uop behind a faulting one: it would be a bus access the program never makes
@@ -3632,7 +3778,9 @@ module ipipe
   // three partial compares, each entry's RPN against the four tags in halves (RAM against RAM, two levels), the
   // entries' low parts, the segment register, the DBATs that matched. x_m2: they are M2's uop's (a replay's read takes
   // them for WB's uop); x_c2: the lookup's carry of 2 (not exact: the replay's is)
-  logic [2:0]  x_c0, x_c1;
+  // (c9) each way's three compares ANDed into the register (was three bits and the AND behind it: rc6-rc8 x_c0 / x_c1 ->
+  // u_h* -> t_hit4 -> wb_hit / sh_q, -2.8 to -3.2, 8-9 levels)
+  logic        x_c0, x_c1;
   logic [26:0] x_d0, x_d1;
   logic [31:0] x_sr;
   logic [3:0]  x_bh, x_t0a, x_t0b, x_t1a, x_t1b;
@@ -3640,14 +3788,14 @@ module ipipe
   wire  [31:0] sr_m1 = dsr[lk_ea[31:28]];
   always_ff @(posedge clk) if (TX && (run_d || sh_q[S_RDB])) begin
 `ifdef XCV_BREAK
-    x_c0 <= {dt0_q[61:50] == sr_m1[23:12], dt0_q[49:38] == sr_m1[11:0], dt0_q[37:27] == lk_ea[27:17]};      // (planted: way 0's V not looked at)
+    x_c0 <= &{dt0_q[61:50] == sr_m1[23:12], dt0_q[49:38] == sr_m1[11:0], dt0_q[37:27] == lk_ea[27:17]};      // (planted: way 0's V not looked at)
 `else
-    x_c0 <= {dt0_q[62] && dt0_q[61:50] == sr_m1[23:12], dt0_q[49:38] == sr_m1[11:0], dt0_q[37:27] == lk_ea[27:17]};
+    x_c0 <= &{dt0_q[62] && dt0_q[61:50] == sr_m1[23:12], dt0_q[49:38] == sr_m1[11:0], dt0_q[37:27] == lk_ea[27:17]};
 `endif
 `ifdef XCA_BREAK
-    x_c1 <= {dt1_q[62] && dt1_q[61:50] == sr_m1[23:12], dt1_q[49:38] == sr_m1[11:0], 1'b1};      // (planted: way 1's EA[4-14] not compared)
+    x_c1 <= &{dt1_q[62] && dt1_q[61:50] == sr_m1[23:12], dt1_q[49:38] == sr_m1[11:0], 1'b1};      // (planted: way 1's EA[4-14] not compared)
 `else
-    x_c1 <= {dt1_q[62] && dt1_q[61:50] == sr_m1[23:12], dt1_q[49:38] == sr_m1[11:0], dt1_q[37:27] == lk_ea[27:17]};
+    x_c1 <= &{dt1_q[62] && dt1_q[61:50] == sr_m1[23:12], dt1_q[49:38] == sr_m1[11:0], dt1_q[37:27] == lk_ea[27:17]};
 `endif
     x_d0 <= dt0_q[26:0]; x_d1 <= dt1_q[26:0]; x_sr <= sr_m1; x_bh <= lk_bm; x_m2 <= run_d; x_c2 <= lk_c2;
     for (int k = 0; k < 4; k++) begin
@@ -3659,7 +3807,7 @@ module ipipe
 `endif
     end
   end
-  wire         u_h0 = &x_c0, u_h1 = &x_c1;
+  wire         u_h0 = x_c0, u_h1 = x_c1;
   logic [31:0] t_srq, t_srq_m;
   logic [3:0]  t_bh;
   logic        t_bany, t_hit, t_hw;
@@ -4150,7 +4298,7 @@ module ipipe
       ({32{wb_hit[0]}} & wb_dq4[0]) | ({32{wb_hit[1]}} & wb_dq4[1]) | ({32{wb_hit[2]}} & wb_dq4[2]) | ({32{wb_hit[3]}} & wb_dq4[3]);
 `endif
     end
-    wb_mn = m2_dv ? dv_qm : (m2_ld && m2.sx) ? {{16{m2_val[15]}}, m2_val[15:0]} : m2_val;
+    wb_mn = m2_dv ? dv_qm : (m2_ld && m2.sx) ? {{16{m2_val[15]}}, m2_val[15:0]} : (m2_val | m2_mw);      // (c3) the product's word joins here
   end
 `ifdef VERILATOR
   // WB's own writers act only while the hold is down, so the order of the two choices is v51's either way: checked
@@ -4609,6 +4757,18 @@ module ipipe
   // ------------------------------------------------------------------------------------------------ the train
   logic        wb_crw; logic [3:0] wb_crv, wb_cbm; logic [2:0] wb_crf; logic wb_xw, wb_dec; logic [2:0] wb_xv;
   logic [31:0] wb_y;
+  wire         sg_wx = run_e && wb_v && !wb_exc && wb.spw && (wb.sprn == 6'd2 || wb.sprn == 6'd3 || wb.sprn == 6'd4 || wb.sprn == 6'd5);
+`ifdef SGW_BREAK
+  always_ff @(posedge clk) if (!rst && sg_wx) begin sprg_e[wb.sprn[1:0]] <= wb_y; sprg_m[wb.sprn[1:0]] <= wb_y; end      // (planted: the index not turned)
+`else
+  always_ff @(posedge clk) if (!rst && sg_wx) begin sprg_e[wb.sprn[1:0] ^ 2'd2] <= wb_y; sprg_m[wb.sprn[1:0] ^ 2'd2] <= wb_y; end
+`endif
+`ifdef VERILATOR
+`ifndef SGW_BREAK
+  always_ff @(posedge clk) if (!rst) for (int k = 0; k < 4; k++) if (sprg_e[k] != sprg_q[k] || sprg_m[k] != sprg_q[k])
+    $fatal(1, "c10: SPRG%0d in the MLABs differs from the registers", k ^ 2);
+`endif
+`endif
   function automatic logic [3:0] lanes(input logic [1:0] sz, input logic [1:0] bo);
     case (sz) 2'd2: lanes = 4'b1111; 2'd1: lanes = bo[1] ? 4'b0011 : 4'b1100; default: lanes = 4'b1000 >> bo; endcase
   endfunction
@@ -4624,9 +4784,9 @@ module ipipe
   always_ff @(posedge clk) begin
     // the lookup's own registers follow the arrays' address
     if (ram_en) begin
-      lk_ea <= rp_on_q ? rpl_ea_q : ea; lk_rp <= rp_q;
+      lk_ea <= rp_on_q ? rpl_ea_q : ea; lk_eap <= rp_on_q ? rpl_ea_q[31:12] : ea[31:12]; lk_rp <= rp_q;
       if (TX) begin lk_uh <= uh_n; lk_ue <= enc4(uh_n); lk_any <= |uh_n; lk_wokr <= |(uh_n & du_w);
-                    lk_real <= !msr_dr; lk_bat <= |bh_n; lk_bn <= bn_n; lk_bm <= bh_n; lk_c2 <= c2_n; end
+                    lk_real <= !msr_dr; lk_bat <= ba_n; lk_bn <= bn_n; lk_bm <= bh_n; lk_c2 <= c2_n;end
       else begin
       lk_uh <= rp_on_q ? uhr : uhx; lk_ue <= enc4(rp_on_q ? uhr : uhx); lk_any <= |(rp_on_q ? uhr : uhx); lk_pv <= rp_on_q ? |uhr : (|uhb && samepg) || (|uhy && upy_on); lk_wokr <= |((rp_on_q ? uhr : uhx) & du_w);
       end
@@ -4751,7 +4911,7 @@ module ipipe
           ex_kq <= {{16{ext_h}}, {8{ext_h && !h.sz[0]}}}; ex_clzq <= {6{clz_h}};
 `endif
         end
-        ex <= h; op_x <= nx_x; op_y <= nx_y; op_s <= nx_s; op_xb <= nx_xb; op_yb <= nx_yb; op_xc <= nx_xc; op_yc <= nx_yc; op_xa <= nx_xa; op_ya <= nx_ya; op_xm <= nx_xm; op_ym <= nx_ym;      // (v58; v65 the fourth group)
+        ex <= h; if (FP && h.fp && h.st) ex.frc <= fps_slot; op_x <= nx_x; op_y <= nx_y; op_s <= nx_s; op_xb <= nx_xb; op_yb <= nx_yb; op_xc <= nx_xc; op_yc <= nx_yc; op_xa <= nx_xa; op_ya <= nx_ya; op_xm <= nx_xm; op_ym <= nx_ym;      // (v58; v65 the fourth group)
   `ifdef MSX_BREAK
         sx_q <= nx_x[31]; sy_q <= nx_y[31];      // (planted: the halves' sign made for mulhwu too)
 `else
@@ -4817,7 +4977,11 @@ module ipipe
         m1_rf <= ex_fast; m1_rr <= ROTF ? 32'd0 : rotv; m1_cz <= ROTF ? 6'd0 : clzv[5:0]; m1_ea <= ea; m1_sd <= (FP && ex.fp && ex.st) ? fp_sd : ex_sl == 2'd1 ? m2_val : ex_sl == 2'd3 ? m1_res : op_s; m1_sl2 <= ex_sl == 2'd2;
         m1_fx <= ex_sl == 2'd1 && m2_bad;          // the value taken is of a load whose lookup turns out not good: taken again from WB
         m1_shp <= sh_p; m1_shc <= op_yb[5:4]; m1_sgn <= ex_sf; m1_y <= op_yb;
-        m1_pll <= mk_a0 * mk_b0; m1_pmd <= mk_a1 * mk_b1 + mk_a2 * mk_b2; m1_phh <= mk_a3 * mk_b3;      // (v51) the DSPs' output registers (v53: from the fabric copies)
+        if (!MC3) begin m1_pll <= mk_a0 * mk_b0; m1_pmd <= mk_a1 * mk_b1 + mk_a2 * mk_b2; m1_phh <= mk_a3 * mk_b3; end      // (v51) the DSPs' output registers (v53: from the fabric copies)
+        else begin      // (c3) the blocks' input registers
+          mi_xl0 <= op_xm[15:0]; mi_xl2 <= op_xm[15:0]; mi_yl0 <= op_ym[15:0]; mi_yl1 <= op_ym[15:0];
+          mi_xh1 <= {sx_q, op_xm[31:16]}; mi_xh3 <= {sx_q, op_xm[31:16]}; mi_yh2 <= {sy_q, op_ym[31:16]}; mi_yh3 <= {sy_q, op_ym[31:16]};
+        end
         m1_crw <= ex.cmp || ex.crl; m1_crv <= ex_crv; m1_crf <= ex.crf; m1_cbm <= ex_cbm; m1_xw <= x_we; m1_xv <= xv_n; m1_dec <= ex_dec;
 `ifndef XSO_BREAK
         if ((lxo_m || lxo_w) && !exc_q) begin so_q <= lxo[1]; ov_q <= lxo[0]; end      // (v49) the late OV (EX is empty: it serializes)
@@ -4869,14 +5033,15 @@ module ipipe
 `ifdef PJL_BREAK
         m2_res <= m1.sprd ? spr_rx : m1_rv;      // (planted: the product's word left out of M2's register)
 `else
-        m2_res <= m2_oth | m1_mw;      // (v54) the product's word joins last; a multiply reads no SPR (asserted), so v52's value
+        m2_res <= MC3 ? m2_oth : (m2_oth | m1_mw);
+        if (MC3) begin m1_pll <= mk_a0 * mk_b0; m1_pmd <= mk_a1 * mk_b1 + mk_a2 * mk_b2; m1_phh <= mk_a3 * mk_b3; end      // (c3) the blocks' output registers, M1 -> M2      // (v54) the product's word joins last; a multiply reads no SPR (asserted), so v52's value
 
 `endif
         m2_sd <= sdal(m1_fx ? wb_res : m1_sl2 ? m2_val : m1_sd, m1.sz, u_rv(m1)); m2_fx <= m1_sl2 && m2_bad; m2_lane <= lanes(m1.sz, m1_ea[1:0]);
         m2_crw <= m1_crw || m1.rc || m1.lrc; m2_crv <= m1.rc ? m1_rcv : m1_crv; m2_crf <= (m1.rc || m1.lrc) ? 3'd0 : m1_crf; m2_cbm <= (m1.rc || m1.lrc) ? 4'hF : m1_cbm;
-        m2_xw <= m1_xw || m1.loe; m2_xv <= m1_xv; m2_dec <= m1_dec; m2_y <= m1_moe ? m1_pp[63:32] : m1_y;
-        m2_o1 <= {&m1_pp[63:58], &m1_pp[57:52], &m1_pp[51:46], &m1_pp[45:40], &m1_pp[39:34], &m1_pp[33:31]};      // (v57)
-        m2_z1 <= {~|m1_pp[63:58], ~|m1_pp[57:52], ~|m1_pp[51:46], ~|m1_pp[45:40], ~|m1_pp[39:34], ~|m1_pp[33:31]};      // (v49) mullwo: the high word, for OV
+        m2_xw <= m1_xw || m1.loe; m2_xv <= m1_xv; m2_dec <= m1_dec; m2_y <= (m1_moe && !MC3) ? m1_pp[63:32] : m1_y;
+        if (!MC3) m2_o1 <= {&m1_pp[63:58], &m1_pp[57:52], &m1_pp[51:46], &m1_pp[45:40], &m1_pp[39:34], &m1_pp[33:31]};      // (v57)
+        if (!MC3) m2_z1 <= {~|m1_pp[63:58], ~|m1_pp[57:52], ~|m1_pp[51:46], ~|m1_pp[45:40], ~|m1_pp[39:34], ~|m1_pp[33:31]};      // (v49) mullwo: the high word, for OV
         m2_word <= m1_pword; m2_h4 <= m1_h4;
 `ifndef NOM2X
 `ifdef M2X_BREAK
@@ -4943,12 +5108,16 @@ module ipipe
 `ifdef BRF_BREAK
         wb_hit <= hit; wb_sd <= m2_fx ? sdal(wb_res, m2.sz, 1'b0) : m2_sd;      // (planted: the retaken data of stwbrx / sthbrx not reversed)
 `else
-        wb_hit <= tx_f ? t_hit4 : hit; wb_sd <= m2_fx ? sdal(wb_res, m2.sz, u_rv(m2)) : m2_sd;
+        wb_hit <= tx_f ? t_hit4 : hit; wb_sd <= (FP && m2.fp && m2.st && m2.frc) ? fps_wd : m2_fx ? sdal(wb_res, m2.sz, u_rv(m2)) : m2_sd;      // (c2) a slotted FP store's word
 `endif
         wb_rw4 <= m2_dq4;   // (v21) the four ways' words as read; the hitting one is chosen in S_FM1, from registers
         wb_lane <= m2_lane;      // (v58) wb_dq4 above
-        wb_crw <= m2_crw; wb_crv <= (m2_lm && m2.lrc) ? m2_lcr : m2_crv; wb_crf <= m2_crf; wb_cbm <= m2_cbm; wb_xw <= m2_xw;
-        wb_xv <= (m2_lm && m2.loe) ? {m2_so, m2_ovm, m2_xv[0]} : m2_xv; wb_dec <= m2_dec; wb_y <= m2_y;      // (v49) a multiply's late CR0 / OV into WB
+        wb_crw <= m2_crw; wb_crv <= (!MC3 && m2_lm && m2.lrc) ? m2_lcr : m2_crv; wb_crf <= m2_crf; wb_cbm <= m2_cbm; wb_xw <= m2_xw;
+        wb_xv <= (!MC3 && m2_lm && m2.loe) ? {m2_so, m2_ovm, m2_xv[0]} : m2_xv;
+        // (c3) a multiply's flags for WB: the word's zero, mullwo's OV groups (bits 63..31 all ones / all zeros)
+        wb_mz <= m2_mw == 32'd0;
+        wb_o1 <= {&m1_pp[63:58], &m1_pp[57:52], &m1_pp[51:46], &m1_pp[45:40], &m1_pp[39:34], &m1_pp[33:31]};
+        wb_z1 <= {~|m1_pp[63:58], ~|m1_pp[57:52], ~|m1_pp[51:46], ~|m1_pp[45:40], ~|m1_pp[39:34], ~|m1_pp[33:31]}; wb_dec <= m2_dec; wb_y <= m2_y;      // (v49) a multiply's late CR0 / OV into WB
         wb_sy <= m2_sync;
         if (m2_v && m2.xf) begin xk <= ix_key; xw <= ix_way; xv <= ix_vsid; xs34 <= ix_s34; end
         if (m2_fs && !exc_q) begin      // (v84) m2_fault || m2_sync, by its kept form
@@ -4973,7 +5142,7 @@ module ipipe
           if (wb.mtc) for (int k = 0; k < 8; k++) if (wb_fxm[7 - k]) c_cr[31 - 4 * k -: 4] <= wb_y[31 - 4 * k -: 4];
           if (wb_fw) c_cr[27:24] <= fpw_cr1;      // (cpu-func) an Rc = 1 FP arithmetic op's CR1, after its result
           if (wb_xw) begin c_so <= wb_xv[2]; c_ov <= wb_xv[1]; c_ca <= wb_xv[0]; end
-          if (wb_ld && wb.loe) begin c_so <= c_so || dv_spec; c_ov <= dv_spec; end      // (v49) a divide's late OV
+          if (wb_ld && wb.loe) begin c_so <= c_so || wb_ov; c_ov <= wb_ov; end      // (v49) a divide's late OV (c3: a multiply's too)
           if (wb.mtx) c_cnt <= wb_y[6:0];
           if (u_lr(wb)) begin c_res <= 1'b1; rsv_set <= wb_ea[11:5]; end      // (v50) the reservation, committed (cpu-func: its set)
           if (u_sc(wb)) c_res <= 1'b0;
@@ -5377,11 +5546,19 @@ module ipipe
   logic [31:0] fp_sd;
   generate if (FP) begin : g_fp
 `ifdef CF_FP
+    // (c1) the uop that becomes the head if the head changes, its FP numbers: one LUT from registers
+    wire [19:0] n_f = undo_q ? fnum(ex) : !h_v ? fnum(d) : h.more ? fnum(h) : qm_ne ? xf : fnum(d);
+`ifdef VERILATOR
+    always_ff @(posedge clk) if (!rst && h_v && qm_ne && !undo_q && xf != fnum(x1)) $fatal(1, "x1's FP numbers (xf) differ from the entry's");
+`endif
     cf_fpx u_fpx (.clk, .rst, .h, .fz, .iss(issue && run_b && !m2_ud), .ex, .ex_v, .ex_go(run_c && ex_live), .ex_sd(fp_sd), .ex_crv(fp_crv),
+                  .h_ld(undo_q || issue_d || !h_v), .h_v, .n_fa(n_f[19:15]), .n_fb(n_f[14:10]), .n_fc(n_f[9:5]), .n_rd(n_f[4:0]),
+                  .m1, .m2, .m1_v, .m2_v, .wb_v, .fps_slot, .fps_wd, .m2_go(run_e),
                   .kill_ex(redir_q), .kill_all(exc_q), .wb_go(run_e && wb_v && !wb_exc), .wb, .wb_w(wb_res), .fpw_rdy, .fpw_cr1,
                   .fw_en, .fw_idx, .fw_val, .fpscr_o(fpscr), .fp_idle);
 `endif
   end else begin : g_nofp
+    assign fps_slot = 1'b0; assign fps_wd = 32'd0;
     assign fz = 1'b0; assign fp_sd = 32'd0; assign fp_crv = 4'd0; assign fpw_rdy = 1'b0; assign fpw_cr1 = 4'd0;
     assign fw_en = 1'b0; assign fw_idx = 5'd0; assign fw_val = 64'd0; assign fpscr = 32'd0; assign fp_idle = 1'b1;
   end endgenerate
