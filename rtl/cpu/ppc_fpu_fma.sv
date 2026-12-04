@@ -115,7 +115,10 @@ module ppc_fpu_fma
   parameter bit SH4 = 1'b0,
   // IT (dfront): the iterative front -- every op at least three cycles after the one before it (ppc_fpu_fast
   // rule 8 with DS = 3), the latency kept; one pair of 55-bit adders, one funnel for the addend (see g_it)
-  parameter bit IT  = 1'b0
+  parameter bit IT  = 1'b0,
+  // NCV = 1: fctiw / fctiwz never come here (the core's conversion port takes them, ppc_fpu_fast rule 7),
+  // so their decode is constant and the unit's integer-conversion logic folds away
+  parameter bit NCV = 1'b0
 ) (
   input  logic            clk,
   input  logic            rst,
@@ -209,11 +212,17 @@ module ppc_fpu_fma
       FMA_NMADD: negr = 1'b1;
       FMA_NMSUB: begin negr = 1'b1; subb = 1'b1; end
       FMA_RSP:   begin has_a = 1'b0; has_c = 1'b0; rsp = 1'b1; end
-      FMA_CTIW:  begin has_a = 1'b0; has_c = 1'b0; cvt = 1'b1; end
-      FMA_CTIWZ: begin has_a = 1'b0; has_c = 1'b0; cvt = 1'b1; cvtz = 1'b1; end
+      FMA_CTIW:  if (!NCV) begin has_a = 1'b0; has_c = 1'b0; cvt = 1'b1; end
+      FMA_CTIWZ: if (!NCV) begin has_a = 1'b0; has_c = 1'b0; cvt = 1'b1; cvtz = 1'b1; end
       default:   ;
     endcase
   end
+
+`ifdef VERILATOR
+  always_ff @(posedge clk)
+    if (!rst && NCV && in_valid && (in_op == FMA_CTIW || in_op == FMA_CTIWZ))
+      $fatal(1, "ppc_fpu_fma: fctiw / fctiwz reached the double unit with NCV set");
+`endif
 
   // fadd and fsub multiply frA by 1.0
   // (frC is classified as it arrives and 1.0 substituted after the tests,
