@@ -1,5 +1,20 @@
 # Handoff
 
+## Update (2026-12-04, evening): batch B in main
+
+`main` takes branch `area-batch-b` (R217): the texture cache's tags a way at a time, the scaler's INTER / DOWNSCALE /
+PALETTE off on the instance from the qsf (sys/ untouched; the 13 scaler DSP pins renamed to the new adder numbers),
+the double unit's stopper as two one-hots, the interpolants' riders on a second line tap. Every bench identical to
+today's core. Chip at 135 MHz 40,614 / 40,528 / 40,561 ALM (-868 on the mean against the core before batch A), M10K
+533, hold positive. At 100 MHz setup -1.03 to -1.57 ns. Board: batch B at 135 MHz, seed 2 (md5 32045ff0) runs
+Daytona 2 at about 58 FPS, one corner slowing; the speed-ups already in main reach the board now that it fits.
+
+Building main: the committed Model3.qsf has release off and sources sys_analog.tcl; board builds add
+`M3_RELEASE=1` and source `sys/sys_dual_sdram.tcl` (the build script does both). A plain build of the committed qsf
+does not place.
+
+Next: the 100 MHz closure on this base (sm3-builds/close-today/close100, CLOSE100.md), then 5 MHz steps (D-95).
+
 ## Update (2026-12-04): the rebuild stopped, closure through today's core
 
 `main` takes branch `area-batch-a` (R216, D-95): four zero-cycle area items, every bench identical to the core before
