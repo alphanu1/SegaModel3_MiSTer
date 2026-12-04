@@ -85,6 +85,13 @@ module cf_fpx
   input  logic        h_ld,
   input  logic        h_v,            // (simulation checks only)
   input  logic [4:0]  n_fa, n_fb, n_fc, n_rd,
+  // (c13) the operand registers' load without n_f: the issue alone, one copy an operand (h_ld = nf_u || !nf_v || h_iss),
+  // n_f's selects (undo_q, h_v, h.more's copy, qm_ne's copy) and its candidates' frA / frS, frB, frC (EX's, F3's, x1's;
+  // the head's own are ha_n, hb_n, hc_n); the FPR file's read numbers on their own copy of n_f (n_fm*)
+  input  logic [2:0]  h_iss,
+  input  logic        nf_u, nf_v, nf_m, nf_q,
+  input  logic [14:0] nk_ex, nk_d, nk_x,
+  input  logic [4:0]  n_fma, n_fmb, n_fmc,
   // (c1) the stages' uops, for the flush's pending bits
   input  uop_t        m1, m2,
   input  logic        m1_v, m2_v, wb_v,
@@ -92,10 +99,14 @@ module cf_fpx
   // store's word as it moves into WB; m2_go, M2's uop moves into WB at this edge (simulation checks only)
   output logic        fps_slot,
   output logic [31:0] fps_wd,
+  // (c13) fps_wd in two parts, for wb_sd's last LUT: fps_cv, the word is stfs's conversion of o_res (fps_cw); else fps_rw
+  output logic        fps_cv,
+  output logic [31:0] fps_cw, fps_rw,
   input  logic        m2_go,
   // EX: its uop; it leaves EX at this edge
   input  uop_t        ex,
   input  logic        ex_v, ex_go,
+  input  logic [4:0]  ex_bn,          // (c14) EX's frD / crbD on a copy of its own (mtfsb0 / mtfsb1's bit)
   output logic [31:0] ex_sd,          // an FP store's word
   output logic [3:0]  ex_crv,         // a compare's, mcrfs's, or an Rc = 1 move's / FPSCR instruction's CR field
   // flushes: EX's uop dropped (a redirect); every uop not yet retired dropped (an exception's flush)
@@ -191,7 +202,10 @@ module cf_fpx
   wire  [FLW+69:0]   eh = qm_x[e_i];
   fpu_flags_t        eh_fl;
   assign eh_fl = fpu_flags_t'(eh[FLW+68:69]);
-  wire               e_ne   = e_i != o_p;
+  // (c14) "E holds a result" as a register, made from the pointers' next values (rc12_s3: e_p -> e_ne -> the port's choice
+  // -> the clear's decode -> pend / pend_c, -2.20 / -2.14; e_ne is the first level of every port signal: p_val, p_rd, p_we)
+  logic              e_neq;
+  wire               e_ne   = e_neq;
   // (c12) "no number free" and "no unit op in flight" as registers: the next distance between a_p and e_p made for a send
   // and for none, the send (RR's at the issue, or EX's conversion / divide) chosen last; the same for "the WB side's
   // numbers all given back" (n_p == r_p). f_none is then one LUT from registers (rc11: a_p -> u_full / u_none -> f_none ->
@@ -234,7 +248,7 @@ module cf_fpx
   (* ramstyle = "MLAB, no_rw_check" *) logic [64:0] fm_b [0:31];
   (* ramstyle = "MLAB, no_rw_check" *) logic [64:0] fm_c [0:31];
   always_ff @(posedge clk) if (p_we) begin fm_a[p_rd] <= {!p_sv, p_val}; fm_b[p_rd] <= {!p_sv, p_val}; fm_c[p_rd] <= {!p_sv, p_val}; end
-  wire  [64:0] rf_a = fm_a[n_fa], rf_b = fm_b[n_fb], rf_c = fm_c[n_fc];
+  wire  [64:0] rf_a = fm_a[n_fma], rf_b = fm_b[n_fmb], rf_c = fm_c[n_fmc];      // (c13) n_f's MLAB copy
   // the head's operand registers and their single bits
   logic [63:0] oa, ob, oc;
   logic        os_a, os_b, os_c;
@@ -435,7 +449,7 @@ module cf_fpx
   logic [31:0] fs_new_q;
   logic [3:0]  fs_cr1_q, fs_crf_q;
   ppc_fpu_fpscr u_fs (.op(fs_op_t'(ex.fk[2:0])), .fpscr_in(fpscr_q), .flags('0), .fm({ex.bo[3:0], ex.bi[4:1]}), .frb_lo(fb_q[31:0]),
-                      .fld(ex.fk[2:0] == 3'(FS_MCRFS) ? ex.bi[4:2] : ex.bo[4:2]), .imm(ex.imm[15:12]), .bitn(ex.rd), .fpscr_out(fs_new_q), .cr1(fs_cr1_q), .crf(fs_crf_q));
+                      .fld(ex.fk[2:0] == 3'(FS_MCRFS) ? ex.bi[4:2] : ex.bo[4:2]), .imm(ex.imm[15:12]), .bitn(ex_bn), .fpscr_out(fs_new_q), .cr1(fs_cr1_q), .crf(fs_crf_q));
 `ifdef VERILATOR
   logic [31:0] fs_new, r_fs_new;
   logic [3:0]  fs_cr1, fs_crf, r_fs_cr1, r_fs_crf;
@@ -632,6 +646,16 @@ module cf_fpx
   assign cr_fl = fpu_flags_t'(cr_w[FLW+63:64]);
   wire           wn_w = wn_v && (wb.ld || cr_fl.wr);      // ... and writes it
   wire [QB-1:0]  e_in = (o_dir || e_adv) ? e_i + 1'b1 : e_i;   // E's oldest next cycle
+`ifdef ENQ_BREAK
+  always_ff @(posedge clk) e_neq <= !rst && e_in != o_p;      // (planted: the result coming out this cycle not counted)
+`else
+  always_ff @(posedge clk) e_neq <= !rst && e_in != o_n;
+`endif
+`ifdef VERILATOR
+`ifndef ENQ_BREAK
+  always_ff @(posedge clk) if (!rst && e_neq != (e_i != o_p)) $fatal(1, "cf_fpx c14: E's registered non-empty bit differs from the pointers");
+`endif
+`endif
   // (c5) pend_pre's bit r, written out: the registered bit (pend, or pend_c at a flush) and the port's clear of r side by
   // side, so the clear (p_clr: E's and the output register's state, 4-5 levels) meets the bit's 32-way read at the end
   // instead of going through every bit before it (rc4: u_c / o_p -> pn_*, 10 levels, -3.2 ns)
@@ -654,13 +678,94 @@ module cf_fpx
 `else
   wire           wt_k = 1'b1;
 `endif
+  // (c13) the operand registers' load, n_f out of it. The write port's hit on the next head's FPR is made for each of n_f's
+  // candidates (EX's uop, F3's, the head's own, x1's) from registers and chosen by n_f's selects, so the late n_f (rc12_s1:
+  // h.more -> n_f, two LUTs of 18 and 71 loads, -> the compare -> os_b~0 (66) -> ob's enable (65), -2.99) no longer
+  // reaches the 195 registers; the issue comes in last on its own copy (rc12_s1: pn_a -> fz -> issue_dk -> h_ld (31) ->
+  // os_a~0 (66) -> oa's enable (65), -2.36), and the take / load terms are kept copies a bank of 16 bits (16-17 loads each).
+  // tp: take the port's value; ld: load (the file's word at n_f unless tp). The same function as c12's, term by term.
+  wire [4:0] kx_a = nk_ex[14:10], kx_b = nk_ex[9:5], kx_c = nk_ex[4:0];
+  wire [4:0] kd_a = nk_d[14:10],  kd_b = nk_d[9:5],  kd_c = nk_d[4:0];
+  wire [4:0] kq_a = nk_x[14:10],  kq_b = nk_x[9:5],  kq_c = nk_x[4:0];
+  // the hit on each candidate {x1, the head, F3, EX}
+  // (c14) the port's FPR and write enable on copies of their own for these twelve compares and 24 terms
+  (* keep = 1 *) wire [4:0] p_rdk = p_w ? w_rd : e_ne ? eh[68:64] : o_tag;
+  (* keep = 1 *) wire       p_wek = p_w ? w_we : (p_unit && p_fl.wr);
+  wire [3:0] qa = {p_rdk == kq_a, p_rdk == ha_n, p_rdk == kd_a, p_rdk == kx_a};
+  wire [3:0] qb = {p_rdk == kq_b, p_rdk == hb_n, p_rdk == kd_b, p_rdk == kx_b};
+  wire [3:0] qc = {p_rdk == kq_c, p_rdk == hc_n, p_rdk == kd_c, p_rdk == kx_c};
+  // n_f's choice when the head issues (undo_q ? EX : !h_v ? F3 : h.more ? the head : qm_ne ? x1 : F3), and when it does not
+  // (undo_q ? EX : !h_v ? F3 : the head stays: its own FPR, the write taken while it stays)
+  function automatic logic opm_i(input logic [3:0] q, input logic u, v, m, x);
+`ifdef OPX_BREAK
+    opm_i = u ? q[0] : !v ? q[1] : m ? q[2] : q[1];      // (planted: x1's candidate taken as F3's)
+`else
+    opm_i = u ? q[0] : !v ? q[1] : m ? q[2] : x ? q[3] : q[1];
+`endif
+  endfunction
+  function automatic logic opm_s(input logic [3:0] q, input logic u, v, wk); opm_s = u ? q[0] : !v ? q[1] : wk && q[2]; endfunction
+  wire mi_a = opm_i(qa, nf_u, nf_v, nf_m, nf_q), mi_b = opm_i(qb, nf_u, nf_v, nf_m, nf_q), mi_c = opm_i(qc, nf_u, nf_v, nf_m, nf_q);
+  wire ms_a = opm_s(qa, nf_u, nf_v, wt_k),       ms_b = opm_s(qb, nf_u, nf_v, wt_k),       ms_c = opm_s(qc, nf_u, nf_v, wt_k);
+`ifdef OPI_BREAK
+  wire ti_a = ms_a, ti_b = ms_b, ti_c = ms_c;      // (planted: the issue's next head given the staying head's hit)
+`else
+  wire ti_a = mi_a, ti_b = mi_b, ti_c = mi_c;
+`endif
+  (* keep = 1 *) wire tp_a0 = p_wek && (h_iss[0] ? ti_a : ms_a);
+  (* keep = 1 *) wire ld_a0 = h_iss[0] || nf_u || !nf_v || (wt_k && p_wek && qa[2]);
+  (* keep = 1 *) wire tp_a1 = p_wek && (h_iss[0] ? ti_a : ms_a);
+  (* keep = 1 *) wire ld_a1 = h_iss[0] || nf_u || !nf_v || (wt_k && p_wek && qa[2]);
+  (* keep = 1 *) wire tp_a2 = p_wek && (h_iss[0] ? ti_a : ms_a);
+  (* keep = 1 *) wire ld_a2 = h_iss[0] || nf_u || !nf_v || (wt_k && p_wek && qa[2]);
+  (* keep = 1 *) wire tp_a3 = p_wek && (h_iss[0] ? ti_a : ms_a);
+  (* keep = 1 *) wire ld_a3 = h_iss[0] || nf_u || !nf_v || (wt_k && p_wek && qa[2]);
+  (* keep = 1 *) wire tp_b0 = p_wek && (h_iss[1] ? ti_b : ms_b);
+  (* keep = 1 *) wire ld_b0 = h_iss[1] || nf_u || !nf_v || (wt_k && p_wek && qb[2]);
+  (* keep = 1 *) wire tp_b1 = p_wek && (h_iss[1] ? ti_b : ms_b);
+  (* keep = 1 *) wire ld_b1 = h_iss[1] || nf_u || !nf_v || (wt_k && p_wek && qb[2]);
+  (* keep = 1 *) wire tp_b2 = p_wek && (h_iss[1] ? ti_b : ms_b);
+  (* keep = 1 *) wire ld_b2 = h_iss[1] || nf_u || !nf_v || (wt_k && p_wek && qb[2]);
+  (* keep = 1 *) wire tp_b3 = p_wek && (h_iss[1] ? ti_b : ms_b);
+  (* keep = 1 *) wire ld_b3 = h_iss[1] || nf_u || !nf_v || (wt_k && p_wek && qb[2]);
+  (* keep = 1 *) wire tp_c0 = p_wek && (h_iss[2] ? ti_c : ms_c);
+  (* keep = 1 *) wire ld_c0 = h_iss[2] || nf_u || !nf_v || (wt_k && p_wek && qc[2]);
+  (* keep = 1 *) wire tp_c1 = p_wek && (h_iss[2] ? ti_c : ms_c);
+  (* keep = 1 *) wire ld_c1 = h_iss[2] || nf_u || !nf_v || (wt_k && p_wek && qc[2]);
+  (* keep = 1 *) wire tp_c2 = p_wek && (h_iss[2] ? ti_c : ms_c);
+  (* keep = 1 *) wire ld_c2 = h_iss[2] || nf_u || !nf_v || (wt_k && p_wek && qc[2]);
+  (* keep = 1 *) wire tp_c3 = p_wek && (h_iss[2] ? ti_c : ms_c);
+  (* keep = 1 *) wire ld_c3 = h_iss[2] || nf_u || !nf_v || (wt_k && p_wek && qc[2]);
+`ifdef VERILATOR
+`ifndef OPX_BREAK
+`ifndef OPI_BREAK
+  always_ff @(posedge clk) if (!rst) begin
+    if (h_ld != (nf_u || !nf_v || h_iss[0]) || h_iss[0] != h_iss[1] || h_iss[0] != h_iss[2] || {n_fma, n_fmb, n_fmc} != {n_fa, n_fb, n_fc})
+      $fatal(1, "cf_fpx c13: h_ld, the issue's copies or n_f's MLAB copy differ");
+    if (p_rdk != p_rd || p_wek != p_we) $fatal(1, "cf_fpx c14: the port's copies differ");
+    if (h_ld && ((h_iss[0] ? mi_a : ms_a) != (p_rd == n_fa) || (h_iss[0] ? mi_b : ms_b) != (p_rd == n_fb) || (h_iss[0] ? mi_c : ms_c) != (p_rd == n_fc)))
+      $fatal(1, "cf_fpx c13: the candidates' hit differs from the hit on n_f");
+  end
+`endif
+`endif
+`endif
   always_ff @(posedge clk) begin
-    oa <= h_ld ? ((p_we && p_rd == n_fa) ? p_val : rf_a[63:0]) : ((wt_k && p_we && p_rd == ha_n) ? p_val : oa);
-    ob <= h_ld ? ((p_we && p_rd == n_fb) ? p_val : rf_b[63:0]) : ((wt_k && p_we && p_rd == hb_n) ? p_val : ob);
-    oc <= h_ld ? ((p_we && p_rd == n_fc) ? p_val : rf_c[63:0]) : ((wt_k && p_we && p_rd == hc_n) ? p_val : oc);
-    os_a <= h_ld ? ((p_we && p_rd == n_fa) ? p_sv : !rf_a[64]) : ((wt_k && p_we && p_rd == ha_n) ? p_sv : os_a);
-    os_b <= h_ld ? ((p_we && p_rd == n_fb) ? p_sv : !rf_b[64]) : ((wt_k && p_we && p_rd == hb_n) ? p_sv : os_b);
-    os_c <= h_ld ? ((p_we && p_rd == n_fc) ? p_sv : !rf_c[64]) : ((wt_k && p_we && p_rd == hc_n) ? p_sv : os_c);
+    if (ld_a0) oa[15:0] <= tp_a0 ? p_val[15:0] : rf_a[15:0];
+    if (ld_a1) oa[31:16] <= tp_a1 ? p_val[31:16] : rf_a[31:16];
+    if (ld_a2) oa[47:32] <= tp_a2 ? p_val[47:32] : rf_a[47:32];
+    if (ld_a3) oa[63:48] <= tp_a3 ? p_val[63:48] : rf_a[63:48];
+    if (ld_a3) os_a <= tp_a3 ? p_sv : !rf_a[64];
+    if (ld_b0) ob[15:0] <= tp_b0 ? p_val[15:0] : rf_b[15:0];
+    if (ld_b1) ob[31:16] <= tp_b1 ? p_val[31:16] : rf_b[31:16];
+    if (ld_b2) ob[47:32] <= tp_b2 ? p_val[47:32] : rf_b[47:32];
+    if (ld_b3) ob[63:48] <= tp_b3 ? p_val[63:48] : rf_b[63:48];
+    if (ld_b3) os_b <= tp_b3 ? p_sv : !rf_b[64];
+    if (ld_c0) oc[15:0] <= tp_c0 ? p_val[15:0] : rf_c[15:0];
+    if (ld_c1) oc[31:16] <= tp_c1 ? p_val[31:16] : rf_c[31:16];
+    if (ld_c2) oc[47:32] <= tp_c2 ? p_val[47:32] : rf_c[47:32];
+    if (ld_c3) oc[63:48] <= tp_c3 ? p_val[63:48] : rf_c[63:48];
+    if (ld_c3) os_c <= tp_c3 ? p_sv : !rf_c[64];
+  end
+  always_ff @(posedge clk) begin
     // (c4) each select made for both candidates and chosen by h_ld last; the issue's own pending bit (the set) last of all
     pn_a <= h_ld ? (pnx_na || (p_set && h.rd == n_fa)) : (pnx_ha || (p_set && h.rd == ha_n));
     pn_b <= h_ld ? (pnx_nb || (p_set && h.rd == n_fb)) : (pnx_hb || (p_set && h.rd == hb_n));
@@ -768,10 +873,40 @@ module cf_fpx
   wire         cap  = sl_k && o_v && !u_k[o_p] && o_tag == sl_r;      // frS's result is on o_res
   // (c12) c11's registered case (out_stm, made in the units) taken out: it cost the double unit about 120 ALM for 0.13 ns
   // (NOTES 29.4); stfs's word of o_res is made here as in c10
-  logic [31:0] o_stfs;
-  ppc_fpu_ldst #(.PIPE(1'b0)) u_ostfs (.clk, .lfs_word(32'd0), .lfs_dbl(), .stfs_dbl(o_res), .stfs_en(1'b1), .stfs_word(o_stfs));
+  // (c13) stfs's word of o_res made here in fewer levels than ppc_fpu_ldst's (rc12_s2: out_res -> the case's compares ->
+  // scase (31 loads) -> the word -> cw0 -> fps_wd -> wb_sd, 9 levels, -2.97): the case without the 63-bit zero test (a zero
+  // has exponent 0, below 874, and the "below" case's word for it is {sign, 31 zeros}, case 0's word), and the denormal's
+  // shift read straight off the exponent's low five bits (874..895 are 864 + 10..31, 896 is 896 + 0: the shift 897 - e is
+  // 33 - e[4:0], or 1), so no subtraction comes before the shifter. Equal to ppc_fpu_ldst's stfs for every input
+  // (tools/stfs_eq.sv, every exponent with random fractions).
+  function automatic logic [31:0] stfs_f(input logic [63:0] d);
+    logic [10:0] e; logic [52:0] m, t; logic [22:0] dn; logic c0, c1, s873;
+    e = d[62:52]; m = {1'b1, d[51:0]};
+    c0 = e > 11'd896; c1 = !c0 && e >= 11'd874;
+    s873 = e == 11'd873 && d[51:0] != 52'd0;
+    dn = '0;
+    for (int k = 0; k < 32; k++)
+`ifdef SLW_BREAK
+      if (e[4:0] == 5'(k)) begin t = m >> ((k == 0) ? 1 : 32 - k); dn = t[51:29]; end      // (planted: the denormal's shift one short)
+`else
+      if (e[4:0] == 5'(k)) begin t = m >> ((k == 0) ? 1 : 33 - k); dn = t[51:29]; end
+`endif
+    stfs_f = c0 ? {d[63:62], d[58:29]} : c1 ? {d[63], 8'd0, dn} : {d[63], 30'd0, s873};
+  endfunction
+  (* keep = 1 *) wire [31:0] o_stfs = stfs_f(o_res);
   wire [31:0]  cw0 = sl_s ? o_stfs : sl_d ? o_res[63:32] : o_res[31:0];
   assign fps_wd = m2.p4 ? (cap ? o_res[31:0] : sl_w1) : (cap ? cw0 : sl_w0);
+  assign fps_cv = cap && !m2.p4 && sl_s;
+  assign fps_cw = o_stfs;
+  assign fps_rw = m2.p4 ? (cap ? o_res[31:0] : sl_w1) : (cap ? (sl_d ? o_res[63:32] : o_res[31:0]) : sl_w0);
+`ifdef VERILATOR
+  logic [31:0] o_stfs_r;
+  ppc_fpu_ldst #(.PIPE(1'b0)) u_ostfs (.clk, .lfs_word(32'd0), .lfs_dbl(), .stfs_dbl(o_res), .stfs_en(1'b1), .stfs_word(o_stfs_r));
+`ifndef SLW_BREAK
+  always_ff @(posedge clk) if (!rst && (o_stfs != o_stfs_r || fps_wd != (fps_cv ? fps_cw : fps_rw)))
+    $fatal(1, "cf_fpx c13: stfs's word or fps_wd's parts differ from ppc_fpu_ldst's / fps_wd");
+`endif
+`endif
   always_ff @(posedge clk) begin
     if (rst) begin sl_k <= 1'b0; sl_own <= 1'b0; end
     else begin
@@ -781,7 +916,15 @@ module cf_fpx
       if (cap) begin sl_k <= 1'b0; sl_w0 <= cw0; sl_w1 <= o_res[31:0]; end
 `endif
       if (iss && h.fp && h.st && h.cont) sl_own <= 1'b0;
-      if (iss && fps_slot && !h.cont) begin sl_k <= 1'b1; sl_r <= ha_n; sl_s <= h.fsg; sl_d <= h.fdw; sl_own <= h.fdw; end
+      if (iss && fps_slot && !h.cont) begin sl_k <= 1'b1; sl_own <= h.fdw; end
+`ifdef SLE_BREAK
+      if (!sl_k || iss) begin sl_r <= ha_n; sl_s <= h.fsg; sl_d <= h.fdw; end      // (planted: the slot's FPR and kind taken while it waits)
+`else
+      // (c14) the slot's FPR and kind follow the head while the slot is empty, so they hold the slotted store's at its issue
+      // as before without the issue in their enable (rc12_s1: h.db -> h_dm2 -> the issue's slot term (41 loads) -> sl_r /
+      // sl_s / sl_d, -2.11); they are read only while sl_k is set (cap, cw0), and no store is slotted while it is
+      if (!sl_k) begin sl_r <= ha_n; sl_s <= h.fsg; sl_d <= h.fdw; end
+`endif
       if (kill_all || kill_ex) sl_own <= 1'b0;
     end
   end
@@ -789,6 +932,7 @@ module cf_fpx
   always_ff @(posedge clk) if (!rst) begin
     if (m2_go && m2_v && m2.fp && m2.st && m2.frc && sl_k && !cap) $fatal(1, "cf_fpx c2: a slotted store moves into WB without its word");
     if (iss && fps_slot && !h.cont && cap) $fatal(1, "cf_fpx c2: a store slotted in the cycle its word comes");
+    if (iss && fps_slot && !h.cont && sl_k) $fatal(1, "cf_fpx c14: a store slotted while the slot waits for a word");
   end
   // synthesis translate_on
   always_ff @(posedge clk) begin

@@ -2467,3 +2467,24 @@ report's Ignored Assignments panel has no CPU line) and the RAM summary shows th
   seed -2.695 / -2.854 (s2), inside rc12's spread. Failing endpoints 2,908-3,165, the same body as rc12.
 - So a skeleton copied from one good fit does not carry that fit's quality onto other seeds; it narrows the search and
   the spread widened (2.70-3.81 against rc12's 2.63-2.99).
+
+### 30.5 Floorplan C: the double unit's DSP chain in the pocket's X54 column (cpu-ref/src/c12/anc_dsp54.qsf; measured)
+The double unit's four DSPs (the chain as one macro, Mult3~mac below Mult2~8) on X54 sites free in rc12_s1; nothing else
+anchored. It tests 29.10's untested direction: the double unit drawn to the pocket's left edge so the units' output
+register sits beside the FP issue's loads.
+
+| fit | chip ALM | CPU ALM | CPU setup s100 / s-40 / f100 / f-40 | failing s100 / s-40 | under -2.0 | boundary in / out (s100) | CPU hold, four corners | anchors ignored |
+|---|---:|---:|---|---|---:|---|---|---:|
+| rc12C_s1 | 41,259 | 13,126 | -2.768 / -2.562 / +1.737 / +2.723 | 3000 / 2623 | 101 | -2.170 / -1.673 | +0.226 / +0.100 / +0.175 / +0.127 | 0 |
+| rc12C_s2 | 41,284 | 13,168 | -3.837 / -3.395 / +0.999 / +2.077 | 3057 / 2602 | 124 | -4.252 / -1.755 | +0.233 / +0.163 / +0.136 / +0.118 | 0 |
+| rc12C_s3 | 41,181 | 13,062 | -2.774 / -2.882 / +1.540 / +2.565 | 3166 / 2578 | 55 | -1.966 / -2.142 | +0.157 / +0.096 / +0.131 / +0.083 | 0 |
+
+- **Three-seed worst -3.837 / -3.395 against rc12's -2.994 / -2.788: 0.84 / 0.61 ns worse.** Floorplan B (the 21 drivers at
+  LAB level) was to run only if C gained 0.3 ns or more: not run.
+- What moved: with the double unit in the pocket, the FP operand family no longer leads on any seed; what leads is the
+  integer side pushed out of its place: s1 f2_w -> d.fzd (the decode, 12 levels, -2.77), s2 wb_v -> tw_d (-3.84, 6
+  levels) and d_special -> c_cr (-3.42, 4 levels), s3 ex.fk -> crl_q (-2.77) and h.frt -> h.pc (-2.43). s1 alone is 0.23
+  better than rc12_s1, inside a seed's spread. The pocket has no room to give: whatever comes in, something else of the
+  CPU goes out (30.1), and the fitter's own choice (the double unit outside) is the cheaper one.
+- That closes the placement study (30.3-30.5): the fitter's options, a skeleton from a good fit and the one hard-block move
+  that 29.9 left open all leave the front where it is or make it worse. The method now is section 31's.

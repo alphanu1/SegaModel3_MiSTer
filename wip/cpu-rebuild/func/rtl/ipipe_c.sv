@@ -1765,11 +1765,16 @@ module ipipe
   (* ramstyle = "MLAB, no_rw_check" *) logic [UW-1:0] qm [0:7];
   logic [2:0] hp, wp;
   logic       h_v, qm_ne, undo_q;
+  // (c13) h.more's copy for cf_fpx's n_f alone (rc12_s1: h.more, 31 loads, 1.39 ns into n_f -> ob, -2.99)
+  (* dont_merge *) logic h_mf;
   // (cpu-func c1) a uop's FP numbers as cf_fpx reads them: frA or frS, frB, frC, frD
   function automatic logic [19:0] fnum(input uop_t u); fnum = {u.st ? u.rd : u.ra, u.rb, u.imm[10:6], u.rd}; endfunction
   (* ramstyle = "MLAB, no_rw_check" *) logic [19:0] qf [0:7];
   logic [19:0] xf;
   uop_t       h, x1, ex;
+  // (c14) EX's frD / crbD number again, for cf_fpx's FPSCR instruction alone (rc12: ex.rd, 62 loads, -> mtfsb's bit -> CR1
+  // -> crl_q, -2.12 to -2.34 on every seed)
+  (* dont_merge *) logic [4:0] ex_rdf;
   wire  [7:0] ex_fxm = fxm(ex);                 // (v45) mtcrf's mask in EX
   wire  [7:0] h_fxm = fxm(h);                   // (v89c) ... and in RR, for exm_q
   (* dont_merge *) logic [4:0] hr_a, hr_b, hr_s;   // the head's register fields again, for the GPR file alone
@@ -1833,6 +1838,9 @@ module ipipe
   wire [UW-1:0] hp0 = hpick(hl0, hk, he, hsw, hx, hd), hp1w = hpick(hl1, hk, he, hsw, hx, hd),
                 hp2 = hpick(hl2, hk, he, hsw, hx, hd), hp3 = hpick(hl3, hk, he, hsw, hx, hd);
   wire [UW-1:0] hn_w = {hp3[UW-1:Q3], hp2[Q3-1:Q2], hp1w[Q2-1:Q1], hp0[Q1-1:0]};
+  uop_t hn_u;
+  assign hn_u = uop_t'(hn_w);
+  wire        hn_mo = hn_u.more;      // (c13) the next head's step bit, for h_mf
   // the register fields' copies for the GPR file follow the same choice (a step changes only rS)
   wire [4:0] hn_ra = hl0 == 3'd1 ? ex.ra : hl0 == 3'd3 ? x1.ra : hl0 == 3'd4 ? dq.ra : hr_a;
   wire [4:0] hn_rb = hl1 == 3'd1 ? ex.rb : hl1 == 3'd3 ? x1.rb : hl1 == 3'd4 ? dq.rb : hr_b;
@@ -1861,6 +1869,7 @@ module ipipe
 `endif
     end
 `ifdef HL_OLD
+    h_mf <= h.more;      // (c13: not a copy in this form; HL_OLD is not checked against it)
     if (undo_q) begin h <= ex; hr_a <= ex.ra; hr_b <= ex.rb; hr_s <= ex.rs; ht_a <= tgq && ex.ra[4:2] == 3'd0; ht_b <= tgq && ex.rb[4:2] == 3'd0; ht_s <= tgq && ex.rs[4:2] == 3'd0; end
     // (v24) the head's contents on a flush are not read (the queue is emptied and the head reloads from the push), so
     // the head's own load does not wait for the flush: exc_q -> the head's read addresses was next to the line
@@ -1872,6 +1881,11 @@ module ipipe
     // (v44) the head's load as a coded choice (as v40's operand select): 0 keep, 1 EX's uop (undo), 2 the next step,
     // 3 the next entry, 4 the push; the code in four copies, each loading a quarter of the head
     h <= uop_t'(hn_w); hr_a <= hn_ra; hr_b <= hn_rb; hr_s <= hn_rs;
+`ifdef HMF_BREAK
+    h_mf <= (hl1 == 3'd2) ? h_mf : hn_mo;      // (planted: the copy not loaded on a step)
+`else
+    h_mf <= hn_mo;      // (c13)
+`endif
     if (hl0 != 3'd0 && hl0 != 3'd2) ht_a <= tgq && hn_ra[4:2] == 3'd0;
     if (hl1 != 3'd0 && hl1 != 3'd2) ht_b <= tgq && hn_rb[4:2] == 3'd0;
     if (hl2 != 3'd0) ht_s <= tgq && hn_rs[4:2] == 3'd0;
@@ -1939,6 +1953,10 @@ module ipipe
   (* keep = 1 *) wire issue_ek = h_v && !hz_q && run_ai && drain0_q && !fz;
 `endif
   assign issue_d = issue_dk;
+  // (c13) the issue for cf_fpx's operand registers alone, one copy an operand (8 kept LUTs of 16-17 loads each behind it)
+  (* keep = 1 *) wire issue_fa = h_v && !hz_q && run_ah && drain0_q && !fz;
+  (* keep = 1 *) wire issue_fb = h_v && !hz_q && run_ah && drain0_q && !fz;
+  (* keep = 1 *) wire issue_fc = h_v && !hz_q && run_ah && drain0_q && !fz;
 `ifdef COV38
   int cov38a, cov38b, cov38c, cov38d, cov38e, cov38f; logic cov_li;
   always_ff @(posedge clk) if (!rst) begin
@@ -2548,6 +2566,8 @@ module ipipe
   (* keep = 1 *) wire [3:0] crv_o = ex.crl ? (ex.mcf ? fv_a : {4{crl_r}}) : ex.mcf ? {so_q, ov_q, ca_q, 1'b0} : {2'b00, ex_rsv, so_q};
   logic        fps_slot;      // (c2) the store slot: the store issuing now goes slotted; M2's slotted store's word
   logic [31:0] fps_wd;
+  logic        fps_cv;        // (c13) fps_wd in parts: the word is stfs's conversion (fps_cw), else fps_rw
+  logic [31:0] fps_cw, fps_rw;
   logic [3:0] fp_crv;      // (cpu-func) an FP compare's, mcrfs's, or an Rc = 1 move's / FPSCR instruction's field (cf_fpx)
   wire  [3:0] ex_crv = (FP && ex.fp) ? fp_crv : c_pl ? {c_lt, c_gt, c_eq, so_q} : crv_o;
   // (v61) crl_q written by an enable made from registers only (run_c, ex_v, flq, ex.cmp / ex.crl), so the field's last
@@ -4804,6 +4824,14 @@ module ipipe
     case (sz) 2'd2: sdal = rv ? {v[7:0], v[15:8], v[23:16], v[31:24]} : v; 2'd1: sdal = rv ? {2{v[7:0], v[15:8]}} : {v[15:0], v[15:0]}; default: sdal = {4{v[7:0]}}; endcase
 `endif
   endfunction
+  // (c13) wb_sd's next value with stfs's conversion of o_res chosen last (one LUT after it), the rest kept a LUT of its own
+  // (rc12_s2: out_res -> the conversion -> cw0 -> fps_wd -> wb_sd, 9 levels, -2.97)
+  wire         fpsl_m2 = m2.fp && m2.st && m2.frc;
+  (* keep = 1 *) wire [31:0] wb_sdy = (FP && fpsl_m2) ? fps_rw : m2_fx ? sdal(wb_res, m2.sz, u_rv(m2)) : m2_sd;
+`ifdef VERILATOR
+  always_ff @(posedge clk) if (!rst && ((FP && fpsl_m2 && fps_cv) ? fps_cw : wb_sdy) != ((FP && fpsl_m2) ? fps_wd : m2_fx ? sdal(wb_res, m2.sz, u_rv(m2)) : m2_sd))
+    $fatal(1, "c13: wb_sd's next value in parts differs");
+`endif
   always_ff @(posedge clk) begin
     // the lookup's own registers follow the arrays' address
     if (ram_en) begin
@@ -4934,6 +4962,11 @@ module ipipe
           ex_kq <= {{16{ext_h}}, {8{ext_h && !h.sz[0]}}}; ex_clzq <= {6{clz_h}};
 `endif
         end
+`ifdef EBN_BREAK
+        ex_rdf <= h.ra;      // (planted: the copy from another field)
+`else
+        ex_rdf <= h.rd;
+`endif
         ex <= h; if (FP && h.fp && h.st) ex.frc <= fps_slot; op_x <= nx_x; op_y <= nx_y; op_s <= nx_s; op_xb <= nx_xb; op_yb <= nx_yb; op_xc <= nx_xc; op_yc <= nx_yc; op_xa <= nx_xa; op_ya <= nx_ya; op_xm <= nx_xm; op_ym <= nx_ym;      // (v58; v65 the fourth group)
   `ifdef MSX_BREAK
         sx_q <= nx_x[31]; sy_q <= nx_y[31];      // (planted: the halves' sign made for mulhwu too)
@@ -5131,7 +5164,7 @@ module ipipe
 `ifdef BRF_BREAK
         wb_hit <= hit; wb_sd <= m2_fx ? sdal(wb_res, m2.sz, 1'b0) : m2_sd;      // (planted: the retaken data of stwbrx / sthbrx not reversed)
 `else
-        wb_hit <= tx_f ? t_hit4 : hit; wb_sd <= (FP && m2.fp && m2.st && m2.frc) ? fps_wd : m2_fx ? sdal(wb_res, m2.sz, u_rv(m2)) : m2_sd;      // (c2) a slotted FP store's word
+        wb_hit <= tx_f ? t_hit4 : hit; wb_sd <= (FP && fpsl_m2 && fps_cv) ? fps_cw : wb_sdy;      // (c2) a slotted FP store's word (c13: stfs's conversion last)
 `endif
         wb_rw4 <= m2_dq4;   // (v21) the four ways' words as read; the hitting one is chosen in S_FM1, from registers
         wb_lane <= m2_lane;      // (v58) wb_dq4 above
@@ -5567,6 +5600,12 @@ module ipipe
 `endif
 `ifdef VERILATOR
   always_ff @(posedge clk) if (!rst && {run_ef, ex_vf, exc_qf, wb_excf, qm_nef} != {run_e, ex_v, exc_q, wb_exc, qm_ne}) $fatal(1, "c12: an FP issue copy of a control register differs");
+`ifndef HMF_BREAK
+  always_ff @(posedge clk) if (!rst && h_mf != h.more) $fatal(1, "c13: h.more's copy differs");
+`endif
+`ifndef EBN_BREAK
+  always_ff @(posedge clk) if (!rst && ex_v && ex_rdf != ex.rd) $fatal(1, "c14: EX's frD copy differs");
+`endif
 `endif
   // (cpu-func) the FP issue
   logic [31:0] fp_sd;
@@ -5574,20 +5613,26 @@ module ipipe
 `ifdef CF_FP
     // (c1) the uop that becomes the head if the head changes, its FP numbers: one LUT from registers
     // (c11) qm_ne chosen last (rc10: qm_ne -> n_f, two LUTs, -> the FPR file's MLAB read -> ob, -2.70)
-    wire [19:0] n_f0 = undo_q ? fnum(ex) : !h_v ? fnum(d) : h.more ? fnum(h) : fnum(d);
-    wire [19:0] n_f1 = undo_q ? fnum(ex) : !h_v ? fnum(d) : h.more ? fnum(h) : xf;
+    wire [19:0] n_f0 = undo_q ? fnum(ex) : !h_v ? fnum(d) : h_mf ? fnum(h) : fnum(d);
+    wire [19:0] n_f1 = undo_q ? fnum(ex) : !h_v ? fnum(d) : h_mf ? fnum(h) : xf;
     wire [19:0] n_f = qm_nef ? n_f1 : n_f0;
+    // (c13) the FPR file's read numbers on their own copy (rc12_s1: n_f[13]~19, 71 loads: the MLABs and the compares)
+    (* keep = 1 *) wire [14:0] n_fm = qm_nef ? n_f1[19:5] : n_f0[19:5];
+    wire [19:0] fn_ex = fnum(ex), fn_d = fnum(d);
 `ifdef VERILATOR
     always_ff @(posedge clk) if (!rst && h_v && qm_ne && !undo_q && xf != fnum(x1)) $fatal(1, "x1's FP numbers (xf) differ from the entry's");
 `endif
     cf_fpx u_fpx (.clk, .rst, .h, .fz, .iss(issue && run_b && !m2_ud), .ex, .ex_v(ex_vf), .ex_go(run_c && ex_live), .ex_sd(fp_sd), .ex_crv(fp_crv),
                   .h_ld(undo_q || issue_d || !h_v), .h_v, .n_fa(n_f[19:15]), .n_fb(n_f[14:10]), .n_fc(n_f[9:5]), .n_rd(n_f[4:0]),
+                  .h_iss({issue_fc, issue_fb, issue_fa}), .nf_u(undo_q), .nf_v(h_v), .nf_m(h_mf), .nf_q(qm_nef),
+                  .nk_ex(fn_ex[19:5]), .nk_d(fn_d[19:5]), .nk_x(xf[19:5]), .n_fma(n_fm[14:10]), .n_fmb(n_fm[9:5]), .n_fmc(n_fm[4:0]),
+                  .fps_cv, .fps_cw, .fps_rw, .ex_bn(ex_rdf),
                   .m1, .m2, .m1_v, .m2_v, .wb_v, .fps_slot, .fps_wd, .m2_go(run_ef),
                   .kill_ex(redir_q), .kill_all(exc_qf), .wb_go(run_ef && wb_v && !wb_excf), .wb, .wb_w(wb_res), .fpw_rdy, .fpw_cr1,
                   .fw_en, .fw_idx, .fw_val, .fpscr_o(fpscr), .fp_idle);
 `endif
   end else begin : g_nofp
-    assign fps_slot = 1'b0; assign fps_wd = 32'd0;
+    assign fps_slot = 1'b0; assign fps_wd = 32'd0; assign fps_cv = 1'b0; assign fps_cw = 32'd0; assign fps_rw = 32'd0;
     assign fz = 1'b0; assign fp_sd = 32'd0; assign fp_crv = 4'd0; assign fpw_rdy = 1'b0; assign fpw_cr1 = 4'd0;
     assign fw_en = 1'b0; assign fw_idx = 5'd0; assign fw_val = 64'd0; assign fpscr = 32'd0; assign fp_idle = 1'b1;
   end endgenerate
