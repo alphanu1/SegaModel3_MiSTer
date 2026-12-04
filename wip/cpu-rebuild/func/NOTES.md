@@ -2354,3 +2354,97 @@ The pocket is X 50-89, Y 0-29 (the HPS above it). Cells of every kind, from each
   at slow 100) after the change of method to fan-out copies, and the third method (anchors) cannot be applied to the
   DSPs that matter and points the wrong way. Per the stop rules I stop here and leave the choice of the next method to
   the author (the Handover lists what is open).
+
+## 30. Placement alone: how far node anchors and the fitter's own options take c12 (2026-12-04, night)
+Method (the third of 29's Handover): c12's RTL unchanged (cpu-ref/src/c12, md5 as rc12), only qsf lines added through
+cpu-ref/tools/reffit2.sh's XQSF. Each anchor set is a file in cpu-ref/src/c12/ (anc_*.qsf, side_*.qsf). Fits in
+cpu-func-brd/fits. The reference is rc12_s1..3 (29.7). New tools: cpu-ref/tools/anc.py (anchors from a kept fit's site list,
+with the qsf's full names rebuilt from the fit report's hierarchy column), cpu-ref/tools/fo.tcl (a register's loads and their
+sites in a kept fit).
+
+### 30.1 Where the CPU can go (kept databases rc12_s1, rc10_s1, refT_s1; measured)
+Occupancy of rc12_s1 by 10 x 5 LAB blocks (hundreds of LAB / MLAB / FF cells, the main owner, the CPU's share in tenths;
+C ipipe, F cf_fpx's own, D the double unit, S the single unit, V conversion, Q divider, E estimate; g geometry, r raster,
+s SDRAM, b bus, v tile generator, o other):
+
+```
+Y25   .    10g0  11g0  10o0   9b0   9C7  11C9  11C9  10C9
+Y20   .     2g0  12v0  11b0   8b2   9C9  11C9  12C9  10C9
+Y15   .     8s0  11o0  11o0  10C5   8C9  11C9  10C9  10C9
+Y10   0o0   8o1  10o2  11Q5   9V8   8F9  11C9  11C9   8C9
+Y 5   0D9   8D9   8D9   8D9   8V9  10F9  11F9   9C9   7C9
+Y 0   .     7D9   7D9   4D9   5E9   9S9  10S9   7S9   8S9
+    X0    X10   X20   X30   X40   X50   X60   X70   X80
+```
+(Y 30 and up: the HPS over X 50-89; geometry, raster, texture and the rest over X 0-49.)
+
+| region | LAB + MLAB sites | rc12_s1 CPU / other cells | refT_s1 (today's) CPU / other | rc10_s1 CPU / other |
+|---|---:|---|---|---|
+| the pocket X 50-89, Y 0-29 | 753 + 232 | 24,010 / 455 | 24,167 / 383 | 22,979 / 463 |
+| the bottom strip X 0-49, Y 0-9 | 232 + 69 | 6,014 / 71 | 4,161 / 2,164 | 6,850 / 16 |
+| the left X 0-49, Y 10-29 | 517 + 154 | 2,629 / 13,510 (geometry, SDRAM, bus, tile gen., SDRAM 2) | 4,968 / 11,291 | 2,824 / 12,443 |
+| left bottom quarter X 0-49, Y 0-29 | 749 + 223 | 8,643 / 13,581 | 9,129 / 13,455 | 9,674 / 12,459 |
+
+- **No other home is bigger.** The left bottom quarter (beside the pocket, under geometry) has 972 LAB sites against the
+  pocket's 985: the same size, and the CPU (32,905 cells, about 1,350 LABs at the pocket's density) is 137 % of either.
+  Any placement of this CPU is the pocket plus about 35 % of it somewhere else; the fitter's choice is the pocket plus the
+  bottom strip, which holds nearly nothing else (71 cells), so the strip is the cheapest overflow there is.
+- **DSP columns.** X 20 and X 32 from Y 14 up are the rest of the chip's (33 + 33 DSPs); X 32 Y 2-8 is the double unit's
+  chain; the pocket has X 54 (CPU: the multiply's three at Y 14-18, the estimate at Y 4; Y 2 and 6-12 free) and X 86
+  (only the single unit at Y 4). Today's core puts its double unit at X 86 Y 10-16 and its multiply at X 54,
+  every DSP in the pocket, and spreads its D-cache, multiply logic and part of its core out instead (29.9).
+- **The failing paths are inside the pocket, not across its edge.** Each failing CPU endpoint of rc12_s1 (cpu_worst.txt,
+  one path an endpoint) located by both ends' sites:
+
+| endpoints | pocket to pocket | pocket to left | pocket to strip | others | ends' distance p10 / p50 / p90 (LABs) |
+|---|---:|---:|---:|---:|---|
+| under -1.5 ns (447 located) | 356 (worst -2.994) | 73 (-1.830) | 11 (-1.796) | 7 (-1.847) | 3 / 12 / 33 |
+| all failing (2,767 located) | 2,358 | 336 | 37 | 36 | 4 / 12 / 30 |
+| rc10_s1 under -1.5 (555) | 506 (-2.907) | 31 (-2.029) | 15 (-2.405) | 3 (-2.246) | 3 / 10 / 28 |
+
+  Every rc12_s1 endpoint worse than -1.85 ns has both ends in the pocket. The FP units' crossing (29.9's reading) is real
+  for some families on some seeds (out_res -> wb_sd -2.97 on rc12_s2), but on s1 the front is the pocket's own spread:
+  the leader h.more (X 70 Y 10) -> ob (X 55-65, Y 3-7), 6 levels, 7.0 ns of route against 2.7 of cells.
+- **Sources of the failing endpoints (rc12_s1, under -1.0: 1,227 endpoints from 97 registers).** Six registers start 727
+  of them: fpscr_q[5]~DUPLICATE 147, ex.fzd[3] 139, h.more 131, pn_a 117, wb_ea[12] 114, ma_ph.01~DUPLICATE 79. Their sites
+  against their failing endpoints' median site: h.more 12 LABs, pn_a 6, wb_ea 4, ma_ph 4, fpscr_q dup 15, ex.fzd[3] 34
+  (its failing endpoints are the divider's and conversion port's at X 33-37, the strip). The worst-slack ones (h.more,
+  pn_a, h.db) sit within 6-12 LABs of the median of their failing loads and 19-24 from the farthest: the fitter has put
+  them between their load groups, not off to one side.
+
+### 30.2 Why the paths are slow: fan-out, not distance (rc12_s1's kept database, tools/hops.tcl 300 -1.8; measured)
+The 197 CPU paths under -1.8 ns at slow 100: 1,480 routed hops, 1,190 ns of route. By the driver's fan-out and the hop's
+length (|dX| + |dY| in LABs), count / route / ns a hop:
+
+| fan-out \ length | 0-2 | 3-6 | 7-15 | over 15 |
+|---|---|---|---|---|
+| 1-4 | 566 / 273 ns / 0.48 | 42 / 38 / 0.89 | 27 / 55 / 2.04 | 10 / 18 / 1.79 |
+| 5-16 | 108 / 58 / 0.53 | 77 / 61 / 0.80 | 36 / 54 / 1.50 | 11 / 18 / 1.68 |
+| 17-64 | 148 / 185 / 1.25 | 93 / 94 / 1.01 | 2 / 4 / 2.23 | 1 / 2 / 1.55 |
+| over 64 | 94 / 40 / 0.42 | 194 / 198 / 1.02 | 71 / 92 / 1.29 | 0 |
+
+- Hops from drivers of 17 or more loads carry 615 of the 1,190 ns (52 %), and nearly all of them are **short** (0-6 LABs)
+  at 1.0-1.25 ns each, against 0.48 ns for a hop of few loads over the same distance. Hops longer than 6 LABs carry 243 ns
+  (20 %). A net that must reach 30-70 sinks in several LABs costs about a nanosecond wherever its driver stands.
+- The leader, read hop by hop: h.more (X70 Y10, 31 loads) 1.39 -> n_f[15]~1 (18) 1.04 -> n_f[13]~19 (71) 0.89 -> pnx_f 0.23,
+  0.80 -> os_b~0 (66) 1.18 -> ob[28]~0 (65: the enable of the 64 ob registers) 1.49 -> ob at X57 Y6. Every cell of it is in
+  X 66-70, Y 5-10; only the last hop crosses 9 columns, to the ob bank. Five of the six hops are 31-71 loads.
+- Drivers against their loads (cpu-ref/tools/fo.tcl, then fob.py: the LAB that makes the farthest load nearest): of the 93
+  registers that start rc12_s1's failing endpoints, the leaders already sit at that LAB or within a LAB or two of it
+  (h.more 7 -> 7, pn_a 0, by_a / by_b 9 -> 8, h.db[3] 3 -> 2, qm_nef 2 -> 1, f2_w[10] 9 -> 7). The ones that would gain are
+  registers whose inputs are what holds them (wb_sd: 28-38 LABs from its farthest load, placed beside out_res, its source;
+  ex.fk 36 -> 20, run_e 23 -> 14, wb_y 25 -> 19, msr_q 22 -> 13), and their paths are -1.3 to -2.0, not the front.
+
+### 30.3 The fitter's options (seed 1; measured)
+
+| fit | chip ALM | CPU ALM | CPU setup s100 / s-40 / f100 / f-40 | failing s100 / s-40 | under -2.0 | boundary in / out (s100) | CPU hold, four corners | anchors ignored |
+|---|---:|---:|---|---|---:|---|---|---:|
+| rc12_s1 (reference) | 41,187 | 13,089 | -2.994 / -2.601 / +1.614 / +2.545 | 3034 / 2628 | 138 | -1.824 / -1.826 | +0.276 / +0.173 / +0.148 / +0.112 | - |
+| rc12pm2_s1 (PLACEMENT_EFFORT_MULTIPLIER 2) | 41,187 | 13,089 | -2.850 / -2.715 / +1.462 / +2.480 | 3395 / 2868 | 114 | -2.130 / -1.694 | +0.324 / +0.165 / +0.165 / +0.130 | - |
+| rc12pm4_s1 (PLACEMENT_EFFORT_MULTIPLIER 4) | 41,187 | 13,089 | -2.994 / -2.601 / +1.614 / +2.545 | 3034 / 2628 | 138 | -1.824 / -1.826 | +0.276 / +0.173 / +0.148 / +0.112 | - |
+| rc12ar_s1 (FITTER_AGGRESSIVE_ROUTABILITY_OPTIMIZATION ALWAYS) | 41,214 | 13,088 | -4.745 / -4.441 / +0.540 / +1.658 | 4123 / 3487 | 576 | -1.740 / -1.884 | +0.262 / +0.139 / +0.141 / +0.095 | - |
+
+- **The multiplier is already 4.** High Performance Effort sets it to 4.0 by itself (rc12_s1's fit report: "Placement Effort
+  Multiplier 4.0"; rc12pm2's: "default for this mode is 4.0"). rc12pm4_s1 is rc12_s1 to the picosecond. Setting 2 lowers it:
+  a different placement, +0.14 at slow 100 and -0.11 at slow -40, which is one seed's scatter. Not a lever.
+- **Aggressive routability always is 1.7 ns worse** (the mode's default is "automatically"). Not taken to three seeds.
