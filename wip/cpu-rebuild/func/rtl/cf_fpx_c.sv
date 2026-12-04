@@ -568,7 +568,7 @@ module cf_fpx
 `ifdef FPD_BREAK
   assign p_set = iss && h_wr && k_fpr(h) && !h.ld;      // (planted: a load's FPR not pending)
 `else
-  assign p_set = iss && h_wr && k_fpr(h);
+  assign p_set = iss && h_wr && h.fzd[6];      // (c9) the decode's bit (k_fpr of the head)
 `endif
   // (c4) pend_pre: the next value but the issue's set (no issue happens in a flush's cycle, so the set comes last)
   always_comb begin

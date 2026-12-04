@@ -398,7 +398,11 @@ module ipipe
   logic [19:0] il_pg;                      // the page being translated (EA[0-19])
   logic [31:0] msr_q, srr0_q, srr1_q;      // (v30) committed at WB; IR = MSR[5], DR = MSR[4]
   assign       vip = (BUS && msr_q[6]) ? 30'h3FFC_0000 : 30'd0;
-  logic [3:0][31:0] sprg_q;
+  logic [3:0][31:0] sprg_q;      // (c10: simulation's reference only; the reads come from the MLABs below)
+  // (c10) SPRG0-3 in two small MLABs (one a read port: EX's mfspr and M1's), written as sprg_q was: 128 registers and two
+  // 4:1 muxes of 32 bits out, two MLABs in
+  (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] sprg_e [0:3];
+  (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] sprg_m [0:3];
   wire         msr_dr = msr_q[4], msr_ir = msr_q[5];
   // (v56) MSR[PR] (bit 14) picks the segment's key: Kp in user state, Ks in supervisor (PEM 7.5.4, table 7-17: key = (Kp & MSR[PR])
   // | (Ks & !MSR[PR])), for fetches, loads, stores and the TLB misses' SRR1[KEY] (603e table 4-17), as today's core
@@ -2775,30 +2779,23 @@ module ipipe
     dbat_hit = valid && &ok;
   endfunction
   wire  [19:0] eah = op_xc[31:12] + op_yc[31:12] + {18'd0, ram_s[13:12]};      // EA[31:12] of a load or store
-  // (c7) the DBATs' compare with the low add's carry chosen last. dbat_hit took its run's lowest bit from eah, which is
-  // the low add (ram_s, behind the replay's choice) chained into the page add (rc6_s1: rpl_ea_q -> ram_s -> eah -> the
-  // lowest bit -> bh_n -> lk_bat, three carry chains, -3.36 ns, the lead on two seeds). Here the page add is made for each
-  // carry the low part can give (0, 1, 2: 4095 + 4095 + 1 + 4 < 3 x 4096) straight from EX's registers, each BAT's lowest
-  // bit is tested on all three, and ram_s[13:12] picks one at the end; the other bits stay carry-free.
-  wire  [19:0] eh0 = op_xc[31:12] + op_yc[31:12], eh1 = op_xc[31:12] + op_yc[31:12] + 20'd1, eh2 = op_xc[31:12] + op_yc[31:12] + 20'd2;
-  function automatic logic dbat_cf(input logic [31:17] x, input logic [31:17] y, input logic [14:0] bepi, input logic [10:0] bl,
-                                   input logic valid);      // every compared bit but the run's lowest, carry-free
-    logic [14:0] um, rs, ok, gx;
-    um = {4'b1111, ~bl};
-    for (int j = 0; j < 15; j++) begin
-      rs[j] = um[j] && (j == 0 || !um[(j + 14) % 15]);
-      gx[j] = (x[17 + j] & y[17 + j]) | ((x[17 + j] ^ y[17 + j]) & ~bepi[j]);
-    end
-    for (int j = 0; j < 15; j++) ok[j] = !um[j] || rs[j] || ((x[17 + j] ^ y[17 + j] ^ bepi[j]) == gx[(j + 14) % 15]);
-    dbat_cf = valid && &ok;
-  endfunction
-  function automatic logic dbat_lo(input logic [14:0] sm, input logic [14:0] bepi, input logic [10:0] bl);      // the run's lowest bit
-    logic [14:0] um; logic r;
-    um = {4'b1111, ~bl}; r = 1'b0;
-    for (int j = 0; j < 15; j++) if (um[j] && (j == 0 || !um[(j + 14) % 15]) && sm[j] == bepi[j]) r = 1'b1;
-    dbat_lo = r;
-  endfunction
-  logic [3:0]  uhs, bhs, bhr;      // the entries / the DBATs that hold the real EA (EX); the DBATs for the replay's EA
+  // (c9) the DBATs' compare as two whole compares, chosen by the carry last (NOTES 14, form (a)): EA[31:17] made from EX's
+  // registers twice, x + y and x + y + 1 (one chain each, 15 bits; the + 1 by a 1 on both operands' ends), each compared
+  // under BL against every BEPI as bat_match does, and the carry into bit 17 (the low add's top bits through bits 12-16)
+  // choosing in the last LUT. A carry of 2 into bit 17 comes only with ram_s[13] (a double's second word carrying 2 into
+  // the page), whose lookup has no page and is replayed (lk_c2). c7's form kept dbat_hit's carry-free tests and took the
+  // run's lowest bit from three 20-bit sums, which Quartus chained (rc8_s1: op_yc -> Add53 -> Add56 -> the lowest bit ->
+  // bh_n -> lk_bat, -3.19; rc8_s2 -3.42); today's core gets one chain by folding the + 4 into op_c at its register.
+  wire  [14:0] bs0 = op_xc[31:17] + op_yc[31:17];
+  wire  [15:0] bs1x = {op_xc[31:17], 1'b1} + {op_yc[31:17], 1'b1};
+  wire  [14:0] bs1 = bs1x[15:1];
+  wire  [6:0]  c17s = {2'b00, op_xc[16:12]} + {2'b00, op_yc[16:12]} + {5'd0, ram_s[13:12]};
+`ifdef BCS_BREAK
+  wire         c17 = 1'b0;      // (planted: the low add's carry not taken)
+`else
+  wire         c17 = |c17s[6:5];
+`endif
+  logic [3:0]  uhs, bhs, bhr, bh0, bh1;      // (c10) bh0 / bh1: the DBATs' compares on x + y and on x + y + 1      // the entries / the DBATs that hold the real EA (EX); the DBATs for the replay's EA
   always_comb for (int e = 0; e < 4; e++) begin
 `ifdef UHS_BREAK
     uhs[e] = TX && du_v[e] && du_m[e] == du_cur && sum_is(op_xc[31:12], op_yc[31:12], du_pg[e], 1'b0);      // (planted: the carry into the page left out)
@@ -2808,13 +2805,9 @@ module ipipe
 `ifdef BHS_BREAK
     bhs[e] = TX && msr_dr && bat_match(op_xc[31:17], db_bepi[e], db_bl[e], bvld(db_v[e], db_vp[e]));      // (planted: the base register's block)
 `else
-`ifdef BCS_BREAK
-    bhs[e] = TX && msr_dr && dbat_cf(op_xc[31:17], op_yc[31:17], db_bepi[e], db_bl[e], bvld(db_v[e], db_vp[e])) &&
-             dbat_lo(eh0[19:5], db_bepi[e], db_bl[e]);      // (planted: the low add's carry not taken)
-`else
-    bhs[e] = TX && msr_dr && dbat_cf(op_xc[31:17], op_yc[31:17], db_bepi[e], db_bl[e], bvld(db_v[e], db_vp[e])) &&
-             (ram_s[13] ? dbat_lo(eh2[19:5], db_bepi[e], db_bl[e]) : ram_s[12] ? dbat_lo(eh1[19:5], db_bepi[e], db_bl[e]) : dbat_lo(eh0[19:5], db_bepi[e], db_bl[e]));
-`endif
+    bh0[e] = TX && msr_dr && bat_match(bs0, db_bepi[e], db_bl[e], bvld(db_v[e], db_vp[e]));
+    bh1[e] = TX && msr_dr && bat_match(bs1, db_bepi[e], db_bl[e], bvld(db_v[e], db_vp[e]));
+    bhs[e] = c17 ? bh1[e] : bh0[e];
 `endif
     bhr[e] = TX && msr_dr && bat_match(rpl_ea_q[31:17], db_bepi[e], db_bl[e], bvld(db_v[e], db_vp[e]));
   end
@@ -2854,9 +2847,22 @@ module ipipe
   logic [19:0] m2_vt, m2_pa;
   logic        m2_wi, m2_wg;
   logic [1:0]  lk_bn;
+  // (c9) the EA's page bits M1 reads for its page, a copy of lk_ea's of their own (rc8_s1: lk_ea -> lk_pau -> the tag
+  // compare -> m2_okb, -2.96, 5 ns of route in one hop)
+  (* dont_merge *) logic [31:12] lk_eap;
+  // (c10) c9's lk_bpb / lk_bms (the BAT's page base and BL as lookup registers) are out again: behind the compare and the
+  // priority they led rc9_s1 (op_xc -> lk_bpb, -3.89)
+`ifdef VERILATOR
+  always_ff @(posedge clk) if (!rst && TX && m1_v && (m1.ld || m1.st) && lk_eap != lk_ea[31:12])
+    $fatal(1, "c9: M1's copy of the lookup's page differs from lk_ea");
+`endif
   logic [3:0]  lk_bm;      // the DBATs that matched (the walk's, in M1)
   wire  [3:0]  uh_n = rp_on_q ? uhr : uhs, bh_n = rp_on_q ? bhr : bhs;
-  wire  [1:0]  bn_n = bh_n[0] ? 2'd0 : bh_n[1] ? 2'd1 : bh_n[2] ? 2'd2 : 2'd3;
+  // (c10) the OR and the priority made on each compare set and chosen last by the replay and the carry (rc9_s1: the
+  // compare -> c17's choice -> bh_n's replay choice -> the OR -> lk_bat, 8 LUTs behind the add, -3.12)
+  function automatic logic [1:0] bpri(input logic [3:0] b); bpri = b[0] ? 2'd0 : b[1] ? 2'd1 : b[2] ? 2'd2 : 2'd3; endfunction
+  wire  [1:0]  bn_n = rp_on_q ? bpri(bhr) : c17 ? bpri(bh1) : bpri(bh0);
+  wire         ba_n = rp_on_q ? |bhr : c17 ? |bh1 : |bh0;
   wire         c2_n = !rp_on_q && ram_s[13];
   // "a load may use the page" is made in M1 from the lookup's registers (the BAT's PP by its number), not in EX behind
   // the compares (op_xc -> the BAT compare -> its number -> PP -> lk_pv was seven levels, -2.57 ns in the first fit)
@@ -3151,7 +3157,11 @@ module ipipe
 `else
   // (TLBX) by the kind: the EA's page in real mode; a BAT's BRPN with the EA's bits under BL; an entry's page
   wire  [19:0] lk_pau = !TX ? du_pa[lk_ue] : lk_real ? lk_ea[31:12] :
-                        lk_bat ? {(db_brpn[lk_bn] & ~{4'd0, db_bl[lk_bn]}) | (lk_ea[31:17] & {4'd0, db_bl[lk_bn]}), lk_ea[16:12]} : du_pa[lk_ue];
+`ifdef BPB_BREAK
+                        lk_bat ? {db_brpn[lk_bn] & ~{4'd0, db_bl[lk_bn]}, lk_eap[16:12]} : du_pa[lk_ue];      // (planted: the EA's bits under BL not taken)
+`else
+                        lk_bat ? {(db_brpn[lk_bn] & ~{4'd0, db_bl[lk_bn]}) | (lk_eap[31:17] & {4'd0, db_bl[lk_bn]}), lk_eap[16:12]} : du_pa[lk_ue];
+`endif
 `endif
   logic [3:0][6:0] m1_h4;
   always_comb for (int k = 0; k < 4; k++) begin
@@ -3456,7 +3466,7 @@ module ipipe
       6'd37: spr_c = hid0_q; 6'd38: spr_c = hid1_q; 6'd39: spr_c = iabr_q; 6'd40: spr_c = ear_q; 6'd41: spr_c = tb_q[31:0]; 6'd42: spr_c = tb_q[63:32];
       6'd43: spr_c = pvr_alt ? PVRB : PVRA; 6'd46: spr_c = rsr[m1.srk == 2'd2 ? m1_y[31:28] : m1.sh[3:0]];
       6'd16, 6'd17, 6'd18, 6'd19, 6'd20, 6'd21, 6'd22, 6'd23, 6'd24, 6'd25, 6'd26, 6'd27, 6'd28, 6'd29, 6'd30, 6'd31: spr_c = batm[m1.sprn[3:0]];
-      default: spr_c = sprg_q[m1.sprn[1:0] ^ 2'd2];
+      default: spr_c = sprg_m[m1.sprn[1:0] ^ 2'd2];
     endcase
 `ifdef SPR_BREAK
     spr_rd = (wb_v && !wb_exc && wb.spw && sq_w1) ? wb_y : spr_c;
@@ -3505,7 +3515,7 @@ module ipipe
       6'd37: spx_c = hid0_q; 6'd38: spx_c = hid1_q; 6'd39: spx_c = iabr_q; 6'd40: spx_c = ear_q;
       6'd43: spx_c = pvr_alt ? PVRB : PVRA; 6'd46: spx_c = rsr[ex.srk == 2'd2 ? op_yb[31:28] : ex.sh[3:0]];
       6'd16, 6'd17, 6'd18, 6'd19, 6'd20, 6'd21, 6'd22, 6'd23, 6'd24, 6'd25, 6'd26, 6'd27, 6'd28, 6'd29, 6'd30, 6'd31: spx_c = batm[ex.sprn[3:0]];
-      default: spx_c = sprg_q[ex.sprn[1:0] ^ 2'd2];
+      default: spx_c = sprg_e[ex.sprn[1:0] ^ 2'd2];
     endcase
   end
   // WB's writer of EX's SPR leaving at this edge (the commit case's own set: no MSR, DEC, CR or XER through spw)
@@ -3768,7 +3778,9 @@ module ipipe
   // three partial compares, each entry's RPN against the four tags in halves (RAM against RAM, two levels), the
   // entries' low parts, the segment register, the DBATs that matched. x_m2: they are M2's uop's (a replay's read takes
   // them for WB's uop); x_c2: the lookup's carry of 2 (not exact: the replay's is)
-  logic [2:0]  x_c0, x_c1;
+  // (c9) each way's three compares ANDed into the register (was three bits and the AND behind it: rc6-rc8 x_c0 / x_c1 ->
+  // u_h* -> t_hit4 -> wb_hit / sh_q, -2.8 to -3.2, 8-9 levels)
+  logic        x_c0, x_c1;
   logic [26:0] x_d0, x_d1;
   logic [31:0] x_sr;
   logic [3:0]  x_bh, x_t0a, x_t0b, x_t1a, x_t1b;
@@ -3776,14 +3788,14 @@ module ipipe
   wire  [31:0] sr_m1 = dsr[lk_ea[31:28]];
   always_ff @(posedge clk) if (TX && (run_d || sh_q[S_RDB])) begin
 `ifdef XCV_BREAK
-    x_c0 <= {dt0_q[61:50] == sr_m1[23:12], dt0_q[49:38] == sr_m1[11:0], dt0_q[37:27] == lk_ea[27:17]};      // (planted: way 0's V not looked at)
+    x_c0 <= &{dt0_q[61:50] == sr_m1[23:12], dt0_q[49:38] == sr_m1[11:0], dt0_q[37:27] == lk_ea[27:17]};      // (planted: way 0's V not looked at)
 `else
-    x_c0 <= {dt0_q[62] && dt0_q[61:50] == sr_m1[23:12], dt0_q[49:38] == sr_m1[11:0], dt0_q[37:27] == lk_ea[27:17]};
+    x_c0 <= &{dt0_q[62] && dt0_q[61:50] == sr_m1[23:12], dt0_q[49:38] == sr_m1[11:0], dt0_q[37:27] == lk_ea[27:17]};
 `endif
 `ifdef XCA_BREAK
-    x_c1 <= {dt1_q[62] && dt1_q[61:50] == sr_m1[23:12], dt1_q[49:38] == sr_m1[11:0], 1'b1};      // (planted: way 1's EA[4-14] not compared)
+    x_c1 <= &{dt1_q[62] && dt1_q[61:50] == sr_m1[23:12], dt1_q[49:38] == sr_m1[11:0], 1'b1};      // (planted: way 1's EA[4-14] not compared)
 `else
-    x_c1 <= {dt1_q[62] && dt1_q[61:50] == sr_m1[23:12], dt1_q[49:38] == sr_m1[11:0], dt1_q[37:27] == lk_ea[27:17]};
+    x_c1 <= &{dt1_q[62] && dt1_q[61:50] == sr_m1[23:12], dt1_q[49:38] == sr_m1[11:0], dt1_q[37:27] == lk_ea[27:17]};
 `endif
     x_d0 <= dt0_q[26:0]; x_d1 <= dt1_q[26:0]; x_sr <= sr_m1; x_bh <= lk_bm; x_m2 <= run_d; x_c2 <= lk_c2;
     for (int k = 0; k < 4; k++) begin
@@ -3795,7 +3807,7 @@ module ipipe
 `endif
     end
   end
-  wire         u_h0 = &x_c0, u_h1 = &x_c1;
+  wire         u_h0 = x_c0, u_h1 = x_c1;
   logic [31:0] t_srq, t_srq_m;
   logic [3:0]  t_bh;
   logic        t_bany, t_hit, t_hw;
@@ -4745,6 +4757,18 @@ module ipipe
   // ------------------------------------------------------------------------------------------------ the train
   logic        wb_crw; logic [3:0] wb_crv, wb_cbm; logic [2:0] wb_crf; logic wb_xw, wb_dec; logic [2:0] wb_xv;
   logic [31:0] wb_y;
+  wire         sg_wx = run_e && wb_v && !wb_exc && wb.spw && (wb.sprn == 6'd2 || wb.sprn == 6'd3 || wb.sprn == 6'd4 || wb.sprn == 6'd5);
+`ifdef SGW_BREAK
+  always_ff @(posedge clk) if (!rst && sg_wx) begin sprg_e[wb.sprn[1:0]] <= wb_y; sprg_m[wb.sprn[1:0]] <= wb_y; end      // (planted: the index not turned)
+`else
+  always_ff @(posedge clk) if (!rst && sg_wx) begin sprg_e[wb.sprn[1:0] ^ 2'd2] <= wb_y; sprg_m[wb.sprn[1:0] ^ 2'd2] <= wb_y; end
+`endif
+`ifdef VERILATOR
+`ifndef SGW_BREAK
+  always_ff @(posedge clk) if (!rst) for (int k = 0; k < 4; k++) if (sprg_e[k] != sprg_q[k] || sprg_m[k] != sprg_q[k])
+    $fatal(1, "c10: SPRG%0d in the MLABs differs from the registers", k ^ 2);
+`endif
+`endif
   function automatic logic [3:0] lanes(input logic [1:0] sz, input logic [1:0] bo);
     case (sz) 2'd2: lanes = 4'b1111; 2'd1: lanes = bo[1] ? 4'b0011 : 4'b1100; default: lanes = 4'b1000 >> bo; endcase
   endfunction
@@ -4760,9 +4784,9 @@ module ipipe
   always_ff @(posedge clk) begin
     // the lookup's own registers follow the arrays' address
     if (ram_en) begin
-      lk_ea <= rp_on_q ? rpl_ea_q : ea; lk_rp <= rp_q;
+      lk_ea <= rp_on_q ? rpl_ea_q : ea; lk_eap <= rp_on_q ? rpl_ea_q[31:12] : ea[31:12]; lk_rp <= rp_q;
       if (TX) begin lk_uh <= uh_n; lk_ue <= enc4(uh_n); lk_any <= |uh_n; lk_wokr <= |(uh_n & du_w);
-                    lk_real <= !msr_dr; lk_bat <= |bh_n; lk_bn <= bn_n; lk_bm <= bh_n; lk_c2 <= c2_n; end
+                    lk_real <= !msr_dr; lk_bat <= ba_n; lk_bn <= bn_n; lk_bm <= bh_n; lk_c2 <= c2_n;end
       else begin
       lk_uh <= rp_on_q ? uhr : uhx; lk_ue <= enc4(rp_on_q ? uhr : uhx); lk_any <= |(rp_on_q ? uhr : uhx); lk_pv <= rp_on_q ? |uhr : (|uhb && samepg) || (|uhy && upy_on); lk_wokr <= |((rp_on_q ? uhr : uhx) & du_w);
       end

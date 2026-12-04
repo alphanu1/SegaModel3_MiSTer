@@ -8,6 +8,34 @@ nothing committed.
 
 ## Handover (kept current)
 
+**2026-12-03/04, late-night handover (section 28; read this first).**
+- **Goal unchanged: timing closure** of the complete CPU in the full chip at 135 MHz (setup >= 0 at both slow corners,
+  hold >= +0.05, one of seeds 1-3), loop by loop, zero cycles against c4 except decided items. Fit flow: cpu-ref/tools/
+  reffit.sh NAME SEED N SRC (bar off), sources frozen in cpu-ref/src/cN.
+- **Versions (all zero cycles, replays to the cycle c4's, each proved with the full round unless noted):**
+  c5 (fwo_*, the slot's compare by candidate, pending by bit, fsel and stfs split into EX), c6 (fpw_rdy a register,
+  the route bits frt in the uop, the micro-TLB ages by candidate, the estimate pipe from dr_*, the slot's compare by
+  number, c5's area taken back), c7 (EX's FP registers on EX free, the hazard decode fzd in the uop, the BAT carry
+  chosen last), c8 (rdl and u_k / u_c without the send), **c9** (NOTES 14's BAT forms (a) and 2, lk_eap copy, x_c0 /
+  x_c1 ANDed, mv_q folded into fa_q). Frozen: rtl/frz/ipipe_cN.sv, cf_fpx_cN.sv; units / fma c6 = rtl/frz/
+  cf_fpu_units_c6.sv, cf_fpu_fma_c6.sv (= rtl/cf_fpu_units.sv, rtl/cf_fpu_fma.sv now). Working copies rtl/ipipe_c.sv,
+  rtl/cf_fpx_c.sv = c9.
+- **Three-seed worst (s100 / s-40):** c4 -4.101 / -4.258; c5 -3.765 / -3.733; c6 -3.366 / -3.848; c7 -3.244 / -3.171;
+  c8 -3.419 / -3.474 (no improvement: one); c9 fitting (rc9_s1..3). Chip ALM: c7 41,162-41,228, c8 41,147-41,236 (the
+  cap is about 41,300; the line 40,710; 94-96 % = 39,395-40,234). CPU hold +0.09 or better throughout.
+- **Proofs:** c5, c6, c7 complete (logs/proof_cN.txt; every DIFFER today's assertion: tools/dchk.sh). c8 from 21001,
+  c9 from 22001 running at this writing. Plants all at 8 of 16 or more except as noted in 28.x (SWM, DAH observed in
+  cycles; BPB re-run as "EA bits under BL not taken": logs/plant_c9c.out).
+- **Rules added:** at the ~41,300 cap, a zero-cycle area pass before more timing steps; if a second fit does not
+  improve the three-seed worst, change method. Not yet done: NOTES 14 form 1 (the "page has an entry already" compare
+  a cycle ahead), SPRG0-3 into MLABs (about -40 ALM; the write sits in WB's nested commit block), E4 in full (fz from
+  registers for the next head: needs the next head's fields from ipipe).
+- New tools: tools/qchk.sh (quick check against a base's cycles), tools/dchk.sh, tools/ent2.py (CPU entities' ALM),
+  tools/paths.tcl (node-by-node paths in a kept fit). gen.py blocks from seed 19000: vez_blk, swc_blk, rc1_blk, a BAT
+  block crossing (pmap mixes), DBAT2 remapped (other mixes); diff/gen_18k.py is gen.py as it was (for the byte check).
+- rtl/ipipe.sv and rtl/cf_fpx.sv are still f27 / a1: the old plant chain (diff/plant.sh ... 15001 16 all) was still
+  running at this writing; promote c4 (or later) once it ends.
+
 **2026-12-03, night handover (sections 23-27; read this first).**
 - **Goal now: timing closure** (the author): the complete CPU in the full chip at 135 MHz, nothing relaxed, setup >= 0 at
   both slow corners and hold >= +0.05 on at least one of seeds 1-3. Loop: the worst CPU family of the last fit -> a
@@ -1894,3 +1922,53 @@ a_p waiting on the send (plant UKC). Zero area. Quick check 16 programs equal to
 Rule from here: when the chip reaches about 41,300, an area pass comes first, zero cycles (logic the new forms made
 redundant, copies, b1 / a1 leftovers in cf_fpx, arrays that can go to MLABs within the M10K / MLAB budget), each measured
 at map, proved and fitted with the next timing step.
+
+### 28.9 c8 in the chip (rc8_s1..3, measured)
+
+| fit | chip ALM | CPU ALM | CPU setup s100 / s-40 / f100 / f-40 | against c7 (s100 / s-40) | failing s100 / s-40 | CPU hold, four corners |
+|---|---:|---:|---|---|---|---|
+| rc8_s1 | 41,236 | 13,226 | -3.189 / -3.399 / +1.465 / +2.416 | -0.44 / -0.85 | 3,317 / 2,735 | +0.360 / +0.204 / +0.177 / +0.114 |
+| rc8_s2 | 41,147 | 13,221 | -3.419 / -3.474 / +1.365 / +2.470 | -0.18 / -0.47 | 3,733 / 3,036 | +0.286 / +0.150 / +0.152 / +0.090 |
+| rc8_s3 | 41,233 | 13,231 | -3.076 / -3.114 / +1.827 / +2.673 | +0.15 / +0.06 | 2,731 / 2,380 | +0.259 / +0.184 / +0.148 / +0.132 |
+
+- **Worse than c7 on the three-seed worst** (-3.419 / -3.474 against -3.244 / -3.171): the first fit without
+  improvement. c8's RTL is zero area; the CPU's +16 to +111 is the placement's spread. The BAT lookup (op_yc / op_xc ->
+  lk_bat / lk_bn / lk_any) leads on every seed (-2.9 to -3.4), as it has on three fits running.
+- Plants: RDL 16, UKC 16 of 16 (fpchk 19001).
+
+### 28.10 The BAT lookup: why it is deeper than v89c's and today's, and c9's form
+- **v89c** had no BAT compare in EX's lookup at all: the DBATs were compared in the walk (S_TA) from wb_ea, a register,
+  after a micro-TLB miss, and the outcome went into the micro-TLB. Nothing in EX's chain; the cost was a walk for a
+  BAT page's first touch and after every flush (section 11).
+- **Today's core** compares the DBATs in EX: dbat_hit's carry-free test for every unmasked bit but a run's lowest,
+  that bit from one 32-bit sum (ea_x), the + 4 of a double's second word folded into op_c at its register (ppc_core's
+  "Fix B"), and the whole compare laid out by hand with keep wires (db_cf, db_ml, db_ag -> db_a; db_bp -> db_b), so
+  the hit is two LUTs behind the bit tests. The replay does not share it.
+- **TLBX (f23 to c8)** took today's compare but not its layout: (1) the low add ram_s is a three-input sum (ra_x + ra_y
+  + cin + 4 a double's second word) with the replay's rpl_ea_q through a mux on its inputs, and the page add eah chains
+  behind it, so the run's lowest bit sat behind three carry chains (rc6_s1, node by node: Add52 -> Add50 -> Add53,
+  about 4.5 ns in the chains); (2) no keep layout, so the bit tests, the run masks, the AND and the valid bit are merged
+  as Quartus likes (bh_n two or three LUTs); (3) bh_n = rp_on_q ? bhr : bhs, then |bh_n (lk_bat), the priority (lk_bn),
+  lk_bm and lk_any all from it, behind ram_en. c7's carry-select (eh0 / eh1 / eh2 on 20 bits) took the low add out of
+  the middle, but Quartus built eh1 and eh2 as (x + y) + c, two chains again (rc8_s1: op_yc -> Add53 -> Add56 -> the
+  lowest bit, -3.19).
+- **c9 = section 14's form (a)**: EA[31:17] made twice from EX's registers, x + y and x + y + 1 (15 bits, one chain each:
+  the + 1 by a 1 on both operands' low ends), each compared whole under BL as bat_match does, the carry into bit 17
+  (the low add's top bits through bits 12-16) choosing last. A carry of 2 into bit 17 comes only with ram_s[13], whose
+  lookup is replayed (lk_c2), as the existing check already assumes. No carry-free tests are left; the replay's EA
+  stays out of both sums. Plant BCS (the carry not taken) 16 of 16 (tlb 19001).
+- **Section 14's form 2** (lk_bat -> m2_oka): the BAT's page base (BRPN under ~BL) and BL as lookup registers (lk_bpb,
+  lk_bms), from bhs's priority (or bhr's for a replay), so M1's page for a BAT is one LUT; and M1's EA page bits from a
+  copy of lk_ea of their own (lk_eap, dont_merge: rc8_s1 lk_ea -> lk_pau had 5.06 ns of route in one hop). Check in M1:
+  the registers against the BAT by number. Plant BPB: the first form (EA bits not masked) is invisible with identity
+  BATs (0 of 16 on tlb and on all even with DBAT2 remapped, since BRPN's bits cover BEPI's there); the plant is now
+  "the EA's bits under BL not taken". gen.py from seed 19000 (not pmap mixes): DBAT2 maps EA 16-24 MiB to PA 24-32 MiB.
+- **Section 14's form 6 side**: each DTLB way's three compares ANDed into one register (x_c0 / x_c1), one level less
+  on x_c* -> u_h* -> t_hit4 -> wb_hit / sh_q (-2.8 to -3.2 on rc6-rc8).
+- **The area pass (c9)**: mv_q folded into fa_q (fsel's frC rides in fa_q, whose other readers are not fsel), 64
+  registers out; p_set from the decode's bit. Priced at map (area/vq.py, c4 against c9): cf_fpx's own logic 1,624 LUTs /
+  868 registers -> 1,611 / 783; ipipe's own 9,344 / 6,537 -> 9,499 / 6,619 (+155 LUTs: the store word's shift now in
+  front of m1_sd +100, the BAT and translation forms +48 LUTs +38 registers, the decode's fzd / frt +61 LUTs +29
+  registers). c9map 11,672 registers (c8 11,696).
+- c9 quick checks: 24 + 18 programs equal to c4 to the cycle, every check silent; c9 unplanted on 19001-19004 (all,
+  with the remapped DBAT2) SAME. Fits rc9_s1..3 and the proof from 22001 launched together.
