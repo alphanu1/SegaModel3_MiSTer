@@ -8,6 +8,32 @@ nothing committed.
 
 ## Handover (kept current)
 
+**2026-12-04, early-morning handover (sections 30.5 and 31; read this first).**
+- **Stopped on the rule "fits running without 0.2 ns".** Three-seed worst CPU setup (slow 100 / slow -40): c12 -2.994 /
+  -2.788; c13 -2.924 / -3.161; c14 -3.304 / -3.228; c15 -3.324 / -3.259 (table in 31.6). Hold +0.075 or better on every
+  fit; chip 41,141-41,266 ALM, inside the cap. Floorplan C (30.5) -3.837 / -3.395, so floorplan B was not run.
+- **Section 31's method (fan-out cut at the source) did what it was built for and did not move the number**: the FP operand
+  family is gone from the front, and drivers of 17+ loads carry 25 % of the route on rc15_s1's paths under -1.8 ns (was 52 %).
+  The front moves to the next family at the same slack (the issue into the head's load, fwo_b -> dr_kb, wb.ld -> wb_res),
+  and every seed of c12-c15 lies between -2.6 and -3.3 ns. Next is the author's choice: less logic in the pocket, or fewer
+  levels on the issue's loop (31.6's last points).
+- **Finding (31.3)**: a `keep` copy of a net that is not itself kept takes the original's loads (rc14: p_rdk 247, n_fm all
+  of n_f's). A copy holds only when the original is kept too (c15, checked post-map with tools/nfo_map.tcl).
+- **Versions** (all proved, zero cycles, replays' busy cycles equal to c12's): c13 = OPR (operand registers without n_f,
+  per-candidate hits, the issue on copies, tp / ld a bank), h_mf, n_fm, the stfs word in fewer levels; c14 = c13 + the
+  conversion port's exponent in S3 and FPRF from the case (units c14), slot registers on !sl_k, ex_rdf, e_neq, p_rdk /
+  p_wek; c15 = c14 + p_rd / p_we / n_f kept, the head's code in eighths, WB's kinds as registers. Frozen rtl/frz/*_c13.sv,
+  *_c14.sv, *_c15.sv (units cf_fpu_units_c14.sv for c14 and c15); fit sources cpu-ref/src/c13..c15. **rtl/ipipe.sv,
+  rtl/cf_fpx.sv, rtl/cf_fpu_units.sv are unchanged (c12, c12, c6)**; the working copies rtl/ipipe_c.sv, cf_fpx_c.sv,
+  cf_fpu_units_c.sv are c15.
+- **Proofs**: logs/proof_c13.txt, proof_c14.txt, proof_c15.txt (from 27001, 28001, 29001): every DIFFER today's assertion
+  (tools/dchk.sh), tb75 as c12, latency loops as c12, Real3D as c12. Plants in logs/plant.txt (31.1-31.5): all at 12-16 of
+  16 except CFP and CEX (0 of 16: rare cases, caught by tools/cvt_eq) and the first WKQ (a plant that changed nothing).
+- New tools: tools/stfs_eq (stfs against ppc_fpu_ldst, every exponent), tools/cvt_eq (cf_fpu_cvt against another units
+  file, 4M random ops), tools/fodrv.py (drivers of N+ loads on a kept fit's paths), tools/nfo.tcl / nfo_map.tcl (a node's
+  copies and fan-out in a kept fit / a post-map netlist). diff/build.sh takes UN= / FM= (other units / fma files).
+- Kept databases: rc14_s1, rc15_s1 (hops.txt, nfo.txt). cpu-ref/alone/c15map keeps its post-map db.
+
 **2026-12-04, night handover (section 29; read this first).**
 - **Stopped on the rule "two fits without improvement after a change of method".** Three-seed worst (slow 100 / slow -40):
   c10 -2.907 / -2.974; c11 -2.872 / -2.974 (flat); c12 -2.994 / -2.788 (flat: worse at 100, better at -40; but failing CPU
@@ -2639,3 +2665,46 @@ equal to c12 to the cycle. Proof (logs/proof_c15.txt, from 29001, units c14's): 
 100, the twelve DIFFERs today's assertion and identical to its end; tb75 as c12 (_bus 51 of 52, the known set 2 seed 2);
 latency loops as c12; replays' busy cycles equal to c12's (2,693,676 / 1,938,186 a frame at 200), Real3D 4 of 4, 3 of 3,
 6 of 6, 6 of 7 as c12.
+Plants on the final c15 files (logs/plant.txt, fpchk from 29001): WKQ 16 of 16; HL (the head's code, every copy) 16 of 16,
+caught by the coded load's own check (the message is in all 16 runs), which holds every cycle in the proof.
+
+### 31.6 c15 in the chip (rc15_s1..3, measured), and where the method stops
+
+| fit | chip ALM | CPU ALM | CPU setup s100 / s-40 / f100 / f-40 | failing s100 / s-40 | under -2.0 | boundary in / out (s100) | CPU hold, four corners |
+|---|---:|---:|---|---|---:|---|---|
+| rc15_s1 | 41,141 | 13,122 | -3.324 / -3.259 / +1.678 / +2.507 | 3481 / 2895 | 349 | -2.529 / -2.051 | +0.259 / +0.165 / +0.140 / +0.121 |
+| rc15_s2 | 41,178 | 13,043 | -3.063 / -2.876 / +1.531 / +2.437 | 4190 / 3556 | 226 | -2.001 / -1.986 | +0.242 / +0.204 / +0.137 / +0.113 |
+| rc15_s3 | 41,177 | 13,122 | -2.876 / -3.092 / +1.630 / +2.537 | 3092 / 2680 | 78 | -1.709 / -1.254 | +0.218 / +0.128 / +0.130 / +0.075 |
+
+**c12 to c15 side by side** (three-seed worst, slow 100 / slow -40; failing CPU endpoints and paths under -2 ns at slow 100,
+the three seeds' range; CPU and chip ALM; CPU hold, the worst of twelve):
+
+| version | three-seed worst | per seed (s100) | failing | under -2.0 | CPU ALM | chip ALM | hold |
+|---|---|---|---|---|---|---|---|
+| c12 | -2.994 / -2.788 | -2.994 / -2.973 / -2.634 | 3,034-3,073 | 43-138 | 13,089-13,117 | 41,187-41,282 | +0.109 |
+| c13 | -2.924 / -3.161 | -2.911 / -2.823 / -2.924 | 3,243-3,407 | 100-196 | 13,158-13,195 | 41,217-41,250 | +0.083 |
+| c14 | -3.304 / -3.228 | -3.304 / -2.808 / -2.630 | 2,795-3,796 | 98-229 | 13,105-13,237 | 41,146-41,266 | +0.092 |
+| c15 | -3.324 / -3.259 | -3.324 / -3.063 / -2.876 | 3,092-4,190 | 78-349 | 13,043-13,122 | 41,141-41,178 | +0.075 |
+
+- **Three fits running without the 0.2 ns gain: the stop rule.** c13 is 0.07 better at slow 100 and 0.37 worse at slow
+  -40; c14 and c15 are worse at both. Hold stays positive everywhere (+0.075 worst); the chip stays inside the cap (c15
+  41,141-41,178, the smallest of the four).
+- **The method did what it was built to do, and it did not move the number.** The FP operand family that led every fit
+  from rc10 to rc12 is gone from the front (no oa / ob / oc endpoint leads on any c14 / c15 seed; on rc15_s2 rdaddr_reg ->
+  ob is -2.53, 0.5 behind the leader). With the copies made to hold (c15), drivers of 17 or more loads carry 25 % of the
+  route on rc15_s1's paths under -1.8 ns (rc12_s1 52 %). But the same 300-path sample under -1.8 ns appears on every kept
+  fit since (197 on rc12_s1), and the front simply moves to the next family at the same slack: on rc15_s1 the issue into
+  the head's load (w_sv -> fz -> issue_ek -> hl4[2], 34 loads now, one hop of 2.60 ns from X70 Y9 to X71 Y16 -> h.xc,
+  -3.32), on rc15_s2 fwo_b -> dr_kb (-3.06, 5 levels), on rc15_s3 wb.ld -> wb_res (-2.88). A 34-load hop costs 2.6 ns there:
+  it is the pocket's congestion, not the load count, that sets the hop's price on the issue's nets.
+- **Reading for the next decision.** Two methods of RTL form (depth through c11, fan-out through c15) and three of placement
+  (section 30) all leave the CPU between -2.6 and -3.3 ns on any seed, with 3,000-4,000 failing endpoints spread across
+  dozens of families, 6-8 levels each, 65-70 % routing. A seed's worst is a draw from that band. What would move the band
+  is less logic in the pocket (29.9: the pocket holds 70 % of the CPU) or fewer levels on the issue's loop (the issue
+  decision is still 5-6 LUTs from registers before it fans out into the head, the operand registers and the units' sends).
+  Both are the author's decisions (area items held; a different issue structure), not more copies.
+- Nothing of c13-c15 is promoted: rtl/ipipe.sv and rtl/cf_fpx.sv stay c12, rtl/cf_fpu_units.sv c6. c13, c14 and c15 are
+  frozen (rtl/frz/*_c13.sv, *_c14.sv, *_c15.sv; cf_fpu_units_c14.sv for c14 and c15; fit sources cpu-ref/src/c13-c15) and
+  proved, zero cycles against c4. Of their forms, the ones worth keeping whatever comes next: the conversion port's
+  exponent a stage early and FPRF from the case (c14), the stfs word in fewer levels (c13), WB's kinds as registers (c15),
+  e_neq (c14). The copies are worth keeping only with the rule of 31.3: the original kept too.
