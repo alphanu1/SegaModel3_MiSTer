@@ -2448,3 +2448,22 @@ length (|dX| + |dY| in LABs), count / route / ns a hop:
   Multiplier 4.0"; rc12pm2's: "default for this mode is 4.0"). rc12pm4_s1 is rc12_s1 to the picosecond. Setting 2 lowers it:
   a different placement, +0.14 at slow 100 and -0.11 at slow -40, which is one seed's scatter. Not a lever.
 - **Aggressive routability always is 1.7 ns worse** (the mode's default is "automatically"). Not taken to three seeds.
+
+### 30.4 Floorplan A: the hard blocks fixed where rc12_s1 put them (cpu-ref/src/c12/anc_skel.qsf; measured)
+1,124 anchors: the CPU's 9 DSPs (the double unit's chain as one macro: Mult3~mac directly below Mult2~8; that is the order
+the fitter uses itself, and the form Quartus accepts; rc12a had it upside down), 75 M10Ks and 1,040 MLAB memory cells, each
+on its rc12_s1 site. Names carry brackets (g_w[0].g_b[3].dm[0][7]__22) and are taken as written; none was ignored (the fit
+report's Ignored Assignments panel has no CPU line) and the RAM summary shows the sites held.
+
+| fit | chip ALM | CPU ALM | CPU setup s100 / s-40 / f100 / f-40 | failing s100 / s-40 | under -2.0 | boundary in / out (s100) | CPU hold, four corners | anchors ignored |
+|---|---:|---:|---|---|---:|---|---|---:|
+| rc12A_s1 | 41,242 | 13,151 | -3.186 / -3.234 / +1.613 / +2.613 | 3165 / 2570 | 140 | -2.483 / -2.080 | +0.345 / +0.105 / +0.178 / +0.077 | 0 |
+| rc12A_s2 | 41,215 | 13,084 | -2.695 / -2.854 / +1.875 / +2.748 | 3064 / 2639 | 142 | -1.917 / -1.764 | +0.350 / +0.132 / +0.178 / +0.129 | 0 |
+| rc12A_s3 | 41,166 | 13,041 | -3.808 / -3.598 / +1.492 / +2.384 | 2908 / 2538 | 70 | -1.844 / -2.015 | +0.212 / +0.109 / +0.149 / +0.109 | 0 |
+
+- **Three-seed worst -3.808 / -3.598 against rc12's -2.994 / -2.788: 0.8 ns worse.** Seed 1 itself, on the hard-block
+  sites of its own unanchored fit, comes out 0.19 / 0.63 worse than rc12_s1: the anchors change the placer's problem enough
+  that a seed is a new draw, and a fixed skeleton takes away the freedom to move the memories with the logic. Best single
+  seed -2.695 / -2.854 (s2), inside rc12's spread. Failing endpoints 2,908-3,165, the same body as rc12.
+- So a skeleton copied from one good fit does not carry that fit's quality onto other seeds; it narrows the search and
+  the spread widened (2.70-3.81 against rc12's 2.63-2.99).
