@@ -22257,3 +22257,58 @@ an area batch give back a third to a half of a map's estimate (the fitter packs 
 off by a per-instance parameter override with no sys/ file touched, the double unit's stopper as two one-hots, the
 interpolants' riders on a second tap), then the 100 MHz closure on the smaller chip, then 5 MHz steps, each closed on
 at least one of three seeds with hold positive, its SDRAM capture checked, and board-tested before it counts.
+
+**R217 — Area batch B: four more zero-cycle items free 868 ALM in the chip on the mean against today's core before
+batch A (709 beyond batch A), M10K 537 -> 533. The chip is under the 1,200-free line at 135 MHz, and at 100 MHz it is
+1.0-1.6 ns from closing. On the board at 135 Daytona 2 runs at about 58 FPS with one corner slowing.** (2026-12-04; on
+427e001. Benches, fits at 135 and 100 MHz, one board load.)
+
+Work in `sm3-builds/close-today/batchB/` (`BATCHB.md` every proof and fit; `SAVINGS.md` section 1). Rests on §8.4,
+D-48, D-58, D-95; R215, R216.
+
+*What I believed:* the review's estimate for the four was about -750 to -800 ALM at map; from batch A the chip would
+give back a third to a half of it.
+
+*What I know now:*
+
+**1. The items.**
+- The texture cache's tags written a way at a time (r3d_rast_tcache). A set's row was written whole, so each bank
+  carried the set's four tags (44 bits) through two stages only to write three of them back unchanged. The tags are
+  now one 40-bit word written a 10-bit byte a way, and the four valid bits a word of their own; only the valid bits
+  ride. -454 LUTs and -200 registers in the cache at map, the same block memory.
+- The scaler's INTER, DOWNSCALE and PALETTE off, set in the qsf on the instance (`set_parameter ... -to
+  "ascal:ascal"`); no sys/ file is touched. Model 3's picture is progressive, and no HDMI mode used has fewer lines
+  than 384. -247 ALM and -7 M10K at map. With them off, Quartus numbers the scaler's adders six lower and Mult14 as
+  Mult11, so the 13 DSP pins that keep the scaler in the far columns (R207, cb1) had to be renamed; the first fit
+  stopped on the old names (Error 171011). A map cannot show this: it does not apply locations.
+- The double unit's 162-bit stopper as two one-hots (11 x 16) in ppc_fpu_fma: -181 ALUT and -135 registers at map. The
+  two decodes agree on all 1,024 inputs. The DF_MITER compare in the file now checks the reference's stopper against
+  the two one-hots' decode.
+- The interpolants' riders (the pixel's tag, x, y, texture flag and 1/w exponent) read from a second tap of their M10K
+  line three entries behind, instead of riding three more stages in registers: -140 registers for one M10K.
+
+**2. Proof.** cpubench and cpuext cycle-equal to today's; the differential bench 1,300 programs for the stopper and
+2,600 for the batch, all the same (the nine tlbx stops are today's own load-merge assertion); the FPU bench 3 x 400,000
+with DF_MITER, 0 failures; the texture cache's and the interpolants' unit benches and the rasteriser bench (4 x 400
+frames) byte-identical; the Daytona 2 and Sega Rally 2 replays byte-identical. The interpolant bench holds every
+frame's inputs (about 0.3 GB a frame), so it runs in chunks of 10 frames for both builds; 30 frames in one run and in
+three give the same 8,301,951 pixels. A planted fault in the riders is caught by the check and, without it, by the
+bench (165,219 of 200,000 pixels wrong). The scaler has no bench: its proof is the picture on the board.
+
+**3. Fits.**
+
+| | refT (today, before batch A) | batch A | batch B |
+|---|---|---|---|
+| chip ALM at 135, seeds 1 / 2 / 3 | 41,405 / 41,468 / 41,422 | 41,271 / 41,289 / 41,270 | 40,614 / 40,528 / 40,561 |
+| M10K | 537 | 539 | 533 |
+| least hold, every clock and corner | -0.073 on seed 3 | positive | positive |
+| system setup at 100 MHz, slow 100 / -40 | does not place | -1.169 / -0.897 (seed 1, with iuc) | -1.028 / -1.230 (s1), -1.568 / -1.491 (s2) |
+
+At 135 the system clock's setup stays in today's range (-3.3 to -3.9 ns at the slow corners): the room is for the
+closure work, not a timing change in itself.
+
+**4. The board.** Batch B at 135 MHz, seed 2 (md5 32045ff0, release, dual SDRAM, hold positive) runs Daytona 2 at
+about 58 FPS with one corner slowing, close to the 140 MHz cores before it. The batch adds no cycles: the speed-ups
+already in main had not reached the board because main no longer fitted to give an RBF; with the room they do.
+
+*Next:* the 100 MHz closure on this base (sm3-builds/close-today/close100), then 5 MHz steps (D-95).
