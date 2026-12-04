@@ -2152,3 +2152,121 @@ check silent.
   -2.69); out_res -> mt_q.a_nan / a_snan (-2.82); wb_res -> w_val (-2.79); out_flags_stm -> wb_sd (-2.76); w_val -> mt_q
   (-2.68); by_b -> dr_kb (-2.63); sh_q -> du_pg (-2.62); h.more -> pn_b (-2.61); w_v -> ob (-2.55); undo_q / h.more -> oc
   (-2.52); o_p -> fwo_a (-2.51); d.rd -> sw_a (-2.50).
+
+### 29.5 The shape of what is left (rc11's cpu_worst, rc10_s1's kept database), and the method it points to
+Measured with tools/shape.py (new: cpu_worst.txt, one path an endpoint, CPU to CPU, slow 100) and tools/hops.tcl (new:
+the N worst paths in a kept fit, every routed hop with its driver's fan-out and both ends' sites; rc10_s1, the only
+c10 / c11 fit with its database: 584 paths under -1.5 ns, 7,526 routed hops).
+
+**Failing CPU endpoints by slack band (slow 100):**
+
+| fit | all | < -2.5 | -2.5..-2.0 | -2.0..-1.5 | -1.5..-1.0 | -1.0..-0.5 | -0.5..0 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| rc10_s1 | 3,330 | 10 | 118 | 456 | 610 | 857 | 1,279 |
+| rc11_s1 | 3,495 | 4 | 130 | 356 | 774 | 1,004 | 1,227 |
+| rc11_s2 | 3,741 | 10 | 208 | 349 | 530 | 1,127 | 1,517 |
+| rc11_s3 | 3,580 | 36 | 180 | 314 | 810 | 1,010 | 1,230 |
+
+**Paths under -2 ns: routing against cells and levels.**
+
+| fit | paths | routing / cells a path | routing share | mean levels | routing a level | cell a level |
+|---|---:|---|---:|---:|---:|---:|
+| rc10_s1 | 128 | 5.38 / 3.60 ns | 60 % | 6.8 | 0.79 ns | 0.53 ns |
+| rc11_s1 | 134 | 6.03 / 2.94 ns | 67 % | 6.7 | 0.90 ns | 0.44 ns |
+| rc11_s2 | 218 | 5.72 / 3.12 ns | 65 % | 6.1 | 0.93 ns | 0.51 ns |
+| rc11_s3 | 216 | 5.80 / 3.14 ns | 65 % | 6.6 | 0.88 ns | 0.47 ns |
+
+Levels: 5-7 for most (rc11_s3: 6 levels 109 of 216, 7 levels 54); a handful at 9-14. Ends of those paths: logic to logic
+201 of 218 (s2), 201 of 216 (s3); an MLAB at the start 47 of 134 on s1 (the FPR file's read); an M10K 5-17; no DSP.
+
+**The routed hops** (rc10_s1, 584 paths under -1.5): hops under 0.5 ns 5,231 (485 ns of route, fan-out median 1); 0.5-1.0
+ns 1,122 (862 ns; median fan-out 6, distance 2.7 LABs); 1.0-1.5 ns 868 (1,027 ns; median fan-out 13, distance 5.5); 1.5-2.0
+ns 196 (326 ns; median fan-out 54, distance 11.8); over 2 ns 109 (254 ns; distance 18.6). Of the 676 hops of 1.2 ns or more:
+by sites, LAB to LAB 585 (LABCELL / FF), with an MLAB at one end 82, an M10K 5, a DSP 0; by the driver's fan-out, over 64
+144, 17-64 258, 5-16 196, 4 or less 78; by distance (|dX| + |dY| in LABs) 6-15 430, 16-30 109, over 30 4. The CPU's hops
+span X 31-85, Y 1-35 of the part. Drivers with the most long hops: qm_ne 86, wt_ea 71, wb_sd 33, issue_ek 33, p_set 32
+(c11 took that one), the prefill's compare 31 (c11 took it), oa 27, hr_b 26, os_b 21, du_pa 19, h.rd 18. On rc11 the
+sources with the most failing endpoints are the pipe's control registers: run_e 683 (s2), wb_exc 284 / 523, sl_bq 370,
+by_a 372, ex_v 143-302, sh_q 308, wb_ma 141-240, exc_q 103-203, os_a 194, h.frt 206.
+
+**Reading.** It is not depth: 6-7 levels at a normal 0.45 ns of route a level would meet 7.4 ns; the paths fail because
+route is 0.8-0.9 ns a level, twice that. It is not the hard-block columns: 87 % of the long hops are LAB to LAB, and no
+DSP hop is in the list (the multiply's cycle did its work). It is **fan-out and distance together**: the long hops are
+drivers with tens of loads spread over 6-15 LABs, in a CPU that is spread over a 55 x 35 LAB area of a jammed part
+(4,190 of 4,191 LABs). The forms of c5-c11 each took a level or two off one family, and the front moved to the next
+family with the same shape, which is why c11 gained 0.035 ns.
+
+**Next method (c12 on): fan-out at the source.** For the drivers above, copies made at the source and given each to one
+group of loads (dont_merge registers for registers; kept LUT copies for the few combinational ones such as wt_ea), so no
+copy reaches across the CPU; and area taken out (STM's 120 ALM back), since every ALM freed loosens the placement. The
+fitter's own duplication (850-990 duplicated CPU registers a fit) is already on and does not reach these, because it
+duplicates for one critical sink at a time. A placement region for the CPU is not to be had:
+Quartus Lite 17.0 refuses LogicLock regions (critical warning 140003, r3d140 14:31, review140), and a good seed's
+placement cannot be carried onto a new synthesis (tc130 R1056); only per-node location assignments remain.
+
+**Where the CPU sits** (rc10_s1, every cell's site from the kept database: 32,828 CPU cells; LAB, MLAB and FF cells per
+10 x 5 block): the part's fabric is X 0-89, Y 0-81 with the HPS taking X 50-89 above Y 30. The CPU fills the bottom-right
+pocket (X 50-89, Y 0-29: about 23,400 cells there, 94-100 % of them the CPU's) and, because that pocket holds only about
+70 % of it, runs on along the bottom rows to the left edge (X 0-49, Y 0-9: 70-100 % CPU) and up X 40-49. X spans 6-88
+(10th-90th percentile 24-82), Y 1-35. Of its hard blocks the M10Ks are in the pocket (columns X 49, 58, 69, 76), but five
+of its nine DSPs are at X 20 and X 32 at the far end of the strip (the multiply's), and about 1,700 of its 4,682 MLAB cells
+are in the strip. So the distance is the part's shape against the CPU's size: the CPU does not fit in the pocket next
+to the HPS, and the fitter strings the rest along the bottom. Shrinking the CPU moves logic out of the strip; per-node
+anchors (the five far DSPs into the pocket's X 54 column) are the one placement tool left, at the cost that anchors hold
+only for the RTL they were taken from.
+
+### 29.6 c12: fan-out at the source, STM out, the issue's inputs from registers (built, quick-checked, fitted, in proof)
+c12 = c11 with:
+- **STM taken out** (rtl/cf_fpu_units.sv and cf_fpu_fma.sv back to c6's; the slot's stfs word made from o_res in cf_fpx as
+  in c10).
+- **The FP issue's own copies of the pipe's control registers** (dont_merge, written at every site the original is):
+  run_ef, ex_vf, exc_qf, wb_excf, qm_nef; cf_fpx's m2_go, wb_go, ex_v, kill_all and n_f's choice take them. Check: equal
+  to the originals every cycle. Plant CPY (ex_vf not cleared on a redirect).
+- **wt_ea's two far load groups on kept copies**: wt_eaa (the DTLB M10Ks' and the segment MLAB's read address), wt_eau
+  (the micro-TLB's page compare uxw and its page write). Plant WTE (wt_eau without the split's second word).
+- **u_full, u_none and "n_p == r_p" as registers** (next value for a send and for none, the send chosen last; n_p's with
+  the issue's number and without, the issue chosen last), so f_none and h_can's u_full are one LUT from registers (rc10:
+  a_p -> u_full -> fp_idle -> fz -> the issue, four LUTs before the issue). Check against the pointers every cycle. Plant
+  UFR (the send's own number not counted in u_full).
+- **fpw_q's next state without EX's sends and the redirect's kill of EX's sent op** (rc11_s1: ex_v -> ex_upend -> the send
+  -> uv_n -> ct_n -> fpw_q, -2.86): fpw_rdy is read only with the Rc = 1 op in WB, and in the cycle before, EX holds no FP
+  op (a new check: no FP op in EX with the Rc = 1 op in M2); c6's check is now made at the read (the op in WB). FPW
+  (planted, c6's) again.
+c12map 11,519 registers. Quick check: 18 programs (fpchk, all, sys, int, tlbs, tlbx 23001-23003) SAME and equal to c10 to
+the cycle, and fpchk / tlbx 25001 on (the new blocks) SAME, every check silent. Fits rc12_s1..3 (seed 1 keeps its
+database for tools/hops.tcl) and the proof from 25001 launched together.
+
+### 29.7 c12 in the chip (rc12_s1..3, measured)
+
+| fit | chip ALM | CPU ALM | CPU setup s100 / s-40 / f100 / f-40 | failing s100 / s-40 | under -2.0 (s100) | CPU hold, four corners |
+|---|---:|---:|---|---|---:|---|
+| rc12_s1 | 41,187 | 13,089 | -2.994 / -2.601 / +1.614 / +2.545 | 3,034 / 2,628 | 138 | +0.276 / +0.173 / +0.148 / +0.112 |
+| rc12_s2 | 41,282 | 13,117 | -2.973 / -2.788 / +1.672 / +2.552 | 3,073 / 2,563 | 43 | +0.212 / +0.194 / +0.175 / +0.109 |
+| rc12_s3 | 41,240 | 13,100 | -2.634 / -2.401 / +1.627 / +2.592 | 3,063 / 2,601 | 116 | +0.394 / +0.151 / +0.177 / +0.134 |
+
+- **Three-seed worst -2.994 / -2.788** (c11 -2.872 / -2.974): 0.12 worse at slow 100, 0.19 better at slow -40. Flat: the
+  second fit in a row that does not move the front by 0.2 ns. What did move is the body: failing CPU endpoints 3,034-3,073
+  (c11 3,495-3,741, about -500 a seed), paths under -2 ns 43-138 (c11 134-218), and the CPU 13,089-13,117 ALM (c11
+  13,145-13,188; c10 13,127-13,165), the double unit's own back to 2,397-2,406 with STM out.
+- What leads: h.more -> ob (-2.99, 52 endpoints, s1): the head's step bit into n_f -> the FPR file's MLAB read -> ob, the
+  family that has led in some form on every fit since rc10 (d.ra / h.more / undo_q / qm_ne -> oa / ob / oc); out_res ->
+  wb_sd (-2.97, s2: the slot's word, back with STM out, as expected); du_v -> lk_any / du_pg / du_age (-2.46 to -2.63, s3);
+  the conversion port's Add4 -> out_flags.fprf (-2.60, 14 levels); h.frt -> oa (-2.45).
+- Shape (tools/shape.py): routing 68-70 % of the paths under -2 ns, 0.91-0.97 ns a level; levels 5-8.
+- Plants (logs/plant.txt): FPW 16 of 16 (fpchk 25001); CPY (ex_vf not cleared on a redirect) 0 of 16: harmless as
+  planted (the copy is reloaded before anything reads it; the copy check catches it), so planted again as CPY2 (the FP
+  side's wb_go without wb_excf): 16 of 16 on sys and on tlbx. UFR (the send's own number not counted) 0 of 16 on fpchk,
+  and 0 of 16 on all 26001 with a directed block (gen.py from seed 26000: ufl_blk, nine to twelve independent single ops
+  from two lfs values; older seeds byte-identical): with eight numbers, a single unit of seven stages and results written
+  as they come, eight ops are never in flight in these programs, so "no number free" is not reached; u_full's register is
+  held by the check against the pointers every cycle. WTE (wt_eau without the split's second word) 0 of 16 sys, 2 of 16 and
+  0 of 32 tlbx: a split across a page whose second page misses the micro-TLB is rare in the mixes; the check (wt_eau's
+  page against wt_ea's) holds it.
+
+### 29.8 Third method: distance, by anchoring the CPU's far hard blocks (rc12a, launched)
+The rule after two flat fits is a change of method. Depth forms and fan-out copies both leave the front
+where it is; 29.5 says the rest is distance, and the CPU's far hard blocks are its FP units' DSPs: rc12_s1 has the double
+unit's four at X 32 (Y 2-8) and the single unit's at X 86, the other CPU DSPs at X 54 (Y 4-18). rc12a = c12's RTL with
+the five FP DSPs anchored in the X 54 column (DSP_X54_Y2 ... Y12, free in rc12_s1; cpu-ref/src/c12/anchors_dsp.qsf through
+cpu-ref/tools/reffit2.sh, env XQSF, which appends a file to the fit's qsf). A placement assignment, not a relaxation; the
+anchors hold only for this netlist's DSP names.

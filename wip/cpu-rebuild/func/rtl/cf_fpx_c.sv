@@ -224,7 +224,6 @@ module cf_fpx
   fpu_flags_t        p_fl;
   assign p_fl = p_w ? w_fl : e_ne ? eh_fl : o_fl;
   logic              o_sv;                                                          // (c1) the units' result's single bit, a register of theirs
-  logic [7:0]        o_stm;      // (c11) stfs's case, shift and 873 bit for o_res, the units' register
   wire               p_sv  = p_w ? w_sv : e_ne ? eh[FLW+69] : o_sv;
   wire               w_we  = w_v && w_wf && (w_fs ? w_fl.wr : 1'b1);
   wire               p_we  = p_w ? w_we : (p_unit && p_fl.wr);
@@ -377,7 +376,7 @@ module cf_fpx
     .f_fast_ok(ok_fast), .f_cvt(cv_go), .f_cvt_ok(ok_cvt), .f_cvt_ok1(ok_cvt1), .f_dbl_ok(ok_dbl),
     .d_start(dv_go), .d_op(div_op_t'(ex.fk[1:0])), .d_single(ex.fsg), .d_ctl(fpscr_q[7:0]), .d_a(fa_q), .d_b(fb_q), .d_tag(ex.rd),
     .d_busy, .d_inj_req(d_inj),
-    .out_valid(o_v), .out_tag(o_tag), .out_div(o_div), .out_res(o_res), .out_flags(o_fl), .out_sv(o_sv), .f_wr1(o_wr1), .out_stm(o_stm));
+    .out_valid(o_v), .out_tag(o_tag), .out_div(o_div), .out_res(o_res), .out_flags(o_fl), .out_sv(o_sv), .f_wr1(o_wr1));
 
   // (c1) the small unit and the FPSCR instructions in RR, from RR's choice, into registers as the uop issues (their
   // inputs cannot change between RR and EX: an FPSCR reader or writer issues with nothing outstanding, and nothing FP
@@ -767,19 +766,10 @@ module cf_fpx
   assign       fps_slot = h.fp && h.st && pd_a && (h.cont ? sl_own : sl_ok1);
 `endif
   wire         cap  = sl_k && o_v && !u_k[o_p] && o_tag == sl_r;      // frS's result is on o_res
-  // (c11) stfs's word of o_res from the units' registered case, shift and 873 bit (o_stm): the shift and the choice only
+  // (c12) c11's registered case (out_stm, made in the units) taken out: it cost the double unit about 120 ALM for 0.13 ns
+  // (NOTES 29.4); stfs's word of o_res is made here as in c10
   logic [31:0] o_stfs;
-  wire  [52:0] o_sdn = {1'b1, o_res[51:0]} >> o_stm[5:1];
-  always_comb case (o_stm[7:6])
-    2'd0:    o_stfs = {o_res[63:62], o_res[58:29]};
-    2'd1:    o_stfs = {o_res[63], 8'd0, o_sdn[51:29]};
-    default: o_stfs = {o_res[63], 30'd0, o_stm[0]};
-  endcase
-`ifdef VERILATOR
-  logic [31:0] o_stfs_r;
-  ppc_fpu_ldst #(.PIPE(1'b0)) u_ostfs (.clk, .lfs_word(32'd0), .lfs_dbl(), .stfs_dbl(o_res), .stfs_en(1'b1), .stfs_word(o_stfs_r));
-  always_ff @(posedge clk) if (!rst && o_v && o_stfs != o_stfs_r) $fatal(1, "cf_fpx c11: stfs's word from the units' registered case differs from ppc_fpu_ldst's");
-`endif
+  ppc_fpu_ldst #(.PIPE(1'b0)) u_ostfs (.clk, .lfs_word(32'd0), .lfs_dbl(), .stfs_dbl(o_res), .stfs_en(1'b1), .stfs_word(o_stfs));
   wire [31:0]  cw0 = sl_s ? o_stfs : sl_d ? o_res[63:32] : o_res[31:0];
   assign fps_wd = m2.p4 ? (cap ? o_res[31:0] : sl_w1) : (cap ? cw0 : sl_w0);
   always_ff @(posedge clk) begin
@@ -987,7 +977,9 @@ module cf_fpx
 `ifndef UKC_BREAK
     if (!u_full) uk_n[a_i] = 1'b0;
 `endif
-    if (cv_go || dv_go) uv_n[a_i] = 1'b1;
+    // (c12) EX's sends (cv_go, dv_go) and a redirect's kill of EX's sent op left out as well: fpw_rdy is read only with the
+    // Rc = 1 op in WB, and in the cycle before that EX holds no FP op (nothing issues behind the op, and it is itself in
+    // M2 or WB); the check is now made at the read (rc11_s1: ex_v -> ex_upend -> the send -> uv_n -> ct_n -> fpw_q, -2.86)
     if (a_p != c_p && u_k[c_i] && !wb_cu) cp_n = c_p + 1'b1;
     if (wb_cu) cp_n = c_p + (c_t == c_i ? 2'd1 : 2'd2);
     if (kill_all) begin
@@ -997,8 +989,6 @@ module cf_fpx
 `ifndef FKL_BREAK
       cp_n = a_p;
 `endif
-    end else if (ex_kw) begin
-      if (ex_sent) uk_n[a_i - 1'b1] = 1'b1;
     end
   end
   wire [QB-1:0]  cn_i = cp_n[QB-1:0];
@@ -1015,9 +1005,10 @@ module cf_fpx
 `ifndef FPW_BREAK
   logic rca_d;
   always_ff @(posedge clk) rca_d <= rca_on;
-  always_ff @(posedge clk) if (!rst && rca_on && rca_d && fpw_q != (e_ne && e_i == c_t && !u_k[e_i] && !w_v))
+  always_ff @(posedge clk) if (!rst && rca_on && wb_v && k_rca(wb) && fpw_q != (e_ne && e_i == c_t && !u_k[e_i] && !w_v))
     $fatal(1, "cf_fpx c6: fpw_rdy made ahead differs (%b)", fpw_q);
 `endif
+  always_ff @(posedge clk) if (!rst && rca_on && m2_v && k_rca(m2) && ex_v && ex.fp) $fatal(1, "cf_fpx c12: an FP op in EX behind the Rc = 1 op in M2");
   // synthesis translate_on
   assign fpw_cr1 = fs_flg_cr1;
   assign fw_en = p_we; assign fw_idx = p_rd; assign fw_val = p_val; assign fpscr_o = fpscr_q;
