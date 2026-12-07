@@ -950,4 +950,4 @@ set_parameter -name PALETTE false -to "ascal:ascal"
 # No physical synthesis (retiming, combinational resynthesis, fitter duplication) inside the CPU: the post-map netlist
 # is the one placed, so its timing forms stay as written (R221). Measured on five seeds at 100 MHz: system TNS halved
 # and the chip 366 ALM smaller; the same on the geometry made the Real3D worse, so it is the CPU's alone.
-set_instance_assignment -name ADV_NETLIST_OPT_ALLOWED "NEVER ALLOW" -to "emu:emu|m3_system:sys3|ppc_cpu:g_cpuo.u_cpu"
+set_instance_assignment -name ADV_NETLIST_OPT_ALLOWED "NEVER ALLOW" -to "emu:emu|m3_system:sys3|ppc_cpu:u_cpu"
