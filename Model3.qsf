@@ -95,12 +95,12 @@ source files.qip
 set_instance_assignment -name MAX_FANOUT 16 -to "gp_outr[*]"
 set_instance_assignment -name MAX_FANOUT 16 -to rack
 
-# The geometry's and the rasteriser's resets (m3_system's preserved copies of rst_s[2]; rst_geo alone fans out to
-# about 3,000 registers): copied at the same stage, at most 200 loads each, so every copy deasserts in the same
-# clock as the one it replaces (a reset tree, no stage added)
+# The geometry's and the rasteriser's resets (m3_system's preserved copies of rst = rst_s[3], each two registers from
+# rst_s[1] through a first stage of its own beside its block (R221); rst_geo alone fans out to about 3,000 registers):
+# copied at the same stage, so every copy deasserts in the same clock as the one it replaces
 set_instance_assignment -name MAX_FANOUT 24 -to "emu:emu|m3_system:sys3|rst_geo"
 set_instance_assignment -name MAX_FANOUT 24 -to "emu:emu|m3_system:sys3|rst_rast"
-set_instance_assignment -name MAX_FANOUT 200 -to "emu:emu|m3_system:sys3|rst_s[2]"
+set_instance_assignment -name MAX_FANOUT 200 -to "emu:emu|m3_system:sys3|rst_s[3]"
 set_instance_assignment -name MAX_FANOUT 200 -to "emu:emu|m3_system:sys3|rst_cpu"
 set_instance_assignment -name MAX_FANOUT 200 -to "emu:emu|m3_system:sys3|rst_r3"
 set_instance_assignment -name MAX_FANOUT 200 -to "emu:emu|m3_system:sys3|rst_tg"
@@ -946,3 +946,8 @@ set_location_assignment FF_X40_Y59_N11 -to "emu:emu|m3_system:sys3|m2_sdram:u_sd
 set_parameter -name INTER false -to "ascal:ascal"
 set_parameter -name DOWNSCALE false -to "ascal:ascal"
 set_parameter -name PALETTE false -to "ascal:ascal"
+
+# No physical synthesis (retiming, combinational resynthesis, fitter duplication) inside the CPU: the post-map netlist
+# is the one placed, so its timing forms stay as written (R221). Measured on five seeds at 100 MHz: system TNS halved
+# and the chip 366 ALM smaller; the same on the geometry made the Real3D worse, so it is the CPU's alone.
+set_instance_assignment -name ADV_NETLIST_OPT_ALLOWED "NEVER ALLOW" -to "emu:emu|m3_system:sys3|ppc_cpu:g_cpuo.u_cpu"
