@@ -1,5 +1,28 @@
 # Handoff
 
+## Update (2026-12-09): cmb4 on a branch, chip at the LAB limit
+
+Branch `cmb4-closure` (pushed, not merged) carries everything since cmb2 that was only in the git-ignored
+close-today trees: the CPU stacks stk13 and stk19 and the Real3D / system stacks r3a and r3d (crq, pdl, cfq, xwqb, wbq,
+calw, rfk), plus NEVER ALLOW on m3_xmem. Its code is identical to the cmb4 tree (comments aside, checked file by file).
+Benches on cmb4: cpubench, cpuext, FPU 3 x 400k, differential SAME (tlbx 92 / 100 as today), replays D2 8f04444d /
+SR2 8817de97 identical; the Real3D and whole-system benches were still running. Still to do before a merge: a synthesis
+run on the branch (the qsf's instance paths) and a board test.
+
+cmb3 (cmb2 + stk13 + r3a) ran on the board (seed 5, md5 1d994adc, now the board's Model3.rbf) but was worse than cmb2
+on five seeds (TNS -379 ns, CPU failing 1,174), so it was not merged on its own; stk19 (round 8) more than recovers
+that (CPU failing 505 / 389, TNS -174 / -104 on the same seeds).
+
+cmb4 at 100 MHz: s1 CPU -0.646, Real3D -2.058, system -0.872 ns, hold +0.078, 4,191 / 4,191 LABs, 41,370 ALM;
+s2 did not fit (4,195 LABs). s3, s5, s6, s7 fitting. The chip is full: an area audit (close-today/area2, AREA2.md) is
+looking for room under one rule, that no recovered space may make slack worse; helpful timing forms stay at any ALM.
+
+Found and dropped this session: the frozen CPU (.qxp, close-today/pin/PIN.md) keeps the CPU's cells identical but
+costs about 200 ALM and fitted far worse (one seed no fit, -5.4 ns on another): shelved. The 160 / 80 split (x21) does
+not run on the board; its benches equal a single 119 MHz clock because memory at 80 MHz lengthens every CPU read, so
+the core is memory-latency bound. CPU round 9 (stk25) is worse than stk19 on four seeds; its mfl2 broke the node rule
+(op_x to m.valid 5 -> 6 levels) and is redesigned as mfl3 (stk28).
+
 ## Update (2026-12-08): the second combined 100 MHz tree in main
 
 `main` takes branch `cmb2-closure` (R222): every fix node-checked against the paths it sits on (a fix on both its own
