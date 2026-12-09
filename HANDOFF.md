@@ -1,5 +1,27 @@
 # Handoff
 
+## Update (2026-12-09, night): cmb4 in main
+
+`main` takes branch `cmb4-closure` (R223). Board: cmb4 seed 5 (md5 c8a72169) good, now the board's Model3.rbf (cmb3
+kept as Model3.rbf.cmb3). Every bench identical to today's core: CPU chain, FPU 3 x 400k, differential, replays, the
+geometry (VF3 3b5b220a / D2 24b0dda6) and rasteriser (4 of 4), and the whole-system bench under the board's options
+(0 lines different from cmb3's run). Port checked: a synthesis run of the branch (0 errors, both NEVER ALLOW
+instances present as ppc_cpu:u_cpu and m3_xmem:g_xmem.u_xmem, map 41,351 ALM).
+
+cmb4 at 100 MHz on seeds 1, 3, 5, 6, 7 (s2 does not fit): system TNS -237.3 ns (cmb2 -232.1), CPU failing endpoints
+630 (875). Seed 5: Real3D closed at slow -40, system 0.02-0.16 ns short, CPU -0.805 / -0.796. The Real3D worsts on
+s1 / s3 / s7 are single 8-11 ns route hops: the full chip.
+
+Area: the audit (close-today/area2/AREA2.md) found no zero-cycle saving clear of the failing paths; the space left
+is in the CPU's own failing logic. fsel goes to the CPU round as a fixed-cell form (fsl, -264 ALMs needed at map for
+plain fsel), dlru / ilru after it. Choices left: direct video (~620), video_calc (316, used for vsync_adjust), the
+lean driving block (~110).
+
+Running:
+- CPU round 9 (close-today/cpu100, CPU100.md sections 32-34): stk28 (mfl3 for mfl2, wsp dropped) with the
+  multiplier's output registers packed by ALWAYS ALLOW on ppc_muldiv (seed 1: multiplier family 0, CPU -0.948 ->
+  -0.691, +97 ALM; mdo3's hand-placed atoms pack too but did not fit on two seeds); fsl next.
+
 ## Update (2026-12-09): cmb4 on a branch, chip at the LAB limit
 
 Branch `cmb4-closure` (pushed, not merged) carries everything since cmb2 that was only in the git-ignored
