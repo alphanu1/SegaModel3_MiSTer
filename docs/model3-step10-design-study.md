@@ -22681,7 +22681,7 @@ at 160 MHz, would get round the re-cuts.
 | 7 | -0.775 / -0.586 | -2.134 (route) | -61.8 / -31.3 | 87 / 61 | -0.201 | 4,190 | 41,407 |
 
   Five seeds (1, 3, 5, 6, 7): system TNS -237.3 ns at slow 100 against cmb2's -232.1 (seeds 1, 2, 3, 5, 6); CPU
-  failing endpoints 630 against 875. Least hold +0.078 ns or better; M10K 533 and 40,536 MLAB bits on every seed.
+  failing endpoints 630 against 875. Least hold +0.078 ns or better on seeds 1, 3, 5 and 7; seed 6 -0.042 at slow -40 (+0.037 at fast -40), so not a board build. M10K 533 and 40,536 MLAB bits on every seed.
   The Real3D worsts on seeds 1, 3 and 7 are single route hops of 8-11 ns with no logic: the full chip's draw. Seed
   5 has the Real3D closed at slow -40 and the system 0.02-0.16 ns short. Proofs on the tree: cpubench 11 runs and
   cpuext 8 equal, FPU 3 x 400,000 0 failures, replays D2 8f04444d / SR2 8817de97 identical, differential as above
