@@ -22682,6 +22682,12 @@ at 160 MHz, would get round the re-cuts.
 
   Five seeds (1, 3, 5, 6, 7): system TNS -237.3 ns at slow 100 against cmb2's -232.1 (seeds 1, 2, 3, 5, 6); CPU
   failing endpoints 630 against 875. Least hold +0.078 ns or better on seeds 1, 3, 5 and 7; seed 6 -0.042 at slow -40 (+0.037 at fast -40), so not a board build. M10K 533 and 40,536 MLAB bits on every seed.
+  Against its parts the stacks again do not add: stk19 alone on cmb3's Real3D / system side had CPU failing 506 /
+  391 and system TNS -173.8 / -104.2 on its five seeds; on the four seeds both share (1, 3, 5, 6) the CPU fails 543
+  endpoints on cmb4 against 336 on stk19 and 930 on cmb3, and with rtl/cpu byte-identical the CPU maps 20,633 ALUTs
+  on cmb4 against 20,608 on stk19. The mean worse-corner worst is -1.551 ns (cmb3 -1.090), set by the route draws.
+  G.xw's main side is back at 6 levels (s1 -0.325, s3 -0.299): xwqb never shortened that side. The m3_xmem setting
+  held: 0 router duplicates in u_xmem on all five fits.
   The Real3D worsts on seeds 1, 3 and 7 are single route hops of 8-11 ns with no logic: the full chip's draw. Seed
   5 has the Real3D closed at slow -40 and the system 0.02-0.16 ns short. Proofs on the tree: cpubench 11 runs and
   cpuext 8 equal, FPU 3 x 400,000 0 failures, replays D2 8f04444d / SR2 8817de97 identical, differential as above
