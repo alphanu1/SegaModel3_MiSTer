@@ -100,7 +100,7 @@ module m3_cputest
     // input did; RPX is 0, so its outputs stay low
     .d_eword (32'd0), .d_eok (1'b0), .d_ew4 ('0), .d_epw (2'd0),
     .d_xlp (), .d_xgo (), .d_xcan (), .d_xpa (), .d_xwimg (),
-    .d_resv (), .d_cond (), .res_kill (1'b0),
+    .d_resv (), .d_cond (), .res_kill (1'b0), .res_kp (3'd0),
     .hid_ice (), .hid_dce (), .hid_ilock (), .hid_dlock (), .hid_icfi (), .hid_dcfi (), .hid_noopti (),
     .icbi_req (icbi_req), .icbi_set (), .icbi_ack (icbi_req),
     .tb_tick (tb_tick), .ext_int (1'b0), .dec_wr (), .dec_val (), .ev (ev), .ev_mmu (), .ev_xrf (),

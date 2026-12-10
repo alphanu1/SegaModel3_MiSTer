@@ -958,3 +958,7 @@ set_instance_assignment -name ADV_NETLIST_OPT_ALLOWED "NEVER ALLOW" -to "emu:emu
 # (-0.044 / -0.061 at the slow corners). With the setting: 0 duplications in u_xmem and the ring out of the five worst
 # hold paths on all five seeds.
 set_instance_assignment -name ADV_NETLIST_OPT_ALLOWED "NEVER ALLOW" -to "emu:emu|m3_system:sys3|m3_xmem:g_xmem.u_xmem"
+
+# The multiplier's products alone exempt from the CPU's NEVER ALLOW (their own instance, ppc_mdp), so the fitter packs
+# the 98 product registers into the DSPs' output registers; the divider stays closed.
+set_instance_assignment -name ADV_NETLIST_OPT_ALLOWED "ALWAYS ALLOW" -to "emu:emu|m3_system:sys3|ppc_cpu:u_cpu|ppc_core:u_core|ppc_muldiv:u_md|ppc_mdp:u_mp"

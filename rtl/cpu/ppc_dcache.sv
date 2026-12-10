@@ -192,6 +192,7 @@ module ppc_dcache
   input  logic [19:0] d_xpa,
   input  logic [3:0]  d_xwimg,
   output logic        res_kill,     // the reservation is lost (ppc_core)
+  output logic [2:0]  res_kp,       // (rkl) res_kill = res_kp[0] || (res_kp[1] && res_kp[2]), as parts (ppc_core)
   input  logic        sn_req,       // snoop (above): held until sn_ack
   input  logic [31:5] sn_addr,      // the physical line, stable with sn_req (from a register)
   input  logic        sn_inv,       // 0 another master's read, 1 its write
@@ -1285,6 +1286,42 @@ module ppc_dcache
   end
   assign sn_ack   = sn_ack_q;
   assign res_kill = SNOOP && (rv_kill || (rsv_q && rv_new));
+  // (rkl) res_kill in three parts for the core's D request (ppc_core u_dqe): the register term, the lwarx's
+  // line against the snoop's in two halves of two LUT levels each, the halves' AND left to the core's last cell
+  // (r8stk19_s2's worst: r_a -> res_kill~11 .. ~15 (the 27-bit compare, four LUTs) -> res_in -> dq_e -> m_lsp_q~0 ->
+  // d_valid_q, -0.943 ns at 100 MHz)
+  (* keep = 1 *) wire rk_r = SNOOP && rv_kill;
+  (* keep = 1 *) wire rk_e = SNOOP && rsv_q && sn_kw;
+  // (rkl2) each half's compare as fixed cells, two levels (left to synthesis the high half was four)
+  function automatic logic [63:0] rk_eqm(input int k);     // k pairs {a0, b0, a1, b1, a2, b2} equal; k = 6: all set
+    for (int n = 0; n < 64; n++)
+      rk_eqm[n] = (k == 6) ? (n == 63) : ((k < 1 || n[0] == n[1]) && (k < 2 || n[2] == n[3]) && (k < 3 || n[4] == n[5]));
+  endfunction
+  localparam logic [63:0] RK_E3 = rk_eqm(3), RK_E2 = rk_eqm(2), RK_E1 = rk_eqm(1), RK_A = rk_eqm(6);
+  wire [4:0] rk_gh, rk_gl;
+  genvar rkg;
+  generate
+  for (rkg = 0; rkg < 4; rkg = rkg + 1) begin : g_rkq
+    ppc_lut6d #(.M (RK_E3)) u_h (.i ({sn_addr[20 + 3*rkg], r_a[20 + 3*rkg], sn_addr[19 + 3*rkg], r_a[19 + 3*rkg],
+                                      sn_addr[18 + 3*rkg], r_a[18 + 3*rkg]}), .o (rk_gh[rkg]));
+    ppc_lut6d #(.M (RK_E3)) u_l (.i ({sn_addr[7 + 3*rkg], r_a[7 + 3*rkg], sn_addr[6 + 3*rkg], r_a[6 + 3*rkg],
+                                      sn_addr[5 + 3*rkg], r_a[5 + 3*rkg]}), .o (rk_gl[rkg]));
+  end
+  endgenerate
+  ppc_lut6d #(.M (RK_E2)) u_rkh4 (.i ({sn_addr[31], sn_addr[31], sn_addr[31], r_a[31], sn_addr[30], r_a[30]}), .o (rk_gh[4]));
+  ppc_lut6d #(.M (RK_E1)) u_rkl4 (.i ({sn_addr[17], sn_addr[17], sn_addr[17], sn_addr[17], sn_addr[17], r_a[17]}), .o (rk_gl[4]));
+  wire rk_h, rk_l;
+  ppc_lut6d #(.M (RK_A)) u_rkh (.i ({rk_e, rk_gh}), .o (rk_h));
+  ppc_lut6d #(.M (RK_A)) u_rkl (.i ({rk_gl[0], rk_gl}), .o (rk_l));
+`ifdef VERILATOR
+  always_ff @(posedge clk)
+    if (!rst && (rk_h != (rk_e && r_a[31:18] == sn_addr[31:18]) || rk_l != (r_a[17:5] == sn_addr[17:5])))
+      $fatal(1, "rkl2: the compare's cells");
+`endif
+  assign res_kp = {rk_l, rk_h, rk_r};
+`ifdef VERILATOR
+  always_ff @(posedge clk) if (!rst && res_kill != (rk_r || (rk_h && rk_l))) $fatal(1, "rkl: res_kill by parts");
+`endif
 
   assign m_wdata = (m_cmd == MC_WR) ? uq_wd : cb_zero ? 32'd0 : cbq[31:0];
   // a cast-out's lanes: the bytes the line has written (WV), every byte for a zeroed line (dcbz locked)

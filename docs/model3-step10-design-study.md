@@ -22734,3 +22734,67 @@ naming the tree's g_cpuo.u_cpu instead of main's ppc_cpu:u_cpu (fixed in 55aa815
 *Next:* the CPU round's stk28 (round 9's mfl3, nxa, rkl2, mfl / ybc) and the multiplier's packing (the instance line
 or mdo3's atoms, whichever routes and costs less); iuc / fsel as fixed-cell forms; the CPU's ALU shift fan-out (op_y,
 89 loads) and ex_hold (127 loads) families; the system's S.sdr and S.cmd on seed 7; the HDMI clock's draws.
+
+**R224 — The CPU at 100 MHz, rounds 9 and 10 on cmb4: the multiplier's registers packed by a fitter setting narrowed
+through hierarchy, three small area forms, the hold's copies from first-level sources; no stack beats cmb4 and the fit
+rate is the limit. A correction to R223 on where the CPU rebuild's area came from.** (2026-12-09 / 10; on c450faf.
+Fits and benches only; nothing on the board; held on branch `cpu-r10-forms`, not merged. Work in
+`sm3-builds/close-today/cpu100/` (CPU100.md sections 32-37) and `intmerge/` (INTMERGE.md).)
+
+*What I believed:* that stk19's per-seed worsts were each one form away; that the multiplier's partial products,
+written as registered products, would pack into the DSPs; that tens of ALM from small forms would give the chip the few
+LABs it lacked; that a fixed cell's copy of a late net is private; and (R223) that the rebuild's smaller integer side
+was all paid for in cycles.
+
+*What I know now:*
+- **The CPU's NEVER ALLOW stops the fitter packing registers into the CPU's DSPs.** prod_p / prod were LAB registers
+  on every earlier fit. ALWAYS ALLOW on ppc_muldiv packs the 98 product bits and clears the multiplier family (seed 1:
+  CPU -0.948 / -0.693 -> -0.691 / -0.594), but opens the divider too (+97 ALM, 24 duplicates). On the p_* registers
+  alone the setting is ignored (3,840 packed either way). Hand-placed atoms (mdo3) pack, proved under Questa Starter on
+  Quartus 17's own models (6 M pairs; the model needs the mode string in lower case), but did not fit on two seeds.
+  **Hierarchy narrows a fitter setting:** the products in an instance of their own (ppc_mdp) take ALWAYS ALLOW alone,
+  98 registers in the DSPs, no physical synthesis in the divider, the map otherwise unchanged node for node (mdp).
+- **Small area forms:** lru (dlru / ilru in one 64 x 1 MLAB with a reset sweep, -27 ALM at map), dvr (the divider's
+  raw operands in d_q / d_div, -64 registers, -20), oce (op_c's enable a fixed cell, -16).
+- **A fixed cell is private; its inputs are not.** hcp's hold copies read ser_wait_q, and the queue's hold family rose
+  0 -> 72 / 5 -> 50 through that net's two extra loads; a kept OR of the terms (hcp2) gained readers in its own map.
+  Copies built from first-level sources (hcp3, hcp4) put one load on each source and none on a mid-level net; ex_hold
+  118 -> 34 loads. The map gate did not see hcp's effect; fitted rows and the input nets' load counts did.
+- **Keeps hold a net but put every reader on it** (kxf: id_xfea 11 -> 42 loads); a form that names a shared net
+  (mfl2) or reads a late net from a new cell (sten, fsl, wsp) adds a level or load elsewhere. By the node rule wsp,
+  mfl2, sten, kxf, fsl, hcp, hcp2 and fsl2 were wrong on fitted rows; lqp and ysh / ysh2 deepened their own paths at
+  the map.
+- **fsel cannot be had at zero slack cost.** fetch_pc is a function of nine registers, so any single compare after
+  the address mux is a level deeper from its select, however its operand is copied (fsl2: redir_k_q -> wi_q 6 -> 7).
+- **At 4,181-4,197 of 4,191 LABs the fitter sets the result.** Fourteen fit runs over the two rounds did not fit,
+  routed the whole chip badly or crashed the fitter deterministically. Fitted ALM runs 80-190 above the map's estimate
+  by seed, so tens of ALM at the map do not change the fit rate.
+
+| tree (cmb4's tree + forms) | map ALM | seeds fitted | worse-corner mean | CPU failing s100 / s-40 | system TNS s100 / s-40 |
+|---|---|---|---|---|---|
+| cmb4 (main), same four seeds 1, 3, 5, 6 | 41,367 | 5 of 5 | -0.889 | 543 / 315 | -175.5 / -86.1 |
+| stk34 = stk30 + mdp, dvr, lru, oce, hcp3 | 41,297 | 4 of 5 | -0.907 | 660 / 336 | -229.1 / -102.4 |
+| stk35 = stk34 with hcp4 (this branch) | 41,289 | 3 of 5 | -1.243 (cmb4 -0.950 on the same three) | 552 / 339 | -271.0 / -144.9 |
+
+  stk30 = stk19 + mdo, stc2, rkl2, nxa, mfl3, ybc3, msk, ilf. Each form cleared the family it aimed at where it fitted
+  (I-cache nxa, D-cache rkl2, CR mfl / ybc, the stfs case, msr_q); the five-seed aggregate does not show it at this
+  fullness. Proof on every tree: cpubench / cpuext equal, FPU 3 x 400,000 DF_MITER, replays D2 8f04444d / SR2 8817de97
+  identical, 1,300 differential programs the same apart from today's tlbx load-merge stops. M10K 533 on every fit.
+- **Correction to R223 (the rebuild's area).** R223 said the rebuild's smaller integer side was "all of it the price
+  list" of its cycles. Priced in today's core in cmb4's context (intmerge, map probes): load-use 3 is +2 ALMs needed,
+  the rebuild's result classes -39, move-from read in M1 -63. The cycle costs held almost no area; restoring zero cycles
+  costs about 100 ALM. The timing copies are worth about -110 to -230 ALM (the census counted the original registers'
+  logic twice), the two extra MRU copies -172. The back end cannot be taken without rewriting today's FP issue, which
+  is timed to today's ID / EX / MEM / WB. What remains is the front end (fetch, BTB, I-cache, I-side translation): about
+  -480 to -650 ALM by census (e), +4 to +5 M10K, and its bucket measured -4.1 % / -1.0 % cycles against today's on the
+  D2 / SR2 replays. Today's fetch queue as an MLAB ring is proved zero-cycle end to end (replays identical with busy
+  cycles equal every frame), +9 ALMs needed at map, -273 registers.
+
+*Wrong turns:* mdo without the line, mdo2's upper-case mode string, the register-level line, mdo3 (routability), wsp,
+mfl / mfl2, sten, kxf, fsl / fsl2, hcp / hcp2, lqp, ysh / ysh2, mgv / nfz / mfc / crv; stacks fitted while carrying a form
+later found wrong (stk25, stk28, stk29fq, stk31-33); one process-pattern wait against the rule; waiters that slept on one
+arbitrary fit while slots freed.
+
+*Next:* cmb5 (cmb4 + the lean driving block, mdp, lru, dvr, oce, the fetch-queue ring, M10K moves from the 15 kHz spare,
+both approved on 2026-12-10) for the fit rate; the front end rebuilt for cycles and area, priced feature by feature on
+the replay bench against today's core first.

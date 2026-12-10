@@ -522,6 +522,12 @@ module ppc_icache
   // at each of its loads (FETCH2 = 0: pair is 0, so nxn is nx + 1). As nx + 1 the 30-bit adder's chain was in front of
   // ia_r (k1e_s1: nx -> Add2 -> ia_r -> ia_g -> ia_j -> rd_w3 -> the M10K, -0.636 ns). Checked below.
   logic [DW-1:0] nxi_q;
+  // (nxa) nxi_q's three sums made apart (kept), so the pre-read hit (phit) and the other cases choose after the
+  // adds, not in front of one shared add (r8stk19_s2: the tag M10K -> Equal31 x3 -> Mux0 -> phit (84 loads) -> Add6's
+  // chain -> nxi_q, -0.754 ns at slow -40; 33 endpoints on all five stk19 fits)
+  (* keep = 1 *) wire [9:0] nxs_i = i_addr[11:2] + 10'd2;
+  (* keep = 1 *) wire [9:0] nxs_n = nx[11:2] + 10'd2;
+  (* keep = 1 *) wire [9:0] nxs_p = pa[11:2] + 10'd2;
   wire [DW-1:0] ia_nx = dix(nx_e, nx[11:2]),   ia_nxn = FETCH2 ? dix(nx_e, nxn[11:2]) : nxi_q;
   wire [DW-1:0] ia_pi = dix(i_pidx[12], i_pidx[11:2]), ia_ia = dix(i_eix, i_addr[11:2]);
   // (ia_p0 / ia_p1 = (t_haz ? ia_s* : ia_s* || ia_k) ? pa + 1 : pa, written with the check's choice ahead in ia_c0 /
@@ -715,7 +721,7 @@ module ppc_icache
         if (phit) begin
           i_valid <= 1'b1;
           nx      <= {ppa_q, i_addr[11:2]} + 30'd1; nx_e <= ISB && i_eix;
-          nxi_q   <= dix(ISB && i_eix, i_addr[11:2] + 10'd2);           // (K2)
+          nxi_q   <= dix(ISB && i_eix, nxs_i);           // (restructure K2)
           kl      <= {ppa_q, i_addr[11:5]}; kl_e <= ISB && i_eix; kl_way <= pw_q; kl_v <= 1'b1; nl_v <= 1'b0; kt_v <= 1'b0;
           fs_q    <= i_addr[4:2] != 3'd7;
           f2_q    <= i_addr[4:2] < 3'd6;
@@ -724,7 +730,7 @@ module ppc_icache
         if (fast) begin
           i_valid <= 1'b1;
           nx      <= nxn;
-          nxi_q   <= dix(nx_e, nx[11:2] + 10'd2);                       // (K2: FETCH2 = 0)
+          nxi_q   <= dix(nx_e, nxs_n);                       // (restructure K2: FETCH2 = 0)
           if (kt_v) kt_v <= 1'b0;                      // this word is kl's first since the crossing
           if (xing) begin                               // crossing into kl + 1
             fs_q <= nl_v && !f_act && hid_ice;
@@ -748,7 +754,7 @@ module ppc_icache
           fs_q <= 1'b0;
           f2_q <= 1'b0;
           nx   <= pa1; nx_e <= pa_e;                     // what follows pa, once it is answered
-          nxi_q <= dix(pa_e, pa[11:2] + 10'd2);          // (K2)
+          nxi_q <= dix(pa_e, nxs_p);          // (restructure K2)
           p_unc <= p_ui;
           if (serve) begin
             if (p_line && !p_ui && serve_r) kt_v <= 1'b0;

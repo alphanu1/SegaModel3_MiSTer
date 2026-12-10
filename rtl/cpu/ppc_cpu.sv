@@ -160,6 +160,7 @@ module ppc_cpu
   logic        icbi_req, icbi_ack;
   logic [6:0]  icbi_set;
   logic        d_resv, d_cond, res_kill;
+  logic [2:0]  res_kp;
   logic        d_xlp, d_xgo, d_xcan;
   logic [19:0] d_xpa;
   logic [3:0]  d_xwimg;
@@ -172,7 +173,7 @@ module ppc_cpu
     .d_req (d_req), .d_we (d_we), .d_addr (d_addr), .d_be (d_be), .d_wdata (d_wdata),
     .d_wimg (d_wimg), .d_op (d_op), .d_rdy (d_rdy), .d_idle (d_idle), .d_valid (d_valid), .d_rdata (d_rdata),
     .d_eword (d_eword), .d_eok (d_eok), .d_ew4 (d_ew4), .d_epw (d_epw),
-    .d_resv (d_resv), .d_cond (d_cond), .res_kill (res_kill),
+    .d_resv (d_resv), .d_cond (d_cond), .res_kill (res_kill), .res_kp (res_kp),
     .d_xlp (d_xlp), .d_xgo (d_xgo), .d_xcan (d_xcan), .d_xpa (d_xpa), .d_xwimg (d_xwimg),
     .hid_ice (hid_ice), .hid_dce (hid_dce), .hid_ilock (hid_ilock), .hid_dlock (hid_dlock),
     .hid_icfi (hid_icfi), .hid_dcfi (hid_dcfi), .hid_noopti (hid_noopti),
@@ -231,7 +232,7 @@ module ppc_cpu
     .hid_dce (hid_dce), .hid_dlock (hid_dlock), .hid_dcfi (hid_dcfi), .hid_noopti (hid_noopti),
     .dcfi_ack (), .d_idle (d_idle),
     .d_rsv (d_resv), .d_xlp (d_xlp), .d_xgo (d_xgo), .d_xcan (d_xcan), .d_xpa (d_xpa), .d_xwimg (d_xwimg),
-    .res_kill (res_kill), .sn_req (sn_req), .sn_addr (sn_addr), .sn_inv (sn_inv), .sn_ack (sn_ack),
+    .res_kill (res_kill), .res_kp (res_kp), .sn_req (sn_req), .sn_addr (sn_addr), .sn_inv (sn_inv), .sn_ack (sn_ack),
     .m_req (dm_req), .m_cmd (dm_cmd), .m_addr (dm_addr), .m_be (dm_be), .m_wdata (dm_wdata), .m_wbe (dm_wbe),
     .m_ack (dm_ack), .m_wnext (dm_wnext), .m_rvalid (dm_rvalid), .m_rdata (m_rdata),
     .t_alloc (), .t_alloc_set (), .t_alloc_way (), .t_alloc_tag ()
