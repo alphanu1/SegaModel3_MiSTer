@@ -22786,8 +22786,11 @@ was all paid for in cycles.
   costs about 100 ALM. The timing copies are worth about -110 to -230 ALM (the census counted the original registers'
   logic twice), the two extra MRU copies -172. The back end cannot be taken without rewriting today's FP issue, which
   is timed to today's ID / EX / MEM / WB. What remains is the front end (fetch, BTB, I-cache, I-side translation): about
-  -480 to -650 ALM by census (e), +4 to +5 M10K, and its bucket measured -4.1 % / -1.0 % cycles against today's on the
-  D2 / SR2 replays. Today's fetch queue as an MLAB ring is proved zero-cycle end to end (replays identical with busy
+  -480 to -650 ALM by census (e), +4 to +5 M10K. Its front-end bucket first read -4.1 % / -1.0 % cycles against today's on the
+  D2 / SR2 replays, but that bench built today's core without its direction table (M3_DIRN unset, so 0; the board
+  builds 1,024). With DIRN = 1,024 the rebuild's front end is level on D2 (403,745 against 404,300 cycles a frame)
+  and +3.2 % of the busy frame slower on SR2: it brings no cycle gain. The direction table alone is worth -2.4 % /
+  -2.6 % busy on D2 / SR2 against DIRN off. Today's fetch queue as an MLAB ring is proved zero-cycle end to end (replays identical with busy
   cycles equal every frame), +9 ALMs needed at map, -273 registers.
 
 *Wrong turns:* mdo without the line, mdo2's upper-case mode string, the register-level line, mdo3 (routability), wsp,
@@ -22796,5 +22799,5 @@ later found wrong (stk25, stk28, stk29fq, stk31-33); one process-pattern wait ag
 arbitrary fit while slots freed.
 
 *Next:* cmb5 (cmb4 + the lean driving block, mdp, lru, dvr, oce, the fetch-queue ring, M10K moves from the 15 kHz spare,
-both approved on 2026-12-10) for the fit rate; the front end rebuilt for cycles and area, priced feature by feature on
-the replay bench against today's core first.
+both approved on 2026-12-10) for the fit rate; the front end priced feature by feature on the replay bench against
+today's core as the board builds it (DIRN = 1,024).
