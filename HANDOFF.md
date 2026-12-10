@@ -1,5 +1,24 @@
 # Handoff
 
+## Update (2026-12-10): CPU rounds 9-10 on a branch; cmb5 and the front end started
+
+Branch `cpu-r10-forms` (pushed, not merged; R224 is on it): stk35 = cmb4 + stk30's forms (mdo, stc2, rkl2, nxa, mfl3,
+ybc3, msk, ilf) + mdp (the multiplier's products in their own instance ppc_mdp, ALWAYS ALLOW on it alone: 98 registers
+in the DSPs, the divider closed) + dvr, lru, oce (-63 ALM) + hcp4 (ex_hold's copies from first-level sources). Fully
+proved; map 41,289 ALM against cmb4's 41,367; but 3 of 5 seeds fit and the aggregate is no better than cmb4, so it is
+held. Rule-wrong and out: wsp, mfl2, sten, kxf, fsl, fsl2, hcp, hcp2. fsel cannot be had at zero slack cost.
+
+The chip is at the LAB limit: 14 fit runs over the two rounds did not fit or crashed. Decided 2026-12-10: the lean
+driving block (M3_INP_LEAN) and part of the 15 kHz M10K spare (up to about 8 blocks) for room; direct video stays.
+
+Running:
+- cmb5 (close-today/cmb5): cmb4 + lean + mdp, lru, dvr, oce + today's fetch queue as an MLAB ring (proved zero-cycle
+  end to end, intmerge) + M10K moves; six seeds against cmb4, judged first on seeds that fit.
+- The front end (close-today/front): the rebuild's fetch features priced one at a time on the replay bench against
+  today's core (its front-end bucket measured -4.1 % / -1.0 % cycles; -480 to -650 ALM by census, +4-5 M10K), then a
+  design note for a go. The rebuild's back end is not portable without rewriting today's FP issue (R224's correction
+  to R223).
+
 ## Update (2026-12-09, night): cmb4 in main
 
 `main` takes branch `cmb4-closure` (R223). Board: cmb4 seed 5 (md5 c8a72169) good, now the board's Model3.rbf (cmb3
