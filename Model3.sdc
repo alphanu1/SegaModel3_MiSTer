@@ -106,3 +106,22 @@ if {[string equal $m3_exe "quartus_fit"]} {
 		set_clock_uncertainty -add -hold -from $m3_hh -to $m3_hs 0.100
 	}
 }
+
+# The download port's fields (2026-12-11). io_ix_q / io_a_q (Model3.sv) take hps_io's ioctl_index / ioctl_addr on every
+# clk_sys edge. Both clocks come from the one PLL (clk_hps is clk_sys / 2), so the crossing is timed like any other
+# path. Its hold check sits at the common edge of the two clocks (relationship 0 ns) and failed by up to 0.39 ns on
+# three fits I have. I take that check off these pairs only, for this reason:
+#   - ioctl_addr changes only at a write strobe's clk_hps edge, with the data, and holds until the next strobe, which
+#     cannot come for another clk_hps clock (hps_io's rack); ioctl_index changes only between downloads;
+#   - nothing reads io_ix_q / io_a_q except under ioctl_wr or ioctl_download (m3_loader, through its registered
+#     decodes), and those come one or two clk_sys clocks after the edge where the field could race;
+#   - so the value a racing edge takes is never used, and the next edge takes the settled one.
+# Setup stays timed on these pairs. The strobe and the download flag (io_wr_q, io_dl_q) are not covered and stay timed
+# both ways: a racing strobe could make a two-clock write pulse. ioctl_dout -> io_do_q is not covered either.
+# Registers only, by their full names, so the exception cannot widen to anything else.
+set m3_dlf [get_registers -nowarn {emu:emu|hps_io:hps_io|ioctl_index[*] emu:emu|hps_io:hps_io|ioctl_addr[*]}]
+set m3_dlq [get_registers -nowarn {emu:emu|io_ix_q[*] emu:emu|io_a_q[*]}]
+if {[get_collection_size $m3_dlf] > 0 && [get_collection_size $m3_dlq] > 0} {
+	set_false_path -hold -from $m3_dlf -to $m3_dlq
+}
+post_message -type info "Model3.sdc: the download port's hold exception, [get_collection_size $m3_dlf] hps_io registers to [get_collection_size $m3_dlq] emu registers"
