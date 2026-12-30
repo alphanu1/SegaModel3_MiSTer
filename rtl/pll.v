@@ -84,12 +84,12 @@ endmodule
 // Retrieval info: 	<generic name="gui_use_locked" value="true" />
 // Retrieval info: 	<generic name="gui_en_adv_params" value="true" />
 // Retrieval info: 	<generic name="gui_number_of_clocks" value="7" />
-// Retrieval info: 	<generic name="gui_multiply_factor" value="84" />
+// Retrieval info: 	<generic name="gui_multiply_factor" value="72" />
 // Retrieval info: 	<generic name="gui_frac_multiply_factor" value="1" />
 // Retrieval info: 	<generic name="gui_divide_factor_n" value="5" />
 // Retrieval info: 	<generic name="gui_cascade_counter0" value="false" />
 // Retrieval info: 	<generic name="gui_output_clock_frequency0" value="20.0" />
-// Retrieval info: 	<generic name="gui_divide_factor_c0" value="42" />
+// Retrieval info: 	<generic name="gui_divide_factor_c0" value="36" />
 // Retrieval info: 	<generic name="gui_actual_output_clock_frequency0" value="0 MHz" />
 // Retrieval info: 	<generic name="gui_ps_units0" value="ps" />
 // Retrieval info: 	<generic name="gui_phase_shift0" value="0" />
@@ -97,7 +97,7 @@ endmodule
 // Retrieval info: 	<generic name="gui_actual_phase_shift0" value="0" />
 // Retrieval info: 	<generic name="gui_duty_cycle0" value="50" />
 // Retrieval info: 	<generic name="gui_cascade_counter1" value="false" />
-// Retrieval info: 	<generic name="gui_output_clock_frequency1" value="140.0" />
+// Retrieval info: 	<generic name="gui_output_clock_frequency1" value="120.0" />
 // Retrieval info: 	<generic name="gui_divide_factor_c1" value="6" />
 // Retrieval info: 	<generic name="gui_actual_output_clock_frequency1" value="0 MHz" />
 // Retrieval info: 	<generic name="gui_ps_units1" value="ps" />
@@ -106,43 +106,43 @@ endmodule
 // Retrieval info: 	<generic name="gui_actual_phase_shift1" value="0" />
 // Retrieval info: 	<generic name="gui_duty_cycle1" value="50" />
 // Retrieval info: 	<generic name="gui_cascade_counter2" value="false" />
-// Retrieval info: 	<generic name="gui_output_clock_frequency2" value="140.0" />
+// Retrieval info: 	<generic name="gui_output_clock_frequency2" value="120.0" />
 // Retrieval info: 	<generic name="gui_divide_factor_c2" value="6" />
 // Retrieval info: 	<generic name="gui_actual_output_clock_frequency2" value="0 MHz" />
 // Retrieval info: 	<generic name="gui_ps_units2" value="ps" />
-// Retrieval info: 	<generic name="gui_phase_shift2" value="3274" />
+// Retrieval info: 	<generic name="gui_phase_shift2" value="3819" />
 // Retrieval info: 	<generic name="gui_phase_shift_deg2" value="180.0" />
 // Retrieval info: 	<generic name="gui_actual_phase_shift2" value="5000" />
 // Retrieval info: 	<generic name="gui_duty_cycle2" value="50" />
 // Retrieval info: 	<generic name="gui_cascade_counter3" value="false" />
-// Retrieval info: 	<generic name="gui_output_clock_frequency3" value="140.0" />
+// Retrieval info: 	<generic name="gui_output_clock_frequency3" value="120.0" />
 // Retrieval info: 	<generic name="gui_divide_factor_c3" value="6" />
 // Retrieval info: 	<generic name="gui_actual_output_clock_frequency3" value="0 MHz" />
 // Retrieval info: 	<generic name="gui_ps_units3" value="ps" />
-// Retrieval info: 	<generic name="gui_phase_shift3" value="3274" />
+// Retrieval info: 	<generic name="gui_phase_shift3" value="3819" />
 // Retrieval info: 	<generic name="gui_phase_shift_deg3" value="0.0" />
 // Retrieval info: 	<generic name="gui_actual_phase_shift3" value="0" />
 // Retrieval info: 	<generic name="gui_duty_cycle3" value="50" />
 // Retrieval info: 	<generic name="gui_cascade_counter4" value="false" />
-// Retrieval info: 	<generic name="gui_output_clock_frequency4" value="140.0" />
+// Retrieval info: 	<generic name="gui_output_clock_frequency4" value="120.0" />
 // Retrieval info: 	<generic name="gui_divide_factor_c4" value="6" />
 // Retrieval info: 	<generic name="gui_actual_output_clock_frequency4" value="0 MHz" />
 // Retrieval info: 	<generic name="gui_ps_units4" value="ps" />
-// Retrieval info: 	<generic name="gui_phase_shift4" value="1488" />
+// Retrieval info: 	<generic name="gui_phase_shift4" value="1736" />
 // Retrieval info: 	<generic name="gui_phase_shift_deg4" value="0.0" />
 // Retrieval info: 	<generic name="gui_actual_phase_shift4" value="0" />
 // Retrieval info: 	<generic name="gui_duty_cycle4" value="50" />
 // Retrieval info: 	<generic name="gui_cascade_counter5" value="false" />
-// Retrieval info: 	<generic name="gui_output_clock_frequency5" value="140.0" />
+// Retrieval info: 	<generic name="gui_output_clock_frequency5" value="120.0" />
 // Retrieval info: 	<generic name="gui_divide_factor_c5" value="6" />
 // Retrieval info: 	<generic name="gui_actual_output_clock_frequency5" value="0 MHz" />
 // Retrieval info: 	<generic name="gui_ps_units5" value="ps" />
-// Retrieval info: 	<generic name="gui_phase_shift5" value="1190" />
+// Retrieval info: 	<generic name="gui_phase_shift5" value="1389" />
 // Retrieval info: 	<generic name="gui_phase_shift_deg5" value="0.0" />
 // Retrieval info: 	<generic name="gui_actual_phase_shift5" value="0" />
 // Retrieval info: 	<generic name="gui_duty_cycle5" value="50" />
 // Retrieval info: 	<generic name="gui_cascade_counter6" value="false" />
-// Retrieval info: 	<generic name="gui_output_clock_frequency6" value="70.0" />
+// Retrieval info: 	<generic name="gui_output_clock_frequency6" value="60.0" />
 // Retrieval info: 	<generic name="gui_divide_factor_c6" value="12" />
 // Retrieval info: 	<generic name="gui_actual_output_clock_frequency6" value="0 MHz" />
 // Retrieval info: 	<generic name="gui_ps_units6" value="ps" />
